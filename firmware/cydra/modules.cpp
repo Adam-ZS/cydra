@@ -420,14 +420,16 @@ void about(UI &ui) {
   t.drawString("v" CYDRA_VERSION "  //  field build", 12, 80, 1);
 
   t.setTextColor(C_TEXT, C_BG);
-  t.drawString("Passive Wi-Fi survey", 12, 96, 1);
-  t.drawString("Passive BLE survey", 12, 110, 1);
-  t.drawString("Touch, display and system tools", 12, 124, 1);
-  t.drawString("No frame injection or capture", 12, 138, 1);
+  t.drawString("Deauth + beacon tests", 12, 96, 1);
+  t.drawString("Portal + credential tests", 12, 110, 1);
+  t.drawString("WPS survey + capture", 12, 124, 1);
+  t.drawString("Auth/probe load tests", 12, 138, 1);
+  t.drawString("Channel map + deauth IDS", 12, 152, 1);
+  t.drawString("Phone panel + SD logs", 12, 166, 1);
 
   t.setTextColor(C_MUTED, C_BG);
-  t.drawString("Open source. Built for learning.", 12, 158, 1);
-  t.drawString("Use only on networks you own.", 12, 172, 1);
+  t.drawString("Authorized testing only.", 12, 186, 1);
+  t.drawString("Use on networks you own.", 12, 200, 1);
 
   ui.footer("BOOT = BACK");
   int x, y;

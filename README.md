@@ -1,92 +1,166 @@
 # Cydra
 
-**A small field lens for the ESP32 Cheap Yellow Display.**
+**A pocket wireless assessment tool for the ESP32 Cheap Yellow Display.**
 
-Cydra turns a 2.8" or 3.5" CYD board into a pocket survey and diagnostics tool: a
-clean terminal-style UI, receive-only wireless scanning, touch and display
-checks, a file browser, and a few tiny games for the quiet moments.
+Cydra turns a 2.8" or 3.5" CYD board into a compact field console for authorized
+wireless assessments: a terminal-style UI, 2.4 GHz survey and test tools, WPS
+capture, a captive-portal assessment workflow, a phone dashboard, touch and
+display diagnostics, an SD browser, and a few small games for the quiet
+moments.
 
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.0-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.0-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
 ## What it is
 
-Cydra is a hand-rolled firmware for the yellow ESP32 CYD boards. It is built for
-**penetration testers, security researchers, network administrators, and makers**
-who want a small, readable field device without a laptop. Every wireless feature is
-**receive-only**: Cydra listens, lists, and reports. It does not inject frames,
-capture handshakes, open captive portals, or store credentials.
+Cydra is hand-rolled firmware for the yellow ESP32 CYD boards, built for
+**authorized penetration testing, wireless security assessments, network
+administration, and maker work**. Everything runs on the board: no laptop, no
+cloud account, no external service.
 
-The UI is a dark terminal theme drawn with TFT_eSPI primitives. No image assets,
-no web dashboard, no cloud account. Flash it, tap the screen, and go.
+The interface is a dark terminal theme drawn with TFT_eSPI primitives. Every
+icon, tile, and the Cydra lens mark are code — there are no image assets in the
+firmware.
 
-> **For authorized penetration testing and security research.** Use Cydra only on
-> networks and devices you own or have explicit, written permission to test.
-> **Educational use only.** No responsibility is accepted for any misuse, damage,
-> or legal consequences arising from the use of this firmware. No warranty is
-> provided, express or implied.
+> **Authorized testing only.** Use Cydra only on networks and devices you own or
+> have explicit, written permission to assess. **Educational use only.** No
+> responsibility is accepted for any misuse, damage, or legal consequences
+> arising from the use of this firmware. No warranty is provided, express or
+> implied. Wireless transmission is regulated differently in every country; you
+> are responsible for knowing and following the rules where you operate.
 
 ![Cydra screens](docs/device-trio.png)
 
-## Features at a glance
+## Feature matrix
 
-| Category | What you get |
+| Area | Tools |
 | --- | --- |
-| **Wireless survey** | Receive-only Wi-Fi scan (SSID, channel, RSSI, encryption, hidden networks) and BLE advertisement scan |
-| **Touch and display** | Touch calibration, live raw/mapped touch read, colour test, smiley test, brightness control |
-| **System** | Chip model, cores, flash size, free heap, MAC, deep sleep, reboot |
-| **Storage** | SD card browser and one-tap field log |
-| **Arcade** | Snake, Orbit, and Matrix |
-| **Interface** | 2.8" and 3.5" panel support, 2×2 home grid, finger-sized rows, BOOT-to-go-back |
+| **2.4 GHz survey** | Wi-Fi scan, probe request survey, channel utilization map, deauthentication monitor |
+| **2.4 GHz assessment** | Deauthentication test, beacon frame test, captive portal assessment, common-key validation, WPS survey, WPS capture, authentication load test, probe request load test |
+| **Credential workflow** | Portal capture, common-key results, saved-login viewer, failed-key cache |
+| **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
+| **Touch and display** | Calibration wizard, live touch read, colour test, smiley test, brightness |
+| **System** | Chip and flash inventory, heap, MAC, deep sleep, reboot |
+| **Storage** | SD browser, field log |
+| **Arcade** | Snake, Orbit, Matrix |
 
-## Features
+## Tools in detail
 
-### Wireless survey
+### 2.4 GHz survey
 
-- **Wi-Fi scan** — SSID, channel, RSSI, encryption type, and hidden networks.
-  Results are sorted by signal and can be opened for detail.
-- **BLE scan** — nearby advertisements with address, name, and RSSI for five
-  seconds, then the BLE stack is released.
-- **Receive-only by design** — the radio is used for passive discovery; there is
-  no transmit path in the survey modules.
+- **Wi-Fi scan** — passive scan of 2.4 GHz access points. Shows SSID, channel,
+  RSSI, encryption type, and hidden networks. Tap a row for BSSID, channel, and
+  signal detail. Results are sorted by signal.
+- **Probe request survey** — collects probe requests from nearby clients:
+  MAC, SSID, and RSSI. Hops channels every 150 ms and keeps a rolling list.
+- **Channel utilization map** — live frame density for channels 1 to 13. Taller
+  bars mean a busier channel. Useful before choosing where to sit.
+- **Deauthentication monitor** — counts deauthentication and disassociation
+  frames around you and keeps recent events with channel and subtype.
+
+### 2.4 GHz assessment
+
+- **Deauthentication test** — selects an authorized AP, sniffs its channel, and
+  sends unicast deauthentication frames to associated clients. Use it to verify
+  whether the AP enforces management-frame protection (802.11w) and whether
+  clients reconnect as expected. The screen reports frames sent and clients
+  seen.
+- **Beacon frame test** — generates beacon frames with randomized BSSIDs and a
+  rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
+  scanner behavior, client preference, and monitoring coverage under a busy
+  beacon environment.
+- **Captive portal assessment** — presents a twin SSID and serves a local
+  captive page. Three modes:
+  - `TWIN` — same SSID as the authorized AP, with client disassociation.
+  - `CLONE` — same SSID, no disassociation.
+  - `NEW SSID` — a separate branded SSID.
+  Submitted credentials are recorded for the engagement. The screen shows
+  visitor count, the last submitted password, and up to six client IP/OS
+  fingerprints.
+- **Common-key validation (`CRED TEST`)** — tries five common keys
+  against every visible AP:
+  - `12345678`
+  - `123456789`
+  - `1234567890`
+  - `password`
+  - `11111111`
+
+  One attempt per key per AP, 1800 ms per attempt. Open APs are tested without a
+  key. A failed BSSID is cached in NVS under `cydpasstest` and skipped on the
+  next sweep; `CLEAR FAILED` resets that list. A match is written to the saved
+  login store and shown on screen. Stop at any time with BOOT or a tap.
+- **WPS survey** — finds access points advertising the WPS vendor information
+  element and reports model, manufacturer, and flags.
+- **WPS capture** — collects the WPS EAPOL exchange (M1–M8, nonces, registrar
+  key) and dumps it to serial for offline analysis. The ESP32 SDK has no
+  registrar API, so PIN recovery is an offline `pixiewps` step on a PC.
+- **Authentication load test** — sends authentication frames with rotating
+  random MACs to measure association-table behavior and client impact.
+- **Probe request load test** — sends probe requests for a rotating set of
+  common SSIDs to measure client and scanner response under load.
+
+### Credential workflow
+
+- **Saved logins** — pages through every login recorded by the portal or found
+  by `CRED TEST`. Stored in NVS under `cydcreds`; survives a reboot until
+  cleared.
+- **Failed-key cache** — `CRED TEST` remembers BSSIDs that did not match, so
+  repeat sweeps are faster. Clear it from the `CRED TEST` menu.
+- **No cloud, no upload** — credentials stay on the board. Export is manual:
+  read them from the device screen, or use the serial log.
+
+### Phone dashboard
+
+- Start `CYDRA-CONTROL` from `SYSTEM → WEB CTRL`. Join the hotspot and open
+  `http://192.168.4.1:8080`.
+- Dashboard sections: scan, active tests, portal, recon, credentials,
+  brightness, password, reboot.
+- Default hotspot password is `cydra123`. Change it from `SYSTEM → WEB PASS`
+  before use around other people. The dashboard is unauthenticated on the local
+  hotspot.
+- The dashboard stays available across the portal's soft-AP switch; rejoin the
+  cloned SSID and reopen the panel.
 
 ### Touch and display
 
-- **Touch calibration wizard** — corner targets plus a fast tap battery; the
-  result is stored in NVS and survives a reflash.
-- **Live touch read** — raw and mapped coordinates for finding dead zones or a
-  sticky edge.
-- **Color test** — full-screen bars for checking panel tint and dead pixels.
-- **Smiley test** — a simple display proof-of-life with a blink animation.
-- **Brightness** — dim to full from the touch UI, persisted across boots.
+- **Calibration wizard** — corner targets plus a fast tap battery. The result is
+  stored in NVS and survives a reflash. Hold BOOT at power-on to force it.
+- **Live touch read** — raw and mapped coordinates for validating the panel,
+  finding dead zones, or checking edge drift.
+- **Colour test** — full-screen bars for panel tint and dead pixels.
+- **Smiley test** — display proof-of-life with a blink animation.
+- **Brightness** — dim to full from the touch UI, persisted in NVS under
+  `cydset`.
 
 ### System
 
 - **System info** — chip model, core count, flash size, free heap, and MAC.
-- **Deep sleep** — radios off, panel backlight off, wake by touch or BOOT.
+- **Deep sleep** — radios off, backlight off, wake by touch or BOOT.
 - **Reboot** — clean restart without unplugging the board.
 
 ### Storage
 
-- **SD card browser** — page through the card root, open folders, and write a
-  short field log with one tap.
+- **SD browser** — pages through the card root, opens folders, and writes
+  `/cyd-log.txt` with the firmware version and a short field snapshot.
+- **Card support** — FAT32, 32 GB or smaller. Pins: CS 5, CLK 18, MOSI 23,
+  MISO 19.
 
 ### Arcade
 
 - **Snake** — swipe to steer, tap the header to leave.
 - **Orbit** — a small wireframe solar-system toy.
-- **Matrix** — falling glyph rain, because every terminal needs one.
+- **Matrix** — falling glyph rain.
 
 ### Interface
 
 - 2.8" (240×320) and 3.5" (320×480) panel support.
 - Finger-sized menu rows and a 2×2 home grid.
-- BOOT button always means back or skip.
-- All graphics are drawn in code — the Cydra lens mark, the tiles, the icons.
+- BOOT always means back or skip.
+- All graphics are drawn in code: the lens mark, tiles, and category icons.
 
 ## Hardware
 
@@ -132,8 +206,7 @@ pio run -e cyd35 -t upload
 pio device monitor
 ```
 
-To keep PlatformIO's package cache inside the project instead of your home
-directory:
+To keep PlatformIO's package cache inside the project:
 
 ```bash
 PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd28
@@ -141,15 +214,14 @@ PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd28
 
 ### Prebuilt firmware
 
-Each release includes a merged image for both panels. Flash it at offset `0x0`
-with esptool:
+Each release includes a merged image for both panels. Flash at offset `0x0`:
 
 ```bash
 esptool.py --chip esp32 --port /dev/ttyUSB0 write_flash 0x0 cydra-cyd28-full.bin
 ```
 
 Use `cydra-cyd35-full.bin` for the 3.5" board. A full image replaces the
-bootloader and partition table, so back up anything you keep on the board first.
+bootloader and partition table, so back up anything stored on the board first.
 
 ### Arduino IDE
 
@@ -180,14 +252,15 @@ cydra/
 
 ## Intended use
 
-Cydra is a **passive survey and diagnostics tool for authorized penetration
-testing and security research**. It is intended for penetration testers, security
-researchers, network administrators, and makers who need a quick read on the
-wireless environment or a way to check a CYD build.
+Cydra is a **wireless assessment and diagnostics tool for authorized
+penetration testing and security research**. It is intended for penetration
+testers, red teams, security researchers, network administrators, and makers who
+need a small, readable field device without a laptop.
 
 Use it only on networks and devices you own or have explicit, written permission
-to test. Wireless scanning is regulated differently in every country; you are
-responsible for knowing and following the rules where you operate.
+to assess. Do not use it against, surveil, or disrupt networks you do not own.
+Wireless scanning and transmission are regulated differently in every country;
+you are responsible for knowing and following the rules where you operate.
 
 **Educational use only.** No responsibility is accepted for any misuse, damage,
 or legal consequences arising from the use of this firmware. No warranty is
@@ -196,8 +269,7 @@ provided, express or implied.
 ## Contributing
 
 Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md)
-first, and keep the project receive-only: no frame injection, no capture, no
-credential storage.
+first, and keep changes inside the documented authorized-assessment scope.
 
 ## License
 

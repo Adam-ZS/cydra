@@ -4,15 +4,19 @@ Thanks for taking a look. Cydra is a small project, so the rules are short.
 
 ## Scope
 
-Cydra is a **receive-only survey and diagnostics** firmware. Contributions must
-keep it that way:
+Cydra is an **authorized-testing toolkit** for the ESP32 Cheap Yellow Display.
+It includes passive survey tools and active wireless assessment tools. Keep
+contributions inside that documented scope:
 
-- No frame injection, deauthentication, beacon flooding, or captive portals.
-- No handshake capture, credential collection, or credential storage.
 - No hidden network activity, telemetry, or remote control.
-- No features that only work by attacking another device.
+- No personal data collection, exfiltration, or bundled credentials.
+- No destructive features that brick, erase, or persistently modify a target.
+- No features that only work against devices you do not own or have permission
+  to test.
+- Keep the `CYDRA-CONTROL` dashboard local to the board's hotspot.
 
-Display, touch, storage, system, and UI improvements are always welcome.
+Display, touch, storage, system, UI, and documentation improvements are always
+welcome.
 
 ## Before you open a PR
 

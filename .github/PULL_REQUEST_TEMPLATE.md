@@ -20,7 +20,7 @@
 
 - [ ] `pio run -e cyd28` passes
 - [ ] `pio run -e cyd35` passes
-- [ ] The change stays receive-only (no frame injection, capture, or credential storage)
+- [ ] The change stays inside the documented authorized-testing scope (no hidden network activity, telemetry, or personal data)
 - [ ] `CHANGELOG.md` updated for user-visible changes
 - [ ] Screenshots or a short clip attached for visual changes
 

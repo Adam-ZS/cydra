@@ -1,20 +1,17 @@
-// Cydra - a small field lens for the ESP32 Cheap Yellow Display.
-//
-// A hand-rolled UI for the 2.8" and 3.5" CYD boards: passive Wi-Fi and BLE
-// surveys, touch and display diagnostics, a few tiny games, and a file
-// browser. Nothing here injects frames, captures handshakes, or writes to
-// other devices.
+// Cydra - a hand-rolled field tool for the ESP32 Cheap Yellow Display.
 //
 // PlatformIO:  pio run -e cyd28 -t upload
 // Arduino IDE: install TFT_eSPI + NimBLE-Arduino, then copy User_Setup_CYD28.h
 //              (or User_Setup_CYD35.h) over the library's User_Setup.h.
 
 #include <Arduino.h>
-#include <esp_sleep.h>
 #include <Preferences.h>
+#include <esp_sleep.h>
 #include "config.h"
 #include "ui.h"
 #include "modules.h"
+#include "wifi_tests.h"
+#include "webui.h"
 
 UI ui;
 
@@ -22,22 +19,64 @@ static void wifiMenu() {
   static const char *items[] = {
       "CALIBRATE",
       "TOUCH READ",
+      "OPEN WIFI",
       "WI-FI SCAN",
-  };
-  static const char *intros[] = {
-      "Touchscreen calibration.\nTap each cross exactly at its centre, then let the fast tap battery finish.\nThe result is stored in NVS and survives a reflash.",
-      "Live raw and mapped touch values.\nUse it to spot dead zones or a sticky edge.\nBACK and QUIT return to this menu, BOOT always exits.",
-      "Passive 2.4 GHz survey.\nLists SSID, channel and signal strength.\nThe radio only listens; no frames are sent.",
+      "DEAUTH TEST",
+      "BEACON TEST",
+      "PORTAL TEST",
+      "CRED TEST",
+      "WPS SCAN",
+      "WPS CAPTURE",
+      "AUTH LOAD",
+      "PROBE LOAD",
+      "PROBE SNIFF",
+      "CHANNEL MAP",
+      "DEAUTH IDS",
+      "SAVED LOGINS",
   };
 
+  static const char *intros[] = {
+      "Touchscreen calibration.\nTap each cross exactly at its centre, then complete the fast tap battery.\nThe result is stored in NVS and survives a reflash.",
+      "Live raw and mapped touch values.\nUse it to validate the panel and find dead zones or edge drift.\nBACK and QUIT return to this menu, BOOT always exits.",
+      "Join an ordinary 2.4 GHz access point for connectivity checks.\nOpen or WPA2, then show the DHCP lease.",
+      "Passive 2.4 GHz survey.\nLists SSID, channel, RSSI, encryption and hidden networks.\nTap a row for details, BOOT exits.",
+      "Client disassociation test.\nSniffs the target channel, then sends unicast deauthentication frames to associated clients.\nUse it to verify management-frame protection on an authorized AP.",
+      "Beacon frame resilience test.\nGenerates beacon frames with randomized BSSIDs and common SSIDs, hopping channels 1 to 13.\nUse it to assess scanner and client behavior under load.",
+      "Captive portal assessment.\nPresents a twin SSID, optionally disassociates clients from the authorized AP, and serves a local captive page.\nSubmitted credentials are recorded for the engagement.\nTWIN = same name, CLONE = no disassociation, NEW SSID = branded page.",
+      "Common-key validation.\nTries 12345678, 123456789, 1234567890, password and 11111111 against every visible AP, one attempt per key.\nOpen APs are tested without a key. Failed BSSIDs are cached and skipped on the next sweep.",
+      "WPS survey.\nFinds access points advertising the WPS vendor information element and reports model, manufacturer and flags.",
+      "WPS handshake collection.\nCaptures the WPS EAPOL exchange, including M1-M8, nonces and the registrar key, and dumps it to serial for offline analysis.",
+      "Authentication load test.\nSends authentication frames with rotating random MACs to measure association-table behavior.",
+      "Probe request load test.\nSends probe requests for common SSIDs to measure client and scanner response under load.",
+      "Probe request survey.\nCollects MAC, SSID and RSSI from nearby clients while hopping channels every 150 ms.",
+      "Channel utilization map.\nLive frame density for channels 1 to 13.\nUse it to pick a quiet channel before an engagement.",
+      "Deauthentication monitor.\nCounts deauth and disassociation frames around you and keeps recent events with channel and subtype.",
+      "Assessment credential store.\nLists every login recorded by the portal or found by CRED TEST.\nStored in NVS under cydsavedLogins.",
+  };
+  // CALIBRATE and TOUCH READ live at the top of this menu on purpose: if the
+  // touch map drifts, the top-left tile and the first row are usually still
+  // reachable, so the panel can always be recalibrated without a computer.
   for (;;) {
-    int sel = ui.menu("WI-FI / TOUCH", items, 3, true);
+    int sel = ui.menu("WI-FI / TOUCH", items, 16, true);
     if (sel < 0) return;
     if (!ui.intro(items[sel], intros[sel])) continue;
     switch (sel) {
       case 0: ui.calibrateTouch(); break;
       case 1: modules::touchTest(ui); break;
-      case 2: modules::wifiScan(ui); break;
+      case 2: wifi_tests::openConnect(ui); break;
+      case 3: modules::wifiScan(ui); break;
+      case 4: wifi_tests::deauth(ui); break;
+      case 5: wifi_tests::beaconTest(ui); break;
+      case 6: wifi_tests::portalTest(ui); break;
+      case 7: wifi_tests::credTest(ui); break;
+      case 8: wifi_tests::wpsScan(ui); break;
+      case 9: wifi_tests::wpsPixie(ui); break;
+      case 10: wifi_tests::authLoad(ui); break;
+      case 11: wifi_tests::probeLoad(ui); break;
+      case 12: wifi_tests::probeSniff(ui); break;
+      case 13: wifi_tests::channelMap(ui); break;
+      case 14: wifi_tests::deauthIds(ui); break;
+      case 15: wifi_tests::savedLogins(ui); break;
       default: break;
     }
   }
@@ -87,18 +126,22 @@ static void systemMenu() {
       "SYSTEM INFO",
       "ABOUT",
       "BRIGHTNESS",
+      "WEB CTRL",
+      "WEB PASS",
       "DEEP SLEEP",
       "REBOOT",
   };
   static const char *sysIntro[] = {
       "Serial and radio summary for this board.\nChip, flash size, heap and MAC.",
-      "Version, build and credits.",
+      "Version, build and feature summary.",
       "Panel backlight from dim to full.",
+      "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
+      "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
       "Stops the radios and powers down. BOOT wakes it.",
       "Restarts the firmware.",
   };
   for (;;) {
-    int sel = ui.menu("SYSTEM", items, 5, true);
+    int sel = ui.menu("SYSTEM", items, 7, true);
     if (sel < 0) return;
     if (!ui.intro(items[sel], sysIntro[sel])) continue;
     switch (sel) {
@@ -171,6 +214,32 @@ static void systemMenu() {
         break;
       }
       case 3:
+        webui::control(ui);
+        break;
+      case 4: {
+        char np[9] = "";
+        if (ui.textInput("AP PASSWORD", np, sizeof(np)) && strlen(np)) {
+          for (size_t i = strlen(np); i < 8; i++) np[i] = '0';
+          np[8] = 0;
+          Preferences pw;
+          if (pw.begin("cydweb", false)) {
+            pw.putString("pass", np);
+            pw.end();
+          }
+          ui.tft().fillScreen(C_BG);
+          ui.header("WEB PASS", true);
+          ui.tft().setTextDatum(TL_DATUM);
+          ui.tft().setTextColor(C_GOOD, C_BG);
+          ui.tft().drawString("password saved", 12, 60, 2);
+          ui.tft().setTextColor(C_TEXT, C_BG);
+          ui.tft().drawString(np, 12, 88, 3);
+          ui.footer("TAP = BACK");
+          int px, py;
+          ui.waitTap(px, py, true);
+        }
+        break;
+      }
+      case 5:
         ui.tft().fillScreen(C_BG);
         ui.header("DEEP SLEEP", false);
         ui.tft().setTextDatum(TL_DATUM);
@@ -192,7 +261,7 @@ static void systemMenu() {
           }
         }
         break;
-      case 4:
+      case 6:
         ui.tft().fillScreen(C_BG);
         ui.header("SYSTEM", false);
         ui.tft().setTextDatum(TL_DATUM);
@@ -217,11 +286,13 @@ void setup() {
 
   pinMode(0, INPUT_PULLUP);       // BOOT button = back / skip
 
-  // 160 MHz keeps the UI smooth and the board cool. The surveys are receive
-  // only, so there is no transmit path that needs the extra headroom.
+  // 160 MHz keeps the UI smooth, Wi-Fi happy, and draws less current than the
+  // default 240 MHz. The radio work still has plenty of headroom.
   setCpuFrequencyMhz(160);
 
   ui.begin();
+
+  // Instant proof of life, before any touch input is needed.
   ui.splash();
 
   // First boot, or BOOT held while powering up: run the touch wizard.
@@ -239,8 +310,8 @@ void loop() {
       "SYSTEM",
   };
   static const char *subs[] = {
-      "passive survey",
-      "passive scan",
+      "survey + test",
+      "advert scan",
       "display + touch",
       "info + tools",
   };

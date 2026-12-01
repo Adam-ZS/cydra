@@ -4,6 +4,33 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-01
+
+### Added
+
+- Full 2.4 GHz wireless assessment suite: deauthentication test, beacon test,
+  captive portal assessment, common-key validation, WPS survey, WPS capture,
+  authentication load test, and probe request load test.
+- Probe request survey, live channel utilization map, and deauthentication
+  monitor.
+- `CYDRA-CONTROL` phone dashboard with scan, active tests, portal, recon,
+  credentials, brightness, password, and reboot controls.
+- Captured portal credentials stored in NVS and viewable from the device.
+- SD field log includes the current firmware version.
+
+### Changed
+
+- Wi-Fi menu expanded to 16 tools; home subtitle now reads "survey + test".
+- About screen lists the full feature set and the authorized-testing notice.
+- README, SECURITY, CONTRIBUTING, and issue/PR templates updated for the full
+  toolkit.
+- Firmware version bumped to `0.2.0`.
+
+### Removed
+
+- The old love-letter splash animation, the crude closing card, the AF mark, and
+  all legacy branding strings.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added
@@ -20,5 +47,4 @@ All notable changes to Cydra are recorded here. The format follows
 
 ### Notes
 
-- This is the first public release. Wireless features are receive-only.
-- Intended for education, diagnostics, and authorized testing only.
+- First public release, focused on survey and diagnostics.

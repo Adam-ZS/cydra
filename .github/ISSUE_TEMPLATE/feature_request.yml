@@ -6,8 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Cydra is receive-only by design. Please keep suggestions inside that
-        scope: no frame injection, capture, or credential collection.
+        Cydra is an authorized-testing toolkit for the ESP32 CYD. Please keep
+        suggestions inside that scope: no hidden network activity, telemetry,
+        or personal data collection.
   - type: textarea
     id: problem
     attributes:
@@ -26,10 +27,12 @@ body:
       label: Area
       options:
         - Wi-Fi survey
+        - Wireless testing
         - BLE survey
         - Touch / display
         - System
         - Storage
+        - Phone control panel
         - Arcade
         - UI / theme
         - Build / docs

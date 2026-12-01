@@ -172,7 +172,7 @@ def screen_home():
     tw = (w - m * 2 - gap) // 2
     th = (h - top - 18 - m - gap) // 2
     items = [
-        ("01", "WI-FI", "passive survey"),
+        ("01", "WI-FI", "survey + test"),
         ("02", "BLE", "passive scan"),
         ("03", "TOOLS", "display + touch"),
         ("04", "SYSTEM", "info + tools"),
@@ -206,8 +206,11 @@ def screen_wifi():
     header(d, w, "WI-FI / TOUCH")
     d.text((12 * s, 38 * s), "SELECT A TOOL", font=font(MONO, 7 * s), fill=MUTED)
     row(d, 54, "CALIBRATE", "touch", s)
-    row(d, 86, "TOUCH READ", "raw", s)
-    row(d, 118, "WI-FI SCAN", "passive", s, hi=True)
+    row(d, 86, "WI-FI SCAN", "passive", s)
+    row(d, 118, "DEAUTH TEST", "802.11w", s, hi=True)
+    row(d, 150, "BEACON TEST", "load", s)
+    row(d, 182, "PORTAL TEST", "captive", s)
+    row(d, 214, "WPS CAPTURE", "eapol", s)
     footer(d, w, h, "BOOT = BACK", s)
     return img
 
@@ -243,17 +246,19 @@ def screen_about():
     header(d, w, "ABOUT")
     d.text((12 * s, 42 * s), "CYDRA", font=font(MONO_B, 14 * s), fill=GREEN)
     d.text((12 * s, 64 * s), "FIELD LENS", font=font(MONO_B, 8 * s), fill=AMBER)
-    d.text((12 * s, 82 * s), "v0.1.0  //  field build", font=font(MONO, 7 * s), fill=MUTED)
+    d.text((12 * s, 82 * s), "v0.2.0  //  field build", font=font(MONO, 7 * s), fill=MUTED)
     lines = [
-        "Passive Wi-Fi survey",
-        "Passive BLE survey",
-        "Touch, display and system tools",
-        "No frame injection or capture",
+        "Deauth + beacon tests",
+        "Portal + credential tests",
+        "WPS survey + capture",
+        "Auth/probe load tests",
+        "Channel map + deauth IDS",
+        "Phone panel + SD logs",
     ]
     for i, line in enumerate(lines):
         d.text((12 * s, (104 + i * 16) * s), line, font=font(MONO, 7 * s), fill=TEXT)
-    d.text((12 * s, 180 * s), "Open source. Built for learning.", font=font(MONO, 7 * s), fill=MUTED)
-    d.text((12 * s, 194 * s), "Use only on networks you own.", font=font(MONO, 7 * s), fill=MUTED)
+    d.text((12 * s, 208 * s), "Authorized testing only.", font=font(MONO, 7 * s), fill=MUTED)
+    d.text((12 * s, 222 * s), "Use on networks you own.", font=font(MONO, 7 * s), fill=MUTED)
     lens(d, 200 * s, 56 * s, 22 * s)
     footer(d, w, h, "BOOT = BACK", s)
     return img
