@@ -1,0 +1,46 @@
+#pragma once
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include "config.h"
+
+// Calibration data derived from four corner taps. Stored in NVS so the board
+// remembers it across reboots and reflashes of the application.
+struct TouchCal {
+  bool valid = false;
+  bool xFromY = false;   // screen X axis is fed by the raw Y channel
+  bool xInv = false;     // raw value decreases as screen X increases
+  bool yFromX = false;   // screen Y axis is fed by the raw X channel
+  bool yInv = false;
+  int16_t xMin = TOUCH_FALLBACK_MIN;
+  int16_t xMax = TOUCH_FALLBACK_MAX;
+  int16_t yMin = TOUCH_FALLBACK_MIN;
+  int16_t yMax = TOUCH_FALLBACK_MAX;
+};
+
+// Minimal bit-banged XPT2046 driver. The touch controller on the CYD lives on
+// its own SPI pins, so bit-banging avoids fighting TFT_eSPI over the bus.
+class TouchXPT {
+public:
+  bool begin(int screenW, int screenH);
+  bool readRaw(int &rx, int &ry);   // true only while the panel is pressed
+  bool read(int &sx, int &sy);      // mapped screen coordinates
+  bool pressed();
+
+  int rawX() const { return _rawX; }
+  int rawY() const { return _rawY; }
+
+  TouchCal cal;
+
+  void saveCalibration();
+  void loadCalibration();
+
+private:
+  uint16_t xptRead(uint8_t cmd);
+  uint16_t median5(uint8_t cmd);
+
+  int _w = 320;
+  int _h = 240;
+  int _rawX = 0;
+  int _rawY = 0;
+};

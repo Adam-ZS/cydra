@@ -1,0 +1,17 @@
+#pragma once
+
+class UI;
+
+namespace modules {
+void smiley(UI &ui);
+void wifiScan(UI &ui);
+void bleScan(UI &ui);
+void systemInfo(UI &ui);
+void touchTest(UI &ui);
+void colorTest(UI &ui);
+void about(UI &ui);
+void snake(UI &ui);
+void orbit(UI &ui);
+void matrix(UI &ui);
+void sdFiles(UI &ui);
+}

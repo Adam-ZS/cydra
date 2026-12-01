@@ -1,0 +1,23 @@
+# PlatformIO
+.pio/
+.pio-core/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Build output
+*.bin
+*.elf
+*.map
+*.hex
+
+# Editor and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Release artifacts
+dist/
