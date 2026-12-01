@@ -16,15 +16,32 @@ checks, a file browser, and a few tiny games for the quiet moments.
 ## What it is
 
 Cydra is a hand-rolled firmware for the yellow ESP32 CYD boards. It is built for
-penetration testers, security researchers, network administrators, and makers who
-want a small, readable field device without a laptop. Every wireless feature is
+**penetration testers, security researchers, network administrators, and makers**
+who want a small, readable field device without a laptop. Every wireless feature is
 **receive-only**: Cydra listens, lists, and reports. It does not inject frames,
 capture handshakes, open captive portals, or store credentials.
 
 The UI is a dark terminal theme drawn with TFT_eSPI primitives. No image assets,
 no web dashboard, no cloud account. Flash it, tap the screen, and go.
 
+> **For authorized penetration testing and security research.** Use Cydra only on
+> networks and devices you own or have explicit, written permission to test.
+> **Educational use only.** No responsibility is accepted for any misuse, damage,
+> or legal consequences arising from the use of this firmware. No warranty is
+> provided, express or implied.
+
 ![Cydra screens](docs/device-trio.png)
+
+## Features at a glance
+
+| Category | What you get |
+| --- | --- |
+| **Wireless survey** | Receive-only Wi-Fi scan (SSID, channel, RSSI, encryption, hidden networks) and BLE advertisement scan |
+| **Touch and display** | Touch calibration, live raw/mapped touch read, colour test, smiley test, brightness control |
+| **System** | Chip model, cores, flash size, free heap, MAC, deep sleep, reboot |
+| **Storage** | SD card browser and one-tap field log |
+| **Arcade** | Snake, Orbit, and Matrix |
+| **Interface** | 2.8" and 3.5" panel support, 2×2 home grid, finger-sized rows, BOOT-to-go-back |
 
 ## Features
 
@@ -163,15 +180,16 @@ cydra/
 
 ## Intended use
 
-Cydra is a **passive survey and diagnostics tool**. It is intended for
-penetration testers, security researchers, network administrators, and makers
-who need a quick read on the wireless environment or a way to check a CYD build.
+Cydra is a **passive survey and diagnostics tool for authorized penetration
+testing and security research**. It is intended for penetration testers, security
+researchers, network administrators, and makers who need a quick read on the
+wireless environment or a way to check a CYD build.
 
 Use it only on networks and devices you own or have explicit, written permission
 to test. Wireless scanning is regulated differently in every country; you are
 responsible for knowing and following the rules where you operate.
 
-**Educational use only.** The author is not responsible for any misuse, damage,
+**Educational use only.** No responsibility is accepted for any misuse, damage,
 or legal consequences arising from the use of this firmware. No warranty is
 provided, express or implied.
 
@@ -184,7 +202,3 @@ credential storage.
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-Built with cold coffee and a cheap yellow display.
