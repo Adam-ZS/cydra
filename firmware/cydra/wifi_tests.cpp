@@ -1543,7 +1543,10 @@ void portalTest(UI &ui) {
   // to inject deauth frames. Configuring the STA channel before softAP() was
   // making the AP fail to come up on some CYD boards.
   bool doDeauth = (mode <= 1 && haveTarget);
-  WiFi.mode(doDeauth ? WIFI_AP_STA : WIFI_AP);
+  // Bruce runs the portal as a plain AP even while it injects. Raw frames go
+  // out through WIFI_IF_AP, and the AP is already pinned to the target
+  // channel, so there is no STA interface to fight the AP for the radio.
+  WiFi.mode(WIFI_AP);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(false);
 
@@ -1551,12 +1554,7 @@ void portalTest(UI &ui) {
   WiFi.softAPConfig(portalIp, portalIp, IPAddress(255, 255, 255, 0));
   bool ok = WiFi.softAP(apSsid.c_str(), nullptr, channel, 0, 8);
   if (ok) {
-    if (doDeauth) {
-      // Pin the STA side after the AP is up. The AP is already on `channel`;
-      // this just stops the STA from hopping away while we inject.
-      esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
-    }
-    delay(1200);
+    delay(3000);
     yield();
     uint8_t prim = 0;
     wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
