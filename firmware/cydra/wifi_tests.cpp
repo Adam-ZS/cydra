@@ -323,6 +323,16 @@ int currentClientCount() {
 // Raw management TX. In APSTA the STA interface can reject frames while the
 // softAP owns the radio, so fall back to the AP interface before giving up.
 bool rawTx(const uint8_t *f, int len) {
+  // Pick the interface that actually owns the radio. In AP/APSTA the STA
+  // interface can report success while silently dropping management frames,
+  // which looked like "KICKING" on screen but never reached the client.
+  wifi_mode_t wm = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&wm);
+  bool apFirst = (wm == WIFI_MODE_AP || wm == WIFI_MODE_APSTA);
+  if (apFirst) {
+    if (esp_wifi_80211_tx(WIFI_IF_AP, f, len, false) == ESP_OK) return true;
+    return esp_wifi_80211_tx(WIFI_IF_STA, f, len, false) == ESP_OK;
+  }
   if (esp_wifi_80211_tx(WIFI_IF_STA, f, len, false) == ESP_OK) return true;
   return esp_wifi_80211_tx(WIFI_IF_AP, f, len, false) == ESP_OK;
 }
@@ -1786,7 +1796,6 @@ void portalTest(UI &ui) {
       memset(&staList, 0, sizeof(staList));
       if (esp_wifi_ap_get_sta_list(&staList) == ESP_OK) {
         if (staList.num > 0) {
-          if (joined == 0) pauseUntil = millis() + 9000;
           joined = staList.num;
         } else {
           joined = 0;
