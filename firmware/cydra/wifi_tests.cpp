@@ -216,6 +216,8 @@ struct ClientInfo {
 ClientInfo gClients[80];
 volatile int gClientCount = 0;
 volatile uint16_t gEapol = 0;
+volatile uint32_t gTxOk = 0;
+volatile uint32_t gTxFail = 0;
 uint8_t gSniffAp[6];
 volatile bool gSniffFilter = false;
 volatile uint8_t gSniffCh = 6;
@@ -249,9 +251,16 @@ void IRAM_ATTR clientSniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     }
   } else if (typ == 0) {
     uint8_t st = (fc >> 4) & 0x0F;
-    if (st != 0 && st != 2) return;               // assoc / reassoc request
-    ap = a1;
-    cl = a2;
+    if (st == 4) {                                // probe request: learn nearby clients
+      if (!gSniffFilter) return;
+      ap = gSniffAp;                              // assume it belongs to the target
+      cl = a2;
+    } else if (st == 0 || st == 2) {              // assoc / reassoc request
+      ap = a1;
+      cl = a2;
+    } else {
+      return;
+    }
   } else {
     return;
   }
@@ -338,6 +347,7 @@ bool rawTx(const uint8_t *f, int len) {
       delay(1);
       err = esp_wifi_80211_tx(ifx, f, len, false);
     }
+    if (err == ESP_OK) gTxOk++; else gTxFail++;
     return err == ESP_OK;
   };
 

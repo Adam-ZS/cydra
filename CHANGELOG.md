@@ -7,6 +7,7 @@ All notable changes to Cydra are recorded here. The format follows
 ## [0.2.1]
 
 ### Fixed
+- Learn nearby client MACs from probe requests so idle stations can be deauthenticated, not just stations actively passing data.
 - Retry raw 802.11 TX up to 8 times when the ESP32 driver reports `ESP_ERR_NO_MEM`, so deauth frames are not silently dropped under load.
  - 2026-12-02
 
