@@ -11,7 +11,7 @@ moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.2.0-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.1-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -40,8 +40,8 @@ firmware.
 | Area | Tools |
 | --- | --- |
 | **2.4 GHz survey** | Wi-Fi scan, probe request survey, channel utilization map, deauthentication monitor |
-| **2.4 GHz assessment** | Deauthentication test, beacon frame test, captive portal assessment, common-key validation, WPS survey, WPS capture, authentication load test, probe request load test |
-| **Credential workflow** | Portal capture, common-key results, saved-login viewer, failed-key cache |
+| **2.4 GHz assessment** | Target Deauth, Deauth Flood, Beacon Spam, EvilPortal + Deauth, Deauth + Clone, Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
+| **Credential workflow** | Portal capture, Pass Test results, Saved Creds viewer, failed-key cache |
 | **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
 | **Touch and display** | Calibration wizard, live touch read, colour test, smiley test, brightness |
 | **System** | Chip and flash inventory, heap, MAC, deep sleep, reboot |
@@ -64,24 +64,24 @@ firmware.
 
 ### 2.4 GHz assessment
 
-- **Deauthentication test** — selects an authorized AP, sniffs its channel, and
+- **Target Deauth** — selects an authorized AP, sniffs its channel, and
   sends unicast deauthentication frames to associated clients. Use it to verify
   whether the AP enforces management-frame protection (802.11w) and whether
   clients reconnect as expected. The screen reports frames sent and clients
   seen.
-- **Beacon frame test** — generates beacon frames with randomized BSSIDs and a
+- **Beacon Spam** — generates beacon frames with randomized BSSIDs and a
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **Captive portal assessment** — presents a twin SSID and serves a local
+- **EvilPortal + Deauth** — presents a twin SSID and serves a local
   captive page. Three modes:
-  - `TWIN` — same SSID as the authorized AP, with client disassociation.
-  - `CLONE` — same SSID, no disassociation.
+  - `EVILPORTAL + DEAUTH` — same SSID as the authorized AP, with client disassociation.
+  - `DEAUTH + CLONE` — same SSID, clones the AP and disassociates clients.
   - `NEW SSID` — a separate branded SSID.
   Submitted credentials are recorded for the engagement. The screen shows
   visitor count, the last submitted password, and up to six client IP/OS
   fingerprints.
-- **Common-key validation (`CRED TEST`)** — tries five common keys
+- **Pass Test** — tries five common keys
   against every visible AP:
   - `12345678`
   - `123456789`
@@ -91,25 +91,27 @@ firmware.
 
   One attempt per key per AP, 1800 ms per attempt. Open APs are tested without a
   key. A failed BSSID is cached in NVS under `cydpasstest` and skipped on the
-  next sweep; `CLEAR FAILED` resets that list. A match is written to the saved
-  login store and shown on screen. Stop at any time with BOOT or a tap.
+  next sweep; `CLEAR FAILED` resets that list. A match is written to Saved
+  Creds and shown on screen with the SSID and key side by side; long keys drop
+  to the small font and scale to fit the panel. Stop at any time with BOOT or a
+  tap.
 - **WPS survey** — finds access points advertising the WPS vendor information
   element and reports model, manufacturer, and flags.
 - **WPS capture** — collects the WPS EAPOL exchange (M1–M8, nonces, registrar
   key) and dumps it to serial for offline analysis. The ESP32 SDK has no
   registrar API, so PIN recovery is an offline `pixiewps` step on a PC.
-- **Authentication load test** — sends authentication frames with rotating
+- **Auth Flood** — sends authentication frames with rotating
   random MACs to measure association-table behavior and client impact.
-- **Probe request load test** — sends probe requests for a rotating set of
+- **Probe Flood** — sends probe requests for a rotating set of
   common SSIDs to measure client and scanner response under load.
 
 ### Credential workflow
 
-- **Saved logins** — pages through every login recorded by the portal or found
-  by `CRED TEST`. Stored in NVS under `cydcreds`; survives a reboot until
+- **Saved Creds** — pages through every login recorded by the portal or found
+  by `PASS TEST`. Stored in NVS under `cydcreds`; survives a reboot until
   cleared.
-- **Failed-key cache** — `CRED TEST` remembers BSSIDs that did not match, so
-  repeat sweeps are faster. Clear it from the `CRED TEST` menu.
+- **Failed-key cache** — `PASS TEST` remembers BSSIDs that did not match, so
+  repeat sweeps are faster. Clear it from the `PASS TEST` menu.
 - **No cloud, no upload** — credentials stay on the board. Export is manual:
   read them from the device screen, or use the serial log.
 

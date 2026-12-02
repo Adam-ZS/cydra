@@ -991,10 +991,10 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9dffb6;margi
 
 <details><summary>ACTIVE TESTS</summary><div class=body>
 <p class=note>Deauth all hops every channel and disassoc every client it sees. Beacon test uses bait names. Load tests churn tables and rarely disconnect anyone.</p>
-<button class=bad onclick=go('/api/deauth?all=1')>DEAUTH ALL</button>
-<button class=warn onclick=go('/api/beacon?on=1')>BEACON TEST</button>
-<button onclick=go('/api/auth')>AUTH LOAD</button>
-<button onclick=go('/api/probeload')>PROBE LOAD</button>
+<button class=bad onclick=go('/api/deauth?all=1')>DEAUTH FLOOD</button>
+<button class=warn onclick=go('/api/beacon?on=1')>BEACON SPAM</button>
+<button onclick=go('/api/auth')>AUTH FLOOD</button>
+<button onclick=go('/api/probeload')>PROBE FLOOD</button>
 <div class=row><span class=k>FRAMES</span><span class=v id=frames>0</span></div>
 <div class=row><span class=k>CHANNEL</span><span class=v id=ch>6</span></div>
 </div></details>
@@ -1009,7 +1009,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9dffb6;margi
 <button onclick=go('/api/recon?m=ids')>DEAUTH IDS</button>
 <div id=bars class=m></div></div></details>
 
-<details><summary>PORTAL TEST</summary><div class=body>
+<details><summary>EVIL PORTAL</summary><div class=body>
 <p class=note>Clones a network from the scan list, disassoc its clients and serves a login page on port 80. The control panel moves with the AP: rejoin the cloned name and open 192.168.4.1:8080.</p>
 <div class=row><span class=k>STYLE</span><span>
 <select id=twin><option value=0>same name<option value=1>invisible<option value=2>guest suffix</select></span></div>
@@ -1020,7 +1020,7 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9dffb6;margi
 <div id=devs class=m></div>
 </div></details>
 
-<details><summary>CRED TEST</summary><div class=body>
+<details><summary>PASS TEST</summary><div class=body>
 <p class=note>Runs a short common-key list against the scanned networks, one attempt at a time, and logs any hit. Six and a half seconds per key.</p>
 <button onclick=go('/api/passtest?run=1')>START SWEEP</button>
 <button onclick=go('/api/passtest?clear=1')>RESET</button>
@@ -1154,10 +1154,10 @@ void beginApi() {
     for (int i = 0; i < gVisitorCount; i++) {
       if (i) j += ",";
       char ip[20];
-      snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)(gVisitors[i].ip >> 24) & 0xFF,
-               (unsigned)(gVisitors[i].ip >> 16) & 0xFF,
+      snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)gVisitors[i].ip & 0xFF,
                (unsigned)(gVisitors[i].ip >> 8) & 0xFF,
-               (unsigned)gVisitors[i].ip & 0xFF);
+               (unsigned)(gVisitors[i].ip >> 16) & 0xFF,
+               (unsigned)(gVisitors[i].ip >> 24) & 0xFF);
       j += "{\"ip\":\"" + String(ip) + "\",\"os\":\"" +
            String(osName[gVisitors[i].os < 6 ? gVisitors[i].os : 0]) + "\"}";
     }
@@ -1515,11 +1515,11 @@ void control(UI &ui) {
       t.drawString("MODE", 12, 176, 1);
       t.setTextColor(gMode == M_IDLE ? C_MUTED : C_BAD, C_BG);
       const char *mode = gPortalOn ? "PORTAL"
-                         : gMode == M_DEAUTH_ALL ? "DEAUTH ALL"
-                         : gMode == M_DEAUTH_AP ? "DEAUTH AP"
+                         : gMode == M_DEAUTH_ALL ? "DEAUTH FLOOD"
+                         : gMode == M_DEAUTH_AP ? "TARGET DEAUTH"
                          : gMode == M_BEACON ? "BEACON"
-                         : gMode == M_AUTH ? "AUTH LOAD"
-                         : gMode == M_PROBE_LOAD ? "PROBE LOAD"
+                         : gMode == M_AUTH ? "AUTH FLOOD"
+                         : gMode == M_PROBE_LOAD ? "PROBE FLOOD"
                          : gMode == M_RECON_PROBE ? "PROBE SNIFF"
                          : gMode == M_RECON_CHAN ? "CHANNEL MAP"
                          : gMode == M_RECON_IDS ? "DEAUTH IDS" : "IDLE";

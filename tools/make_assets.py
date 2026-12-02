@@ -207,9 +207,9 @@ def screen_wifi():
     d.text((12 * s, 38 * s), "SELECT A TOOL", font=font(MONO, 7 * s), fill=MUTED)
     row(d, 54, "CALIBRATE", "touch", s)
     row(d, 86, "WI-FI SCAN", "passive", s)
-    row(d, 118, "DEAUTH TEST", "802.11w", s, hi=True)
-    row(d, 150, "BEACON TEST", "load", s)
-    row(d, 182, "PORTAL TEST", "captive", s)
+    row(d, 118, "DEAUTH FLOOD", "802.11w", s, hi=True)
+    row(d, 150, "BEACON SPAM", "load", s)
+    row(d, 182, "EVIL PORTAL", "captive", s)
     row(d, 214, "WPS CAPTURE", "eapol", s)
     footer(d, w, h, "BOOT = BACK", s)
     return img
@@ -246,7 +246,7 @@ def screen_about():
     header(d, w, "ABOUT")
     d.text((12 * s, 42 * s), "CYDRA", font=font(MONO_B, 14 * s), fill=GREEN)
     d.text((12 * s, 64 * s), "FIELD LENS", font=font(MONO_B, 8 * s), fill=AMBER)
-    d.text((12 * s, 82 * s), "v0.2.0  //  field build", font=font(MONO, 7 * s), fill=MUTED)
+    d.text((12 * s, 82 * s), "v0.2.1  //  field build", font=font(MONO, 7 * s), fill=MUTED)
     lines = [
         "Deauth + beacon tests",
         "Portal + credential tests",

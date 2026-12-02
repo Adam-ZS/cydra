@@ -716,8 +716,11 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
 bool UI::waitRawPress(int &rx, int &ry) {
   for (;;) {
     if (digitalRead(0) == LOW) {
-      delay(30);
-      if (digitalRead(0) == LOW) return false;   // BOOT = skip
+      // Require a deliberate one-second hold. A floating/low BOOT pin at
+      // power-on used to skip the wizard instantly and leave fallback mapping.
+      uint32_t held = millis();
+      while (digitalRead(0) == LOW && millis() - held < 1000) delay(10);
+      if (digitalRead(0) == LOW) return false;
     }
     if (_touch.readRaw(rx, ry)) {
       // Accept the first solid sample; a second one just refines it. Requiring
@@ -736,12 +739,13 @@ bool UI::waitRawPress(int &rx, int &ry) {
 }
 
 void UI::drawCalTarget(int x, int y) {
-  _tft.drawCircle(x, y, 14, C_AMBER);
-  _tft.drawCircle(x, y, 6, C_AMBER);
-  _tft.drawFastHLine(x - 22, y, 10, C_AMBER);
-  _tft.drawFastHLine(x + 12, y, 10, C_AMBER);
-  _tft.drawFastVLine(x, y - 22, 10, C_AMBER);
-  _tft.drawFastVLine(x, y + 12, 10, C_AMBER);
+  _tft.fillCircle(x, y, 20, C_AMBER);
+  _tft.drawCircle(x, y, 26, C_AMBER);
+  _tft.drawCircle(x, y, 9, C_BG);
+  _tft.drawFastHLine(x - 34, y, 12, C_AMBER);
+  _tft.drawFastHLine(x + 23, y, 12, C_AMBER);
+  _tft.drawFastVLine(x, y - 34, 12, C_AMBER);
+  _tft.drawFastVLine(x, y + 23, 12, C_AMBER);
 }
 
 void UI::calibrateTouch() {
@@ -778,7 +782,7 @@ void UI::calibrateTouch() {
       _tft.setTextColor(C_MUTED, C_BG);
       _tft.drawString("tap the orange dot, then lift", W / 2, H / 2 + 16, 1);
       _tft.setTextColor(C_MUTED, C_BG);
-      _tft.drawString("hold BOOT 1s to skip", W / 2, H - 16, 1);
+      _tft.drawString("hold BOOT 1s = skip", W / 2, H - 16, 1);
       drawCalTarget(tx[i], ty[i]);
 
       int rx, ry;

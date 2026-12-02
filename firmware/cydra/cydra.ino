@@ -21,18 +21,18 @@ static void wifiMenu() {
       "TOUCH READ",
       "OPEN WIFI",
       "WI-FI SCAN",
-      "DEAUTH TEST",
-      "BEACON TEST",
-      "PORTAL TEST",
-      "CRED TEST",
+      "DEAUTH FLOOD",
+      "BEACON SPAM",
+      "EVIL PORTAL",
+      "PASS TEST",
       "WPS SCAN",
       "WPS CAPTURE",
-      "AUTH LOAD",
-      "PROBE LOAD",
+      "AUTH FLOOD",
+      "PROBE FLOOD",
       "PROBE SNIFF",
       "CHANNEL MAP",
       "DEAUTH IDS",
-      "SAVED LOGINS",
+      "SAVED CREDS",
   };
 
   static const char *intros[] = {
@@ -40,9 +40,9 @@ static void wifiMenu() {
       "Live raw and mapped touch values.\nUse it to validate the panel and find dead zones or edge drift.\nBACK and QUIT return to this menu, BOOT always exits.",
       "Join an ordinary 2.4 GHz access point for connectivity checks.\nOpen or WPA2, then show the DHCP lease.",
       "Passive 2.4 GHz survey.\nLists SSID, channel, RSSI, encryption and hidden networks.\nTap a row for details, BOOT exits.",
-      "Client disassociation test.\nSniffs the target channel, then sends unicast deauthentication frames to associated clients.\nUse it to verify management-frame protection on an authorized AP.",
-      "Beacon frame resilience test.\nGenerates beacon frames with randomized BSSIDs and common SSIDs, hopping channels 1 to 13.\nUse it to assess scanner and client behavior under load.",
-      "Captive portal assessment.\nPresents a twin SSID, optionally disassociates clients from the authorized AP, and serves a local captive page.\nSubmitted credentials are recorded for the engagement.\nTWIN = same name, CLONE = no disassociation, NEW SSID = branded page.",
+      "Target deauth.\nSniffs the target channel, then sends unicast deauthentication frames to associated clients.\nUse it to verify management-frame protection on an authorized AP.",
+      "Beacon spam.\nGenerates beacon frames with randomized BSSIDs and common SSIDs, hopping channels 1 to 13.\nUse it to assess scanner and client behavior under load.",
+      "Evil portal assessment.\nPresents a twin SSID, optionally disassociates clients from the authorized AP, and serves a local captive page.\nSubmitted credentials are recorded for the engagement.\nEVILPORTAL + DEAUTH = portal with target disassociation, DEAUTH + CLONE = clone and disassociate, NEW SSID = branded page.",
       "Common-key validation.\nTries 12345678, 123456789, 1234567890, password and 11111111 against every visible AP, one attempt per key.\nOpen APs are tested without a key. Failed BSSIDs are cached and skipped on the next sweep.",
       "WPS survey.\nFinds access points advertising the WPS vendor information element and reports model, manufacturer and flags.",
       "WPS handshake collection.\nCaptures the WPS EAPOL exchange, including M1-M8, nonces and the registrar key, and dumps it to serial for offline analysis.",
@@ -51,7 +51,7 @@ static void wifiMenu() {
       "Probe request survey.\nCollects MAC, SSID and RSSI from nearby clients while hopping channels every 150 ms.",
       "Channel utilization map.\nLive frame density for channels 1 to 13.\nUse it to pick a quiet channel before an engagement.",
       "Deauthentication monitor.\nCounts deauth and disassociation frames around you and keeps recent events with channel and subtype.",
-      "Assessment credential store.\nLists every login recorded by the portal or found by CRED TEST.\nStored in NVS under cydsavedLogins.",
+      "Assessment credential store.\nLists every login recorded by the portal or found by PASS TEST.\nStored in NVS under cydsavedLogins.",
   };
   // CALIBRATE and TOUCH READ live at the top of this menu on purpose: if the
   // touch map drifts, the top-left tile and the first row are usually still
@@ -297,6 +297,12 @@ void setup() {
 
   // First boot, or BOOT held while powering up: run the touch wizard.
   bool forceCal = (digitalRead(0) == LOW);
+  if (forceCal) {
+    // BOOT is still held here. If we enter the wizard now its first
+    // waitRawPress() sees the same LOW and bails out, so wait for release.
+    while (digitalRead(0) == LOW) delay(20);
+    delay(200);
+  }
   if (forceCal || !ui.touchCalibrated()) {
     ui.calibrateTouch();
   }

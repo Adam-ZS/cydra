@@ -4,6 +4,24 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-02
+
+### Fixed
+
+- EvilPortal + Deauth and Deauth + Clone now send management frames through
+  the active interface and keep the clone running after clients join.
+- Portal capture pauses deauthentication long enough for the page to render
+  and post, so captured keys are not lost to the join/retry loop.
+- Pass Test now tries five common keys and shows SSID and password side by
+  side, with long keys scaled to fit the panel.
+- Saved Creds uses the same two-column layout.
+
+### Changed
+
+- Feature names now follow the familiar Bruce layout: Target Deauth, Deauth
+  Flood, Beacon Spam, EvilPortal + Deauth, Deauth + Clone, Pass Test, Auth
+  Flood, Probe Flood, Saved Creds.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
