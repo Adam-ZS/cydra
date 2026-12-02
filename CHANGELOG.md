@@ -4,7 +4,11 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.2.1] - 2026-12-02
+## [0.2.1]
+
+### Fixed
+- Retry raw 802.11 TX up to 8 times when the ESP32 driver reports `ESP_ERR_NO_MEM`, so deauth frames are not silently dropped under load.
+ - 2026-12-02
 
 ### Fixed
 

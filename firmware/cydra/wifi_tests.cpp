@@ -329,12 +329,24 @@ bool rawTx(const uint8_t *f, int len) {
   wifi_mode_t wm = WIFI_MODE_NULL;
   esp_wifi_get_mode(&wm);
   bool apFirst = (wm == WIFI_MODE_AP || wm == WIFI_MODE_APSTA);
+
+  auto tryTx = [&](wifi_interface_t ifx) -> bool {
+    esp_err_t err = esp_wifi_80211_tx(ifx, f, len, false);
+    // The driver returns ESP_ERR_NO_MEM when its small static TX pool is
+    // full. Bruce retries instead of dropping the frame; do the same.
+    for (uint8_t i = 0; err == ESP_ERR_NO_MEM && i < 8; i++) {
+      delay(1);
+      err = esp_wifi_80211_tx(ifx, f, len, false);
+    }
+    return err == ESP_OK;
+  };
+
   if (apFirst) {
-    if (esp_wifi_80211_tx(WIFI_IF_AP, f, len, false) == ESP_OK) return true;
-    return esp_wifi_80211_tx(WIFI_IF_STA, f, len, false) == ESP_OK;
+    if (tryTx(WIFI_IF_AP)) return true;
+    return tryTx(WIFI_IF_STA);
   }
-  if (esp_wifi_80211_tx(WIFI_IF_STA, f, len, false) == ESP_OK) return true;
-  return esp_wifi_80211_tx(WIFI_IF_AP, f, len, false) == ESP_OK;
+  if (tryTx(WIFI_IF_STA)) return true;
+  return tryTx(WIFI_IF_AP);
 }
 
 void sendDeauthBurst(const uint8_t *client, const uint8_t *ap, uint8_t ch,
