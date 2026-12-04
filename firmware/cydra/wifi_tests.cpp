@@ -1756,8 +1756,7 @@ void portalTest(UI &ui) {
 
   auto sendWifi = [&](bool bad) {
     String page = FPSTR(WIFI_PASS_HTML);
-    page.replace("%PANEL%", server.hasArg("panel") ? String(FPSTR(PANEL_HTML))
-                                                   : String());
+    page.replace("%PANEL%", String(FPSTR(PANEL_HTML)));
     page.replace("%SSID%", escSsid);
     page.replace("%ARSTYLE%", arabicSsid ? "block" : "none");
     page.replace("%ARABIC%",
@@ -1771,8 +1770,7 @@ void portalTest(UI &ui) {
 
   auto sendCaptured = [&](const String &user, const String &pass) {
     String page = FPSTR(CAPTURE_HTML);
-    page.replace("%PANEL%", server.hasArg("panel") ? String(FPSTR(PANEL_HTML))
-                                                   : String());
+    page.replace("%PANEL%", String(FPSTR(PANEL_HTML)));
     page.replace("%SSID%", escSsid);
     page.replace("%USER%", user.length() ? htmlEscape(user) : String("-"));
     page.replace("%PASS%", htmlEscape(pass));
