@@ -4,6 +4,27 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-04
+
+### Fixed
+- Clone portal no longer drops off the air after a minute or two. The
+  deauthentication loop was firing up to eighty unicast bursts plus ten
+  broadcast reasons every 80 ms, which starved the softAP's beacon queue.
+  It now sends one broadcast burst every 130 ms, pauses for seven seconds
+  after a credential is captured, and leaves promiscuous mode off while the
+  portal is running.
+- Client list on the portal screen printed IP octets in reverse order
+  (`192.168.4.10` showed as `10.4.168.192`).
+- `CLONE BSSID` twin style added so the clone and the real AP collapse into a
+  single scan-list entry.
+- Captured keys can be watched live on the portal page with `?panel=1`; the
+  side panel polls `/api/captured`.
+
+### Changed
+- Portal visitor rows now age out after 12 seconds instead of showing
+  `JOINED` for any visitor as soon as one client was associated.
+- Commit authorship normalised to the repository owner.
+
 ## [0.2.1]
 
 ### Fixed

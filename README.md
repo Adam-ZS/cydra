@@ -11,7 +11,7 @@ moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.2.1-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.2-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -74,13 +74,20 @@ firmware.
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
 - **EvilPortal + Deauth** — presents a twin SSID and serves a local
-  captive page. Three modes:
-  - `EVILPORTAL + DEAUTH` — same SSID as the authorized AP, with client disassociation.
-  - `DEAUTH + CLONE` — same SSID, clones the AP and disassociates clients.
-  - `NEW SSID` — a separate branded SSID.
+  captive page. Four twin styles:
+  - `SAME NAME` — the target SSID with a trailing space, so the phone treats
+    the clone as a new profile instead of colliding with the saved WPA2 one.
+  - `INVISIBLE` — same idea with a zero-width suffix.
+  - `GUEST SUFFIX` — `<ssid>_Guest` for a less suspicious entry.
+  - `CLONE BSSID` — identical SSID and BSSID, so the clone and the real AP
+    merge into one entry in the scan list. Nothing on the board can stop the
+    real AP from beaconing; this is the closest a second radio can get to
+    hiding it.
   Submitted credentials are recorded for the engagement. The screen shows
   visitor count, the last submitted password, and up to six client IP/OS
-  fingerprints.
+  fingerprints. Open the portal with `?panel=1` (for example
+  `http://192.168.4.1/?panel=1`) to get a live side panel listing every
+  captured SSID and key, refreshed from `/api/captured` every 2.5 seconds.
 - **Pass Test** — tries five common keys
   against every visible AP:
   - `12345678`
