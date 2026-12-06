@@ -868,8 +868,17 @@ void UI::calibrateTouch() {
     _tft.drawString("TAP THE CENTER DOT", W / 2, H / 2 - 55, 2);
     drawCalTarget(W / 2, H / 2);
 
-    int vx, vy;
-    waitTap(vx, vy, false);
+    int vx = W / 2, vy = H / 2;
+    uint32_t tapStart = millis();
+    while (!_touch.read(vx, vy)) {
+      if (millis() - tapStart > 12000) break;   // dead panel: bail out
+      delay(8);
+    }
+    if (millis() - tapStart > 12000) {
+      _touch.cal = previous;
+      continue;
+    }
+    for (int i = 0; i < 120 && _touch.read(vx, vy); i++) delay(6);
     int offX = abs(vx - W / 2);
     int offY = abs(vy - H / 2);
     Serial.printf("[CAL] center tap %d,%d off %d,%d raw %d,%d\n",

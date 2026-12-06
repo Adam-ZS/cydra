@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <NimBLEDevice.h>
+#include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
 #include <esp_chip_info.h>
@@ -76,61 +77,78 @@ void wifiScan(UI &ui) {
     snprintf(line, sizeof(line), "%d networks found", found < 0 ? 0 : found);
     t.drawString(line, 12, 42, 2);
 
-    if (found > 0) {
-      int order[64];
-      int n = found > 64 ? 64 : found;
-      for (int i = 0; i < n; i++) order[i] = i;
-      for (int i = 0; i < n; i++) {
-        for (int j = i + 1; j < n; j++) {
-          if (WiFi.RSSI(order[j]) > WiFi.RSSI(order[i])) {
-            int tmp = order[i];
-            order[i] = order[j];
-            order[j] = tmp;
-          }
+    int order[64];
+    int n = found > 64 ? 64 : found;
+    for (int i = 0; i < n; i++) order[i] = i;
+    for (int i = 0; i < n; i++) {
+      for (int j = i + 1; j < n; j++) {
+        if (WiFi.RSSI(order[j]) > WiFi.RSSI(order[i])) {
+          int tmp = order[i];
+          order[i] = order[j];
+          order[j] = tmp;
         }
       }
+    }
 
-      int top = 64;
-      int rowH = 22;
-      int rows = (H - top - FOOTER_H - 2) / rowH;
-      for (int i = 0; i < n && i < rows; i++) {
+    const int top = 64;
+    const int rowH = 22;
+    const int rows = (H - top - FOOTER_H - 2) / rowH;
+    int first = 0;
+
+    auto drawPage = [&]() {
+      t.fillRect(0, top - 4, W, rows * rowH + 6, C_BG);
+      for (int i = first; i < n && i < first + rows; i++) {
         int idx = order[i];
-        int y = top + i * rowH;
+        int y = top + (i - first) * rowH;
         drawRow(t, 0, y, W, rowH - 1, (i & 1) ? C_PANEL : C_BG);
-
         String ssid = WiFi.SSID(idx);
         if (ssid.length() == 0) ssid = "<hidden>";
         if (WiFi.encryptionType(idx) != WIFI_AUTH_OPEN) ssid += " *";
         char left[64];
         ui.textFit(ssid.c_str(), left, sizeof(left), W - 124, 2);
-
         int rssi = WiFi.RSSI(idx);
         char right[20];
         snprintf(right, sizeof(right), "ch%u %d", WiFi.channel(idx), rssi);
-
         t.setTextDatum(TL_DATUM);
         t.setTextColor(C_TEXT, (i & 1) ? C_PANEL : C_BG);
         t.drawString(left, 10, y + 3, 2);
-
         uint16_t rc = rssi > -60 ? C_GOOD : (rssi > -75 ? C_ACCENT : C_BAD);
         t.setTextDatum(TR_DATUM);
         t.setTextColor(rc, (i & 1) ? C_PANEL : C_BG);
         t.drawString(right, W - 10, y + 3, 2);
       }
-    } else {
+      if (n > rows) {
+        t.setTextColor(C_GREEN, C_BG);
+        t.drawString(">", W - 20, H - FOOTER_H - 26, 2);
+      }
+    };
+
+    if (n == 0) {
       t.setTextColor(C_MUTED, C_BG);
       t.drawString("Nothing in range. Tap to rescan.", 12, 70, 2);
+    } else {
+      drawPage();
     }
 
     ui.footer("TAP = RESCAN    BOOT = BACK");
 
-    int x, y;
-    bool got = ui.waitTap(x, y, true);
-    WiFi.scanDelete();
-    if (!got || (x < 44 && y < HEADER_H)) {
-      WiFi.mode(WIFI_OFF);
-      return;
+    bool rescan = false;
+    while (!rescan) {
+      int x, y;
+      bool got = ui.waitTap(x, y, true);
+      if (!got || (x < 44 && y < HEADER_H)) {
+        WiFi.scanDelete();
+        WiFi.mode(WIFI_OFF);
+        return;
+      }
+      if (n > rows && x > W - 44) {
+        first = (first + rows >= n) ? 0 : first + rows;
+        drawPage();
+      } else {
+        rescan = true;
+      }
     }
+    WiFi.scanDelete();
   }
 }
 
@@ -143,6 +161,7 @@ void bleScan(UI &ui) {
 
   TFT_eSPI &t = ui.tft();
   int W = t.width();
+  int H = t.height();
 
   while (true) {
     t.fillScreen(C_BG);
@@ -200,33 +219,48 @@ void bleScan(UI &ui) {
       t.drawString("No BLE devices found.", 12, 70, 2);
     }
 
-    int top = 60;
-    int rowH = 32;
-    int rowsVisible = (t.height() - top - FOOTER_H - 2) / rowH;
-    for (int i = 0; i < m && i < rowsVisible; i++) {
-      int y = top + i * rowH;
-      drawRow(t, 0, y, W, rowH - 1, (i & 1) ? C_PANEL : C_BG);
-      t.setTextDatum(TL_DATUM);
-      t.setTextColor(C_TEXT, (i & 1) ? C_PANEL : C_BG);
-      char nm[40];
-      ui.textFit(rows[i].name, nm, sizeof(nm), W - 92, 2);
-      t.drawString(nm, 10, y + 2, 2);
-      t.setTextColor(C_MUTED, (i & 1) ? C_PANEL : C_BG);
-      t.drawString(rows[i].addr, 10, y + 19, 1);
+    const int top = 60;
+    const int rowH = 32;
+    const int rowsVisible = (t.height() - top - FOOTER_H - 2) / rowH;
+    int first = 0;
 
-      t.setTextDatum(TR_DATUM);
-      uint16_t rc = rows[i].rssi > -60 ? C_GOOD : (rows[i].rssi > -80 ? C_ACCENT : C_BAD);
-      t.setTextColor(rc, (i & 1) ? C_PANEL : C_BG);
-      char rbuf[12];
-      snprintf(rbuf, sizeof(rbuf), "%d", rows[i].rssi);
-      t.drawString(rbuf, W - 10, y + 8, 2);
-    }
+    auto drawPage = [&]() {
+      t.fillRect(0, top - 4, W, rowsVisible * rowH + 6, C_BG);
+      for (int i = first; i < m && i < first + rowsVisible; i++) {
+        int y = top + (i - first) * rowH;
+        drawRow(t, 0, y, W, rowH - 1, (i & 1) ? C_PANEL : C_BG);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_TEXT, (i & 1) ? C_PANEL : C_BG);
+        char nm[40];
+        ui.textFit(rows[i].name, nm, sizeof(nm), W - 92, 2);
+        t.drawString(nm, 10, y + 2, 2);
+        t.setTextColor(C_MUTED, (i & 1) ? C_PANEL : C_BG);
+        t.drawString(rows[i].addr, 10, y + 19, 1);
+
+        t.setTextDatum(TR_DATUM);
+        uint16_t rc = rows[i].rssi > -60 ? C_GOOD : (rows[i].rssi > -80 ? C_ACCENT : C_BAD);
+        t.setTextColor(rc, (i & 1) ? C_PANEL : C_BG);
+        char rbuf[12];
+        snprintf(rbuf, sizeof(rbuf), "%d", rows[i].rssi);
+        t.drawString(rbuf, W - 10, y + 8, 2);
+      }
+      if (m > rowsVisible) {
+        t.setTextColor(C_GREEN, C_BG);
+        t.drawString(">", W - 20, H - FOOTER_H - 26, 2);
+      }
+    };
+    drawPage();
 
     scan->clearResults();
     ui.footer("TAP = RESCAN    BOOT = BACK");
 
     int x, y;
     bool got = ui.waitTap(x, y, true);
+    while (got && m > rowsVisible && x > W - 44 && !(x < 44 && y < HEADER_H)) {
+      first = (first + rowsVisible >= m) ? 0 : first + rowsVisible;
+      drawPage();
+      got = ui.waitTap(x, y, true);
+    }
     if (!got || (x < 44 && y < HEADER_H)) {
       // Drop the BLE stack when leaving the screen. Idle NimBLE still keeps
       // the radio warm, and this build is supposed to sip battery.
@@ -410,6 +444,7 @@ void colorTest(UI &ui) {
 
 void about(UI &ui) {
   TFT_eSPI &t = ui.tft();
+  int W = t.width();
 
   t.fillScreen(C_BG);
   ui.header("ABOUT");
@@ -427,6 +462,7 @@ void about(UI &ui) {
   t.drawString("Channel map + deauth IDS", 12, 152, 1);
   t.drawString("Phone panel + SD logs", 12, 166, 1);
 
+  t.setTextColor(C_MUTED, C_BG);
   t.setTextColor(C_MUTED, C_BG);
   t.drawString("Authorized testing only.", 12, 186, 1);
   t.drawString("Use on networks you own.", 12, 200, 1);
@@ -493,7 +529,7 @@ void snake(UI &ui) {
 
   uint32_t last = millis();
   bool wasDown = false;
-  int px = 0, py = 0;
+  int px = 0, py = 0, lx = 0, ly = 0;
 
   for (;;) {
     if (digitalRead(0) == LOW) {
@@ -501,21 +537,25 @@ void snake(UI &ui) {
       return;
     }
 
-    int tx, ty;
+    int tx = 0, ty = 0;
     bool down = ui.touch().read(tx, ty);
-    if (down && !wasDown) {
-      px = tx;
-      py = ty;
+    if (down) {
+      lx = tx;
+      ly = ty;
+      if (!wasDown) {
+        px = tx;
+        py = ty;
+      }
     }
     if (!down && wasDown) {
-      int ddx = tx - px, ddy = ty - py;
+      int ddx = lx - px, ddy = ly - py;
       if (abs(ddx) > 26 || abs(ddy) > 26) {
         if (abs(ddx) > abs(ddy)) {
           if (dx == 0) { dx = ddx > 0 ? 1 : -1; dy = 0; }
         } else {
           if (dy == 0) { dy = ddy > 0 ? 1 : -1; dx = 0; }
         }
-      } else if (py < HEADER_H || ty < HEADER_H) {
+      } else if (py < HEADER_H || ly < HEADER_H) {
         return;
       }
     }
@@ -633,7 +673,7 @@ void matrix(UI &ui) {
   const int W = t.width(), H = t.height();
   const int cw = 12;
   const int cols = W / cw;
-  const int top = HEADER_H, bot = H - FOOTER_H;
+  const int top = HEADER_H, bot = H - FOOTER_H - 16;
   static const char *glyph = "01<>[]{}()/\\|=+*#$%&@";
 
   int y[64], sp[64];
@@ -680,7 +720,7 @@ void matrix(UI &ui) {
 
 // ---------------------------------------------------------------------------
 // SD CARD - mount the slot on VSPI and browse it. Tap the bottom left strip
-// to write a short field snapshot to /cyd-log.txt.
+// to dump the captured credentials and a system snapshot to /cyd-log.txt.
 // ---------------------------------------------------------------------------
 void sdFiles(UI &ui) {
   TFT_eSPI &t = ui.tft();
@@ -734,7 +774,7 @@ void sdFiles(UI &ui) {
   root.close();
 
   int page = 0;
-  const int perPage = 9;
+  const int perPage = 7;
 
   auto draw = [&]() {
     t.fillScreen(C_BG);
@@ -769,7 +809,6 @@ void sdFiles(UI &ui) {
 
     t.fillRoundRect(6, H - FOOTER_H - 28, 132, 24, 5, C_AMBER);
     ui.termText("SAVE LOG", 72, H - FOOTER_H - 24, 2, C_BG, C_AMBER, TC_DATUM);
-    t.drawString(count ? "" : "", 0, 0, 1);
     ui.footer("TAP = NEXT   BOTTOM LEFT = SAVE LOG   BOOT = BACK");
   };
 
@@ -779,18 +818,27 @@ void sdFiles(UI &ui) {
     if (digitalRead(0) == LOW) {
       while (digitalRead(0) == LOW) delay(10);
       SD.end();
+      SPI.end();
       return;
     }
     int x, y;
     if (!ui.waitTap(x, y, true)) {
       SD.end();
+      SPI.end();
       return;
     }
-    if (y > H - FOOTER_H - 32 && x < 150) {
+    if (y >= H - FOOTER_H - 28 && y <= H - FOOTER_H - 4 && x >= 6 && x <= 138) {
       File f = SD.open("/cyd-log.txt", FILE_WRITE);
       if (f) {
-        f.printf("CYDRA field log\n");
+        f.printf("NULLSEC CYD-LITE log\n");
         f.printf("firmware %s\n\n", CYDRA_VERSION);
+        f.printf("-- credentials --\n");
+        Preferences p;
+        if (p.begin("cydcreds", true)) {
+          f.print(p.getString("log", "(none)\n"));
+          p.end();
+        }
+        f.printf("\n-- saved --\n");
         f.close();
         t.fillRoundRect(6, H - FOOTER_H - 28, 132, 24, 5, C_GOOD);
         ui.termText("SAVED", 72, H - FOOTER_H - 24, 2, C_BG, C_GOOD, TC_DATUM);

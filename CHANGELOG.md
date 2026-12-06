@@ -4,6 +4,54 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-04
+
+### Added
+- `CLONE AUTH` prompt: when the target SSID already has a key in the local
+  credential log, the clone can be raised as WPA2 with that key instead of an
+  open AP. Phones holding a saved profile for the SSID then associate instead
+  of failing the join with a password error.
+
+### Changed
+- Captured keys are no longer rendered on victim-facing portal pages. The
+  panel was reachable by anyone using the clone, so it now lives only on the
+  device screen (live session rail, four newest entries) and in the phone
+  dashboard's Saved Credentials section.
+- The device capture rail shows the current session only; keys from earlier
+  runs are no longer replayed from NVS at portal start.
+
+### Fixed
+- Portal form posts to an absolute `http://192.168.4.1/login` address, and
+  every captive probe path accepts the submission. A relative action resolved
+  against the probe host, so the page just re-rendered and nothing was saved.
+- After a key is recorded the captive probes answer as a connected network
+  (`204` for `generate_204`, `Success` for Apple, `Microsoft NCSI` for
+  Windows) instead of repeating the login page, which left Android looping on
+  the sign-in sheet.
+- WPS registrar-key TLV was read with an 8-bit tag, so `0x103C` never matched
+  and the public key and nonces stayed empty.
+- WPS TLV parsing allocated `String` objects inside the promiscuous-mode
+  callback; it now writes into fixed buffers.
+- Probe flood frame could write past the SSID field for 32-byte names.
+- Network scan and WPS scan now run asynchronously instead of blocking the
+  web server for the whole sweep.
+- Network list and BLE list gained paging, so entries past the first screen
+  are reachable.
+- Calibration no longer hangs when the centre tap is missed; it times out and
+  returns to the previous calibration.
+- Channel hopping is suppressed while a client is associated to the clone,
+  which was dropping the phone mid-session.
+- Portal visitor rows expire after two minutes; the SSID in the page title is
+  HTML-escaped; twin SSIDs are trimmed before the zero-width and suffix
+  markers so the 32-byte limit cannot cut them off.
+- Brightness changes from the dashboard apply immediately.
+- Portal broadcasts now carry an incrementing sequence number, so drivers do
+  not drop them as replays.
+- Credential log uses one `ssid | key` format everywhere and rolls over at
+  roughly 3.5 KB.
+- SD browser paging no longer overlaps the save button, and the SPI bus is
+  released on exit.
+
 ## [0.2.3] - 2026-12-04
 
 ### Changed
