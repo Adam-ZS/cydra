@@ -2049,6 +2049,10 @@ void portalTest(UI &ui) {
       wifi_sta_list_t staList;
       memset(&staList, 0, sizeof(staList));
       if (esp_wifi_ap_get_sta_list(&staList) == ESP_OK) joined = staList.num;
+      // A client on the clone is the goal, not a target. Hold the radio quiet
+      // every time one shows up, otherwise our own broadcast deauth evicts the
+      // phone ~130 ms after it joins and the OS reports a wrong password.
+      if (joined > 0) pauseUntil = millis() + 2500;
       kickQuiet = ((int32_t)(millis() - pauseUntil) < 0);
     }
 

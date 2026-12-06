@@ -952,7 +952,10 @@ void tick() {
   if (gWpsState == WPS_RUN && millis() - gWpsAt > 60000) wpsPixieStop();
 
   if (gPortalOn) {
-    if (gPortalDisassoc && millis() - gLastDisassoc > 2500) {
+    // Only sweep clients of the target AP while our own softAP is empty; once a
+    // phone joins the clone, radio silence is what keeps it there.
+    if (gPortalDisassoc && WiFi.softAPgetStationNum() == 0 &&
+        millis() - gLastDisassoc > 2500) {
       gLastDisassoc = millis();
       wifi_tests::ClientRef clients[16];
       int n = wifi_tests::sniffCopy(clients, 16);

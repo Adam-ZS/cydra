@@ -4,6 +4,18 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.5] - 2026-12-06
+
+### Fixed
+- Deauth burst had no idea whether the clone already had clients. It kept
+  firing every 130 ms, so a phone that joined the clone was pushed off again
+  roughly a tenth of a second later; Android reports that join-evict-retry
+  loop as a wrong password and the captive form never reached the server. The
+  burst now stops the moment a station appears on the softAP and stays quiet
+  for a couple of seconds after it drops.
+- The dashboard portal mode applies the same station check before it sweeps
+  clients of the target AP.
+
 ## [0.2.4] - 2026-12-04
 
 ### Added
