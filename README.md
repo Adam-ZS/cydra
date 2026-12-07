@@ -11,7 +11,7 @@ moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.2.5-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.6-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 

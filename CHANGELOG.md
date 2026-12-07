@@ -4,6 +4,18 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.6] - 2026-12-07
+
+### Fixed
+- Dashboard portal answered every successful submission with a "wrong password"
+  page, which read like a failed login and hid the fact that the entry had been
+  stored. It now returns a plain "connected" confirmation.
+- Recorded entries never reached the device-screen rail: the dashboard portal
+  kept its own log, so nothing appeared on the screen. Both paths now feed one
+  shared four-row rail, and the panel shows the most recent pair directly.
+- After a recording, dashboard captive probes still returned the login page, so
+  phones kept treating the network as unauthenticated. They now return the
+  connected answers (`204`, `Success`, `Microsoft NCSI`).
 ## [0.2.5] - 2026-12-06
 
 ### Fixed

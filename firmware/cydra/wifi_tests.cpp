@@ -1552,6 +1552,29 @@ static String knownKeyFor(const String &ssid) {
   return found;
 }
 
+// Session capture rail: newest first, four rows, RAM only. The dashboard
+// portal in webui.cpp feeds the same rail so a key typed into the phone UI
+// shows up on this screen immediately.
+static String gRailSsid[4], gRailPass[4];
+static int gRailCount = 0;
+
+int railNewest(char *ssid, size_t sl, char *pass, size_t pl) {
+  if (gRailCount == 0) return 0;
+  snprintf(ssid, sl, "%s", gRailSsid[0].c_str());
+  snprintf(pass, pl, "%s", gRailPass[0].c_str());
+  return gRailCount;
+}
+
+void railPush(const char *ssid, const char *pass) {
+  for (int i = 3; i > 0; --i) {
+    gRailSsid[i] = gRailSsid[i - 1];
+    gRailPass[i] = gRailPass[i - 1];
+  }
+  gRailSsid[0] = ssid;
+  gRailPass[0] = pass;
+  if (gRailCount < 4) gRailCount++;
+}
+
 void portalTest(UI &ui) {
   Net nets[24];
   TFT_eSPI &t = ui.tft();
@@ -1760,18 +1783,7 @@ void portalTest(UI &ui) {
 
   // Session capture rail, newest first. Live only - nothing is replayed from
   // NVS, so the screen never exposes keys from earlier sessions.
-  static String capSsid[4], capPass[4];
-  static int capCount;
-  capCount = 0;
-  auto noteCred = [&](const String &s, const String &p) {
-    for (int i = 3; i > 0; --i) {
-      capSsid[i] = capSsid[i - 1];
-      capPass[i] = capPass[i - 1];
-    }
-    capSsid[0] = s;
-    capPass[0] = p;
-    if (capCount < 4) capCount++;
-  };
+  auto noteCred = [&](const String &s, const String &p) { railPush(s.c_str(), p.c_str()); };
   struct Visitor {
     uint32_t ip;
     uint8_t os;
@@ -2136,15 +2148,15 @@ void portalTest(UI &ui) {
       char hbuf[8];
       snprintf(hbuf, sizeof(hbuf), "%d", hits);
       t.drawString(hbuf, 178, 46, 3);
-      if (capCount == 0) {
+      if (gRailCount == 0) {
         t.setTextColor(C_MUTED, C_BG);
         t.drawString("waiting", 178, 78, 1);
       } else {
-        for (int i = 0; i < capCount && i < 4; i++) {
+        for (int i = 0; i < gRailCount && i < 4; i++) {
           int ry = 78 + i * 29;
           char b1[40], b2[40];
-          ui.textFit(capSsid[i].c_str(), b1, sizeof(b1), 128, 1);
-          ui.textFit(capPass[i].c_str(), b2, sizeof(b2), 128, 1);
+          ui.textFit(gRailSsid[i].c_str(), b1, sizeof(b1), 128, 1);
+          ui.textFit(gRailPass[i].c_str(), b2, sizeof(b2), 128, 1);
           t.setTextColor(C_TEXT, C_BG);
           t.drawString(b1, 178, ry, 1);
           t.setTextColor(C_AMBER, C_BG);
