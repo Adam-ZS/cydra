@@ -8,7 +8,7 @@
 // from firmware/smiley/ into the TFT_eSPI library folder as User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.2.6"
+#define CYDRA_VERSION "0.2.7"
 
 // --- Touch controller (XPT2046) - bit-banged on its own pins ---------------
 #define TOUCH_CLK  25

@@ -4,6 +4,24 @@ All notable changes to Cydra are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.7] - 2026-12-07
+
+### Fixed
+
+- `INVISIBLE` twin style now actually hides the clone: the softAP is raised with
+  `ssid_hidden = 1` and the SSID is kept byte-exact, so a phone that already has
+  the profile still joins it while the network never appears in a scan list. It
+  previously appended a trailing space and broadcast normally, which produced a
+  second visible row instead of an invisible one.
+- A failed `esp_wifi_set_mac()` during `CLONE BSSID` was only printed to serial,
+  leaving the clone beaconing under its own address with no visible cause. The
+  portal screen now shows `BSSID CLONE FAILED` in red when the interface refused
+  the address.
+- SD card access now creates its own `SPIClass` on VSPI and releases only that
+  bus on exit (`SD.end()`, then `sdSPI.end()`, then CS high). It used the global
+  `SPI` object before, so leaving the file browser deinitialised the same
+  peripheral object the card shared with everything else.
+
 ## [0.2.6] - 2026-12-07
 
 ### Fixed

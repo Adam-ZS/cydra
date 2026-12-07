@@ -1672,6 +1672,8 @@ void portalTest(UI &ui) {
   // connect" and falls straight back to the protected AP.
   String shownSsid = apSsid;
   bool cloneBssid = false;
+  bool hideClone = false;
+  bool bssidFail = false;
   if (mode != 2) {
     static const char *twinNames[] = {"SAME NAME", "INVISIBLE", "GUEST SUFFIX",
                                       "CLONE BSSID"};
@@ -1685,7 +1687,17 @@ void portalTest(UI &ui) {
       apSsid = apSsid.substring(0, n);
       shownSsid = apSsid;
       cloneBssid = true;
-    } else if (twin <= 1) {
+    } else if (twin == 1) {
+      // Hidden AP: the name is not broadcast at all, yet a phone that already
+      // has the profile still joins it. The name must stay exact - a hidden
+      // network with a trailing space is a different profile and never matches.
+      size_t n = utf8Trim(apSsid.c_str(), 32);
+      apSsid = apSsid.substring(0, n);
+      shownSsid = apSsid;
+      hideClone = true;
+    } else if (twin == 0) {
+      // Trailing space keeps the clone a separate profile from the saved WPA2
+      // one, at the cost of a duplicate row in the phone's scan list.
       size_t n = utf8Trim(apSsid.c_str(), 30);
       apSsid = apSsid.substring(0, n);
       shownSsid = apSsid;
@@ -1746,13 +1758,14 @@ void portalTest(UI &ui) {
     memcpy(m, target.bssid, 6);
     esp_err_t e = esp_wifi_set_mac(WIFI_IF_AP, m);
     Serial.printf("[PORTAL] clone bssid err=%d\n", (int)e);
+    bssidFail = (e != ESP_OK);
   }
 
   IPAddress portalIp(192, 168, 4, 1);
   WiFi.softAPConfig(portalIp, portalIp, IPAddress(255, 255, 255, 0));
   bool ok = WiFi.softAP(apSsid.c_str(), apPass.length() ? apPass.c_str()
                                                         : nullptr,
-                        channel, 0, 8);
+                        channel, hideClone ? 1 : 0, 8);
   if (ok) {
     delay(3000);
     yield();
@@ -2139,6 +2152,13 @@ void portalTest(UI &ui) {
       t.drawString(apPass.length() ? "WPA2" : "OPEN", 118, 136, 1);
       t.setTextColor(apPass.length() ? C_GREEN : C_AMBER, C_BG);
       t.drawString("AP", 118, 146, 3);
+
+      if (bssidFail) {
+        char wb[32];
+        ui.textFit("BSSID CLONE FAILED", wb, sizeof(wb), 150, 1);
+        t.setTextColor(C_BAD, C_BG);
+        t.drawString(wb, 12, 172, 1);
+      }
 
       // Right rail: recorded keys, newest first.
       t.drawFastVLine(170, 36, H - 36 - FOOTER_H - 4, C_GREEN_DIM);
