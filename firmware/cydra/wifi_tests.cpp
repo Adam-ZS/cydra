@@ -1745,14 +1745,9 @@ void portalTest(UI &ui) {
   // Bruce runs the portal as a plain AP even while it injects. Raw frames go
   // out through WIFI_IF_AP, and the AP is already pinned to the target
   // channel, so there is no STA interface to fight the AP for the radio.
-  WiFi.mode(WIFI_AP);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(false);
-
-  // Identical SSID and BSSID collapses the clone and the real AP into a
-  // single entry in the phone's scan list, so there is nothing extra to see
-  // and nothing extra to pick. Nothing on this board can stop the real AP
-  // from beaconing; this is the closest thing to making it disappear.
+  // Set the address while the interface is still down. esp_wifi_set_mac()
+  // refuses to touch an interface that is already started, which is why the
+  // clone used to come up on its own MAC and show as a second row.
   if (cloneBssid) {
     uint8_t m[6];
     memcpy(m, target.bssid, 6);
@@ -1760,6 +1755,15 @@ void portalTest(UI &ui) {
     Serial.printf("[PORTAL] clone bssid err=%d\n", (int)e);
     bssidFail = (e != ESP_OK);
   }
+
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(false);
+
+  // Identical SSID and BSSID collapse the clone and the real AP into a single
+  // entry in the phone's scan list, so there is nothing extra to see and
+  // nothing extra to pick. Nothing on this board can stop the real AP from
+  // beaconing; this is the closest thing to making it disappear.
 
   IPAddress portalIp(192, 168, 4, 1);
   WiFi.softAPConfig(portalIp, portalIp, IPAddress(255, 255, 255, 0));
