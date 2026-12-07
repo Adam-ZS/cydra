@@ -1,3 +1,17 @@
+## [0.2.8] - 2026-12-08
+
+### Changed
+- Both deauth modes (`EVIL.PORTAL + DEAUTH` and `DEAUTH + CLONE`) now raise the
+  portal as a BSSID clone automatically: same SSID, same MAC address as the
+  target, so the clone and the real AP collapse into a single entry in a
+  phone's scan list instead of sitting there as two rows. The separate
+  `TWIN SSID` prompt is gone from these modes.
+- MAC adoption retries on a stopped interface when the live attempt is refused,
+  and verifies the result with `esp_wifi_get_mac()`. If the address cannot be
+  taken the SSID gets the one-space suffix so the clone stays a separate
+  profile instead of colliding with a saved key, and the screen says
+  `BSSID CLONE FAILED`.
+
 # Changelog
 
 All notable changes to Cydra are recorded here. The format follows
