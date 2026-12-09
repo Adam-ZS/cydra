@@ -25,6 +25,7 @@ public:
   bool begin(int screenW, int screenH);
   bool readRaw(int &rx, int &ry);   // true only while the panel is pressed
   bool read(int &sx, int &sy);      // mapped screen coordinates
+  bool readSmooth(int &sx, int &sy); // EMA-filtered, for drags and paddles
   bool pressed();
 
   int rawX() const { return _rawX; }
@@ -43,4 +44,8 @@ private:
   int _h = 240;
   int _rawX = 0;
   int _rawY = 0;
+  int _lastX = 0;
+  int _lastY = 0;
+  uint32_t _lastSeen = 0;
+  float _emaX = -1, _emaY = -1;
 };

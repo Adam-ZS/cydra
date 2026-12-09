@@ -8,7 +8,7 @@
 // from firmware/smiley/ into the TFT_eSPI library folder as User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.2.8"
+#define CYDRA_VERSION "0.3.0"
 
 // --- Touch controller (XPT2046) - bit-banged on its own pins ---------------
 #define TOUCH_CLK  25
@@ -29,22 +29,23 @@
 #define TOUCH_FALLBACK_MIN 200
 #define TOUCH_FALLBACK_MAX 3900
 
-// --- UI palette (field terminal) ------------------------------------------
-#define C_BG       0x0000
-#define C_PANEL    0x0841
-#define C_PANEL2   0x10A2
-#define C_GREEN    0x07E0
-#define C_GREEN_DIM 0x03E0
-#define C_AMBER    0xFD20
-#define C_CYAN     0x07FF
-#define C_TEXT     0xEF7D
-#define C_MUTED    0x6B4D
-#define C_GOOD     0x07E0
-#define C_BAD      0xF800
-
-// Backwards-compatible names used across modules.
-#define C_ACCENT   C_GREEN
-#define C_ACCENT2  C_AMBER
+// --- UI palette ------------------------------------------------------------
+// Runtime variables, not defines: theme.cpp swaps the whole set when the user
+// picks a look on the SYSTEM > THEME screen. Every draw call keeps using these
+// names, so nothing else in the firmware has to know a theme exists.
+extern uint16_t C_BG;
+extern uint16_t C_PANEL;
+extern uint16_t C_PANEL2;
+extern uint16_t C_GREEN;
+extern uint16_t C_GREEN_DIM;
+extern uint16_t C_AMBER;
+extern uint16_t C_CYAN;
+extern uint16_t C_TEXT;
+extern uint16_t C_MUTED;
+extern uint16_t C_GOOD;
+extern uint16_t C_BAD;
+extern uint16_t C_ACCENT;
+extern uint16_t C_ACCENT2;
 
 // --- UI geometry -----------------------------------------------------------
 #define HEADER_H 32

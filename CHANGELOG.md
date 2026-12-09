@@ -1,3 +1,39 @@
+## [0.3.0] - 2026-12-09
+
+### Added
+- Theme picker now marks the active palette and previews real swatches
+  (background, panel, text, accent, amber, bad) with hex values.
+- Scroll position bar in the right gutter and `first-last/total` in the menu
+  footer.
+- Hold-and-drag scrolling: one row of list travel per row-height of finger
+  movement.
+- Boot splash progress bar and running version.
+- System info: sketch size, low-water heap, uptime, reset reason, SDK version.
+
+### Changed
+- Touch driver bridges dropped conversions through the panel IRQ for 80 ms and
+  exposes an EMA-filtered read for drags.
+- `waitTap` accepts one clean sample in a 70 ms window; pre-tap release timeout
+  cut to 500 ms.
+- The full header strip is a back button on every screen, including long-running
+  floods, sniffers, the portal, the dashboard and games.
+- Menu footer uses `X = BACK` wording.
+
+### Fixed
+- Theme and brightness menu slots were swapped.
+- Header X was drawn but never handled on most screens.
+- BLE keyboard hit-tests used coordinates from a failed release read.
+
+## [0.2.9] - 2026-12-08
+
+### Added
+- Runtime theme engine: 16 palettes (Field Lens plus the classic UI colour
+  table), selectable on device under `SYSTEM > THEME`. Choosing one applies it
+  live, paints a preview built from the same rows, buttons and status colours
+  the rest of the firmware uses, and stores the pick in NVS under `cydlook`.
+- Panels, button fills, borders and body text are derived from three colours
+  (primary, secondary, background), so every screen follows the pick without
+  any per-screen work.
 ## [0.2.8] - 2026-12-08
 
 ### Changed

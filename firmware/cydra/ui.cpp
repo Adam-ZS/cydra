@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "theme.h"
 #include <ctype.h>
 
 bool UI::begin() {
@@ -74,15 +75,23 @@ void UI::textFit(const char *in, char *out, size_t outSize, int maxPx,
   snprintf(out, outSize, "%s", suffix);
 }
 
-void UI::header(const char *title, bool back) {  int W = _tft.width();
-  _tft.fillRect(0, 0, W, HEADER_H, C_BG);
+void UI::header(const char *title, bool back) {
+  _backShown = back;
+  int W = _tft.width();
+  const bool flip = themeLayout() == 1;
+  _tft.fillRect(0, 0, W, HEADER_H, flip ? C_PANEL : C_BG);
   _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN);
 
   _tft.setTextDatum(TL_DATUM);
   int x = 8;
   if (back) {
-    _tft.fillRoundRect(7, 4, 32, 24, 5, C_PANEL);
-    _tft.drawRoundRect(7, 4, 32, 24, 5, C_GREEN_DIM);
+    if (flip) {
+      _tft.fillRect(7, 4, 32, 24, C_PANEL2);
+      _tft.drawRect(7, 4, 32, 24, C_GREEN);
+    } else {
+      _tft.fillRoundRect(7, 4, 32, 24, 5, C_PANEL);
+      _tft.drawRoundRect(7, 4, 32, 24, 5, C_GREEN_DIM);
+    }
     _tft.drawFastHLine(14, 27, 18, C_PANEL2);
     int cx = 23, cy = 16;
     for (int d = 0; d < 2; d++) {
@@ -93,14 +102,16 @@ void UI::header(const char *title, bool back) {  int W = _tft.width();
   }
   // Titles are free text from the menu; shrink once before truncating so
   // "WI-FI / TOUCH" and friends keep every letter on a 320 px panel.
-  int maxW = W - x - 8;
+  // A walking penguin needs room on the right, so long titles shrink a
+  // little sooner when that theme is active.
+  int maxW = W - x - 8 - (themePenguin() ? 36 : 0);
   uint8_t sz = 3;
   if ((int)strlen(title) * 18 > maxW) sz = 2;
   if ((int)strlen(title) * 12 > maxW) sz = 1;
   char fit[40];
   textFit(title, fit, sizeof(fit), maxW, sz);
-  termText(fit, x, sz == 3 ? 4 : (sz == 2 ? 8 : 12), sz, C_GREEN, C_BG,
-           TL_DATUM);
+  termText(fit, x, sz == 3 ? 4 : (sz == 2 ? 8 : 12), sz, C_GREEN,
+           flip ? C_PANEL : C_BG, TL_DATUM);
 }
 
 void UI::footer(const char *hint) {
@@ -180,12 +191,47 @@ void UI::backlightOff() {
   setBrightness(0);
 }
 
-void UI::drawLensIcon(int cx, int cy, int r) {
-  _tft.drawCircle(cx, cy, r, C_GREEN);
-  _tft.drawCircle(cx, cy, r / 2, C_GREEN_DIM);
-  _tft.drawFastHLine(cx - r - 3, cy, r * 2 + 7, C_GREEN_DIM);
-  _tft.drawFastVLine(cx, cy - r - 3, r * 2 + 7, C_GREEN_DIM);
-  _tft.fillCircle(cx, cy, 2, C_AMBER);
+void UI::drawPenguin(int x, int y, int s) {
+  int cx = x + 8 * s;
+  int by = y + 13 * s;
+
+  // feet
+  _tft.fillTriangle(cx - 7 * s, y + 22 * s, cx - 3 * s, y + 18 * s,
+                    cx - 1 * s, y + 22 * s, C_AMBER);
+  _tft.fillTriangle(cx + 1 * s, y + 22 * s, cx + 3 * s, y + 18 * s,
+                    cx + 7 * s, y + 22 * s, C_AMBER);
+
+  // body: black fill with a green rim so it reads on the black theme
+  _tft.fillEllipse(cx, by, 8 * s, 10 * s, C_BG);
+  _tft.drawEllipse(cx, by, 8 * s, 10 * s, C_GREEN);
+  _tft.fillEllipse(cx, by + 2 * s, 5 * s, 7 * s, C_TEXT);
+
+  // wings
+  _tft.drawLine(cx - 8 * s, y + 10 * s, cx - 6 * s, y + 18 * s, C_GREEN);
+  _tft.drawLine(cx + 8 * s, y + 10 * s, cx + 6 * s, y + 18 * s, C_GREEN);
+
+  // head
+  _tft.fillCircle(cx, y + 6 * s, 6 * s, C_BG);
+  _tft.drawCircle(cx, y + 6 * s, 6 * s, C_GREEN);
+
+  // eyes
+  _tft.fillCircle(cx - 2 * s, y + 5 * s, s, C_TEXT);
+  _tft.fillCircle(cx + 2 * s, y + 5 * s, s, C_TEXT);
+  _tft.drawPixel(cx - 2 * s, y + 5 * s, C_BG);
+  _tft.drawPixel(cx + 2 * s, y + 5 * s, C_BG);
+
+  // beak
+  _tft.fillTriangle(cx, y + 6 * s, cx - 2 * s, y + 8 * s,
+                    cx + 2 * s, y + 8 * s, C_AMBER);
+}
+
+void UI::drawHeart(int x, int y, int s, uint16_t color) {
+  _tft.fillCircle(x + 3 * s, y + 3 * s, 3 * s, color);
+  _tft.fillCircle(x + 8 * s, y + 3 * s, 3 * s, color);
+  _tft.fillTriangle(x, y + 4 * s, x + 11 * s, y + 4 * s,
+                    x + 5 * s, y + 11 * s, color);
+  // tiny shine so it reads as a heart, not a red blob
+  _tft.fillCircle(x + 3 * s, y + 2 * s, max(1, s), C_TEXT);
 }
 
 void UI::drawBrand(int x, int y, bool big) {
@@ -196,9 +242,8 @@ void UI::drawBrand(int x, int y, bool big) {
     _tft.drawFastHLine(x, y + 25, 120, C_GREEN_DIM);
     _tft.setTextColor(C_AMBER, C_BG);
     _tft.drawString("FIELD LENS", x + 2, y + 30, 2);
-    drawLensIcon(x + 152, y + 14, 14);
     _tft.setTextColor(C_MUTED, C_BG);
-    _tft.drawString("v0.1", x + 2, y + 48, 1);
+    _tft.drawString("v" CYDRA_VERSION, x + 2, y + 48, 1);
   } else {
     _tft.setTextColor(C_GREEN, C_BG);
     _tft.drawString("CYDRA", x, y, 2);
@@ -207,6 +252,13 @@ void UI::drawBrand(int x, int y, bool big) {
     _tft.setTextColor(C_MUTED, C_BG);
     _tft.drawString("LENS", x + 72, y + 3, 1);
   }
+}
+
+void UI::drawAfMark(int x, int y, int s) {
+  // Public build: a small aperture stand-in, no personal marks.
+  _tft.drawCircle(x + 6 * s, y + 6 * s, 5 * s, C_AMBER);
+  _tft.drawLine(x + 2 * s, y + 2 * s, x + 10 * s, y + 10 * s, C_AMBER);
+  _tft.drawLine(x + 10 * s, y + 2 * s, x + 2 * s, y + 10 * s, C_AMBER);
 }
 
 void UI::globe(int cx, int cy, int r, float ang, uint16_t col) {
@@ -252,7 +304,7 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
   uint32_t released = millis();
   while (_touch.pressed()) {
     delay(10);
-    if (millis() - released > 1500) break;
+    if (millis() - released > 500) break;
   }
 
   for (;;) {
@@ -271,7 +323,7 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
     long sumX = 0;
     long sumY = 0;
     uint32_t start = millis();
-    while (millis() - start < 50) {
+    while (millis() - start < 70) {
       int a, b;
       if (_touch.read(a, b)) {
         sumX += a;
@@ -281,15 +333,37 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
       delay(6);
     }
 
-    if (hits >= 2) {
+    // One clean sample is enough now that the driver bridges dropped reads;
+    // demanding two was losing quick jabs on the edges of the panel.
+    if (hits >= 1) {
       x = (int)(sumX / hits);
       y = (int)(sumY / hits);
       uint32_t rel = millis();
       while (_touch.pressed() && millis() - rel < 1500) delay(8);
+      // The X in the header is a button on every screen that draws it.
+      if (_backShown && y < HEADER_H) return false;
       return true;
     }
     delay(5);
   }
+}
+
+bool UI::backTapped() {
+  if (!_backShown) return false;
+  // Screens that own a long-running loop (sniffers, floods, portal) call this
+  // every pass. Polling the I2C panel at full loop speed would fight the radio,
+  // so a single check per 50 ms is plenty for a human finger.
+  static uint32_t lastCheck = 0;
+  uint32_t now = millis();
+  if (now - lastCheck < 50) return false;
+  lastCheck = now;
+
+  int x, y;
+  if (!_touch.read(x, y)) return false;
+  if (y >= HEADER_H) return false;
+  uint32_t rel = millis();
+  while (_touch.pressed() && millis() - rel < 1000) delay(8);
+  return true;
 }
 
 bool UI::textInput(const char *title, char *out, size_t maxLen) {
@@ -529,19 +603,43 @@ int UI::home(const char *title, const char *const *labels,
   int top = HEADER_H + 8;
   int tileW = (W - m * 2 - gap) / 2;
   int tileH = (H - top - FOOTER_H - m - gap) / 2;
+  const bool flip = themeLayout() == 1;
+  const int lTop = HEADER_H + 10;
+  const int lGap = 6;
+  int lH = (H - lTop - FOOTER_H - 8 - (count - 1) * lGap) / count;
 
   for (;;) {
     _tft.fillScreen(C_BG);
     header("", false);
     drawBrand(8, 2, false);
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN);
-    drawLensIcon(W - 20, 15, 11);
+    drawAfMark(W - 68, 3, 1);
     (void)title;
 
     for (int i = 0; i < count; i++) {
-      int x = m + (i % 2) * (tileW + gap);
-      int y = top + (i / 2) * (tileH + gap);
-      drawTile(x, y, tileW, tileH, i + 1, labels[i], subs[i]);
+      if (flip) {
+        int x = 8;
+        int y = lTop + i * (lH + lGap);
+        int w = W - 16;
+        _tft.fillRect(x, y, w, lH, C_PANEL);
+        _tft.fillRect(x, y, 4, lH, C_GREEN);
+        _tft.drawFastHLine(x, y + lH - 1, w, C_GREEN_DIM);
+        char num[4];
+        snprintf(num, sizeof(num), "%02d", i + 1);
+        termText(num, x + 16, y + lH / 2 - 8, 2, C_GREEN, C_PANEL, TL_DATUM);
+        int lw = w - 110;
+        uint8_t lsz = 3;
+        if ((int)strlen(labels[i]) * 18 > lw) lsz = 2;
+        char fitL[32];
+        textFit(labels[i], fitL, sizeof(fitL), lw, lsz);
+        termText(fitL, x + 54, y + (lH - (lsz == 3 ? 24 : 16)) / 2, lsz,
+                 C_TEXT, C_PANEL, TL_DATUM);
+        drawChevron(x + w - 30, y + lH / 2, C_GREEN);
+      } else {
+        int x = m + (i % 2) * (tileW + gap);
+        int y = top + (i / 2) * (tileH + gap);
+        drawTile(x, y, tileW, tileH, i + 1, labels[i], subs[i]);
+      }
     }
 
     footer("TAP A PANEL");
@@ -549,6 +647,7 @@ int UI::home(const char *title, const char *const *labels,
     int x = 0, y = 0;
     float ang = 0.0f;
     uint32_t spin = 0;
+    static int pengX = 170;
     bool got = false;
     for (;;) {
       if (digitalRead(0) == LOW) {
@@ -564,26 +663,51 @@ int UI::home(const char *title, const char *const *labels,
       }
       if (millis() - spin > 110) {
         spin = millis();
-        // Small animated sphere between the wordmark and the AF badge. Two
-        // lines of maths, and the home screen stops feeling like a static
-        // poster while it waits for a finger.
-        _tft.fillRect(W / 2 - 16, 2, 32, 27, C_BG);
-        globe(W / 2, 15, 13, ang, C_GREEN);
-        ang += 0.36f;
+        if (themePenguin()) {
+          // Waddles the title bar, left to right, then loops. Costs one
+          // 26x29 blit per frame and gives the theme its mascot.
+          _tft.fillRect(pengX - 3, 1, 26, 29, C_BG);
+          drawPenguin(pengX, 4, 1);
+          pengX += 4;
+          if (pengX > W - 92) pengX = 158;
+        } else if (!flip) {
+          // Small animated sphere between the wordmark and the AF badge. Two
+          // lines of maths, and the home screen stops feeling like a static
+          // poster while it waits for a finger.
+          _tft.fillRect(W / 2 - 16, 2, 32, 27, C_BG);
+          globe(W / 2, 15, 13, ang, C_GREEN);
+          ang += 0.36f;
+        }
       }
       delay(8);
     }
     if (!got) return -1;
+    for (int i = 0; i < 120 && _touch.read(x, y); i++) delay(6);
     for (int i = 0; i < count; i++) {
-      int tx = m + (i % 2) * (tileW + gap);
-      int ty = top + (i / 2) * (tileH + gap);
-      if (x >= tx && x < tx + tileW && y >= ty && y < ty + tileH) {
-        _tft.drawRoundRect(tx, ty, tileW, tileH, 6, C_AMBER);
-        _tft.drawRoundRect(tx + 3, ty + 3, tileW - 6, tileH - 6, 4, C_AMBER);
-        _tft.fillRoundRect(tx + 8, ty + 8, 26, 14, 3, C_AMBER);
-        char idx[4];
-        snprintf(idx, sizeof(idx), "%02d", i + 1);
-        termText(idx, tx + 21, ty + 9, 1, C_BG, C_AMBER, TC_DATUM);
+      int tx, ty, tw, th;
+      if (flip) {
+        tx = 8;
+        ty = lTop + i * (lH + lGap);
+        tw = W - 16;
+        th = lH;
+      } else {
+        tx = m + (i % 2) * (tileW + gap);
+        ty = top + (i / 2) * (tileH + gap);
+        tw = tileW;
+        th = tileH;
+      }
+      if (x >= tx && x < tx + tw && y >= ty && y < ty + th) {
+        if (flip) {
+          _tft.drawRect(tx, ty, tw, th, C_AMBER);
+          _tft.fillRect(tx, ty, 4, th, C_AMBER);
+        } else {
+          _tft.drawRoundRect(tx, ty, tileW, tileH, 6, C_AMBER);
+          _tft.drawRoundRect(tx + 3, ty + 3, tileW - 6, tileH - 6, 4, C_AMBER);
+          _tft.fillRoundRect(tx + 8, ty + 8, 26, 14, 3, C_AMBER);
+          char idx[4];
+          snprintf(idx, sizeof(idx), "%02d", i + 1);
+          termText(idx, tx + 21, ty + 9, 1, C_BG, C_AMBER, TC_DATUM);
+        }
         delay(90);
         return i;
       }
@@ -594,6 +718,7 @@ int UI::home(const char *title, const char *const *labels,
 int UI::menu(const char *title, const char *const *items, int count, bool back) {
   int W = _tft.width();
   int H = _tft.height();
+  const bool flip = themeLayout() == 1;
   int visible = (H - MENU_TOP - FOOTER_H) / MENU_ROW_H;
   if (visible < 1) visible = 1;
   int first = 0;
@@ -605,27 +730,46 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     for (int i = 0; i < visible && first + i < count; i++) {
       int y = MENU_TOP + i * MENU_ROW_H;
       int bh = MENU_ROW_H - 4;
-      _tft.fillRoundRect(4, y, W - 44, bh, 5, C_PANEL);
-      _tft.drawRoundRect(4, y, W - 44, bh, 5, C_GREEN_DIM);
-
-      _tft.fillRoundRect(6, y + 2, 34, bh - 4, 4, C_PANEL2);
-      _tft.fillRect(32, y + 2, 6, bh - 4, C_PANEL2);
-      _tft.fillRect(7, y + bh - 5, 32, 2, C_GREEN_DIM);
-
       char idx[4];
       snprintf(idx, sizeof(idx), "%02d", first + i + 1);
-      termText(idx, 23, y + 12, 2, C_GREEN, C_PANEL2, TC_DATUM);
 
-      int iw = W - 64 - 50 - 6;
-      uint8_t isz = 3;
-      if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
-      char fitItem[48];
-      textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
-      termText(fitItem, 50, isz == 3 ? y + 8 : y + 13, isz, C_TEXT, C_PANEL,
-               TL_DATUM);
+      if (flip) {
+        // Flipper list: full-bleed rows, flat accent stripe, number pinned
+        // right, no cards or chips. Reads as a different machine, not a
+        // recolour of the same one.
+        _tft.fillRect(0, y, W, bh, C_PANEL);
+        _tft.drawFastHLine(0, y + bh - 1, W, C_GREEN_DIM);
+        _tft.fillRect(0, y, 4, bh, C_GREEN);
+        int iw = W - 86;
+        uint8_t isz = 3;
+        if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
+        char fitItem[48];
+        textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
+        termText(fitItem, 16, isz == 3 ? y + 7 : (isz == 2 ? y + 12 : y + 15),
+                 isz, C_TEXT, C_PANEL, TL_DATUM);
+        termText(idx, W - 56, y + 12, 2, C_GREEN_DIM, C_PANEL, TR_DATUM);
+        drawChevron(W - 34, y + 16, C_GREEN);
+      } else {
+        _tft.fillRoundRect(4, y, W - 44, bh, 5, C_PANEL);
+        _tft.drawRoundRect(4, y, W - 44, bh, 5, C_GREEN_DIM);
 
-      drawChevron(W - 64, y + 16, C_GREEN);
-      _tft.drawFastHLine(W - 76, y + 20, 5, C_AMBER);
+        _tft.fillRoundRect(6, y + 2, 34, bh - 4, 4, C_PANEL2);
+        _tft.fillRect(32, y + 2, 6, bh - 4, C_PANEL2);
+        _tft.fillRect(7, y + bh - 5, 32, 2, C_GREEN_DIM);
+
+        termText(idx, 23, y + 12, 2, C_GREEN, C_PANEL2, TC_DATUM);
+
+        int iw = W - 64 - 50 - 6;
+        uint8_t isz = 3;
+        if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
+        char fitItem[48];
+        textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
+        termText(fitItem, 50, isz == 3 ? y + 8 : y + 13, isz, C_TEXT, C_PANEL,
+                 TL_DATUM);
+
+        drawChevron(W - 64, y + 16, C_GREEN);
+        _tft.drawFastHLine(W - 76, y + 20, 5, C_AMBER);
+      }
     }
 
     if (first > 0) {
@@ -637,11 +781,23 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       _tft.fillTriangle(W - 27, y, W - 11, y, W - 19, y + 10, C_AMBER);
     }
 
-    if (back) {
-      footer("< / BOOT = BACK      TAP = OPEN");
-    } else {
-      footer(first == 0 ? "TAP = OPEN" : "TAP = OPEN   ARROWS = SCROLL");
+    // Scroll position as a live bar in the right gutter plus a range in the
+    // footer, so a long list never feels bottomless.
+    if (count > visible) {
+      int trackY = MENU_TOP, trackH = visible * MENU_ROW_H;
+      _tft.fillRect(W - 3, trackY, 3, trackH, C_PANEL2);
+      int knobH = trackH * visible / count;
+      if (knobH < 12) knobH = 12;
+      int knobY = trackY + (trackH - knobH) * first / (count - visible);
+      _tft.fillRect(W - 3, knobY, 3, knobH, C_AMBER);
     }
+
+    char foot[64];
+    int lastRow = first + visible;
+    if (lastRow > count) lastRow = count;
+    snprintf(foot, sizeof(foot), "%d-%d/%d   X = BACK   TAP = OPEN",
+             first + 1, lastRow, count);
+    footer(foot);
 
     int x = 0, y = 0;
     bool got = false;
@@ -662,14 +818,21 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       if (millis() - anim > 95) {
         anim = millis();
         phase = (phase + 1) % 3;
-        // Chevrons lean toward the list, three frames per cycle. Cheap, and
-        // it keeps the eye moving down a screen that would otherwise sit dead.
-        for (int i = 0; i < visible && first + i < count; i++) {
-          int ry = MENU_TOP + i * MENU_ROW_H;
-          _tft.fillRect(W - 46, ry + 6, 14, 28, C_BG);
-          int off = phase == 0 ? 0 : (phase == 1 ? 3 : 5);
-          drawChevron(W - 64 + off, ry + 16,
-                      phase == 2 ? C_AMBER : C_GREEN);
+        if (themePenguin()) {
+          // Bruce's shark swims behind the menus; this one just rides the
+          // title bar, bobbing on the spot so it never eats a label.
+          _tft.fillRect(W - 60, 1, 28, 29, flip ? C_PANEL : C_BG);
+          drawPenguin(W - 56, phase == 1 ? 4 : 6, 1);
+        } else if (!flip) {
+          // Chevrons lean toward the list, three frames per cycle. Cheap, and
+          // it keeps the eye moving down a screen that would otherwise sit dead.
+          for (int i = 0; i < visible && first + i < count; i++) {
+            int ry = MENU_TOP + i * MENU_ROW_H;
+            _tft.fillRect(W - 46, ry + 6, 14, 28, C_BG);
+            int off = phase == 0 ? 0 : (phase == 1 ? 3 : 5);
+            drawChevron(W - 64 + off, ry + 16,
+                        phase == 2 ? C_AMBER : C_GREEN);
+          }
         }
       }
       delay(6);
@@ -678,7 +841,26 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       if (back) return -1;
       continue;
     }
-    if (back && x < 48 && y < HEADER_H) return -1;
+    if (back && y < HEADER_H) return -1;
+
+    // Hold and drag to scroll: every row of travel pages the list by one, so
+    // a swipe moves the menu instead of being swallowed as a dead press.
+    int dragY = y;
+    bool dragged = false;
+    for (int i = 0; i < 200; i++) {
+      int cx, cy;
+      if (!_touch.read(cx, cy)) break;
+      int dy = cy - dragY;
+      if (dy >= MENU_ROW_H) {
+        if (first > 0) { first--; dragged = true; }
+        dragY = cy;
+      } else if (dy <= -MENU_ROW_H) {
+        if (first + visible < count) { first++; dragged = true; }
+        dragY = cy;
+      }
+      delay(6);
+    }
+    if (dragged) continue;
 
     if (x > W - 44) {
       // A gutter tap pages through long menus. One row per tap made the
@@ -700,12 +882,17 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
         int row = idx - first;
         int ry = MENU_TOP + row * MENU_ROW_H;
         int bh = MENU_ROW_H - 4;
-        _tft.drawRoundRect(4, ry, W - 44, bh, 5, C_AMBER);
-        _tft.fillRoundRect(6, ry + 2, 34, bh - 4, 4, C_AMBER);
-        _tft.fillRect(32, ry + 2, 6, bh - 4, C_AMBER);
-        char num[4];
-        snprintf(num, sizeof(num), "%02d", idx + 1);
-        termText(num, 23, ry + 12, 2, C_BG, C_AMBER, TC_DATUM);
+        if (flip) {
+          _tft.drawRect(0, ry, W, bh, C_AMBER);
+          _tft.fillRect(0, ry, 4, bh, C_AMBER);
+        } else {
+          _tft.drawRoundRect(4, ry, W - 44, bh, 5, C_AMBER);
+          _tft.fillRoundRect(6, ry + 2, 34, bh - 4, 4, C_AMBER);
+          _tft.fillRect(32, ry + 2, 6, bh - 4, C_AMBER);
+          char num[4];
+          snprintf(num, sizeof(num), "%02d", idx + 1);
+          termText(num, 23, ry + 12, 2, C_BG, C_AMBER, TC_DATUM);
+        }
         delay(90);
         return idx;
       }
@@ -926,17 +1113,29 @@ void UI::calibrateTouch() {
   delay(1400);
 }
 
+void UI::janeSplash() {
+  // Public build has no boot reel.
+}
+
 void UI::splash() {
+
   int H = _tft.height();
   int y = H - 118;
   _tft.fillScreen(C_BG);
   _tft.setTextDatum(TL_DATUM);
 
   drawBrand(12, 8, true);
+  drawAfMark(196, 64, 2);
 
+  const int barY = H - 42;
+  const int barW = 296;
+  _tft.drawRect(12, barY, barW, 5, C_PANEL2);
+  int filled = 0;
   auto line = [&](const char *s, uint16_t col) {
     termText(s, 12, y, 2, col, C_BG, TL_DATUM);
     y += 17;
+    filled += barW / 5;
+    _tft.fillRect(14, barY + 2, filled - 4, 1, C_GREEN);
     delay(110);
   };
 
@@ -950,6 +1149,8 @@ void UI::splash() {
 
   _tft.setTextColor(C_MUTED, C_BG);
   _tft.drawString("hold BOOT at power-on: touch cal", 12, H - 11, 1);
+  _tft.setTextColor(C_GREEN_DIM, C_BG);
+  _tft.drawRightString("v" CYDRA_VERSION, _tft.width() - 10, H - 11, 1);
 
   delay(550);
 }
@@ -966,7 +1167,7 @@ void UI::smiley(int holdMs) {
 
   auto drawFace = [&](bool blink) {
     _tft.fillScreen(C_BG);
-    _tft.fillCircle(cx, cy, r, 0xFFE0);
+    _tft.fillCircle(cx, cy, r, C_AMBER);
     _tft.drawCircle(cx, cy, r + 6, C_GREEN_DIM);
     if (blink) {
       _tft.drawFastHLine(cx - r / 2, cy - r / 4, r / 5, C_BG);
@@ -975,7 +1176,7 @@ void UI::smiley(int holdMs) {
       _tft.fillCircle(cx - r / 3, cy - r / 4, max(5, r / 9), C_BG);
       _tft.fillCircle(cx + r / 3, cy - r / 4, max(5, r / 9), C_BG);
     }
-    _tft.drawArc(cx, cy + r / 10, r * 3 / 5, r * 2 / 5, 30, 150, C_BG, 0xFFE0);
+    _tft.drawArc(cx, cy + r / 10, r * 3 / 5, r * 2 / 5, 30, 150, C_BG, C_AMBER);
 
     _tft.setTextDatum(TC_DATUM);
     _tft.setTextColor(C_GREEN, C_BG);

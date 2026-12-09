@@ -4,14 +4,14 @@
 
 Cydra turns a 2.8" or 3.5" CYD board into a compact field console for authorized
 wireless assessments: a terminal-style UI, 2.4 GHz survey and test tools, WPS
-capture, a captive-portal assessment workflow, a phone dashboard, touch and
-display diagnostics, an SD browser, and a few small games for the quiet
-moments.
+capture, a captive-portal assessment workflow, a phone dashboard, eighteen runtime
+themes, touch and display diagnostics, an SD browser, and a small arcade for
+the quiet moments.
 
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.2.8-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.0-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -43,8 +43,9 @@ firmware.
 | **2.4 GHz assessment** | Target Deauth, Deauth Flood, Beacon Spam, EvilPortal + Deauth, Deauth + Clone, Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
 | **Credential workflow** | Portal capture, Pass Test results, Saved Creds viewer, failed-key cache |
 | **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
+| **Look and feel** | 18 themes, live swatch preview, card and Flipper list layouts, scroll bars |
 | **Touch and display** | Calibration wizard, live touch read, colour test, smiley test, brightness |
-| **System** | Chip and flash inventory, heap, MAC, deep sleep, reboot |
+| **System** | Chip, flash, sketch, heap and low-water, uptime, die temp, reset reason, SDK, MAC, deep sleep, reboot |
 | **Storage** | SD browser, field log |
 | **Arcade** | Snake, Orbit, Matrix |
 
@@ -144,6 +145,12 @@ firmware.
   stored in NVS and survives a reflash. Hold BOOT at power-on to force it.
 - **Live touch read** — raw and mapped coordinates for validating the panel,
   finding dead zones, or checking edge drift.
+- **Smoothed drag** — reads are bridged through the panel's IRQ line for 80 ms
+  when a conversion drops out mid-drag, then filtered with an EMA, so paddles
+  and swipes track the finger instead of stepping.
+- **Header is a button** — the whole top strip returns to the previous screen on
+  every screen that shows the X, including games and long-running tests that
+  own their loop. BOOT is still the hard exit.
 - **Colour test** — full-screen bars for panel tint and dead pixels.
 - **Smiley test** — display proof-of-life with a blink animation.
 - **Brightness** — dim to full from the touch UI, persisted in NVS under
@@ -172,8 +179,27 @@ firmware.
 
 - 2.8" (240×320) and 3.5" (320×480) panel support.
 - Finger-sized menu rows and a 2×2 home grid.
-- BOOT always means back or skip.
+- Hold and drag a list to scroll; the right gutter shows position as a live bar
+  and the footer shows `first-last/total`.
+- BOOT always means back or skip; the header band is a full-width back button.
 - All graphics are drawn in code: the lens mark, tiles, and category icons.
+- Boot splash reports panel, touch, NVS and radio checks with a progress bar and
+  the running version.
+
+### Themes
+
+`SYSTEM → THEME` switches the whole palette at runtime and stores the pick in
+NVS. Each entry previews real swatches (background, panel, text, accent, amber,
+bad) with their hex values, and the active theme is marked with `*`.
+
+Eighteen palettes ship: Field Lens, Flipper, Penguin, Default, White, Dark
+Gray, Red, Orange, Yellow, Lime, Green, Dark Green, Lt Blue, Blue, Midnight,
+Purple, Magenta, Pink.
+
+Themes carry a layout flag as well as colours: card rows or a flat Flipper-style
+list, and Flipper and Penguin also draw a small character in the header. Accent,
+text and status colours are lifted automatically when they would sit too close
+to the background, so every theme stays readable.
 
 ## Hardware
 

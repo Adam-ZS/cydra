@@ -9,6 +9,7 @@
 #include <esp_chip_info.h>
 #include <esp_system.h>
 #include "config.h"
+#include "theme.h"
 #include "ui.h"
 
 #if defined(ST7796_DRIVER)
@@ -849,6 +850,60 @@ void sdFiles(UI &ui) {
     }
     page = (page + 1) * perPage >= count ? 0 : page + 1;
     draw();
+  }
+}
+
+// Palette picker. Bruce's UI colour set, one line per look. Choosing a name
+// applies it and paints a preview built from the same components the rest of
+// the firmware uses, so the buttons, rows and status colours are all visible
+// before you commit to it.
+void themePick(UI &ui) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+  const uint8_t n = themeCount();
+  char names[24][28];
+
+  for (uint8_t i = 0; i < n && i < 24; i++) {
+    // Mark the look that is actually in use instead of making the user guess.
+    snprintf(names[i], sizeof(names[i]), "%c%s", i == themeCurrent() ? '*' : ' ',
+             themeName(i));
+  }
+  const char *ptrs[24];
+  for (uint8_t i = 0; i < n && i < 24; i++) ptrs[i] = names[i];
+
+  for (;;) {
+    int sel = ui.menu("THEME", ptrs, n, true);
+    if (sel < 0) return;
+    themeApply((uint8_t)sel, true);
+
+    uint16_t c[11];
+    themeColors((uint8_t)sel, c);
+
+    t.fillScreen(C_BG);
+    ui.header("PREVIEW", true);
+    t.setTextDatum(TL_DATUM);
+    char b[44];
+    snprintf(b, sizeof(b), "%u/%u  %s", (unsigned)(sel + 1), (unsigned)n,
+             themeName(sel));
+    t.setTextColor(C_GREEN, C_BG);
+    t.drawString(b, 12, 40, 2);
+
+    static const char *lab[6] = {"BG", "PANEL", "TEXT", "ACCENT", "AMBER", "BAD"};
+    static const uint8_t slot[6] = {0, 1, 7, 3, 5, 10};
+    for (int i = 0; i < 6; i++) {
+      int y = 66 + i * 24;
+      t.fillRect(12, y, 42, 18, c[slot[i]]);
+      t.drawRect(12, y, 42, 18, C_MUTED);
+      t.setTextColor(C_TEXT, C_BG);
+      t.drawString(lab[i], 64, y + 5, 1);
+      t.setTextColor(C_MUTED, C_BG);
+      snprintf(b, sizeof(b), "#%04X", c[slot[i]]);
+      t.drawString(b, W - 60, y + 5, 1);
+    }
+
+    ui.footer("TAP = NEXT    BOOT = BACK");
+    int x, y;
+    if (!ui.waitTap(x, y, true)) return;
   }
 }
 

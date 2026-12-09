@@ -73,7 +73,21 @@ bool TouchXPT::readRaw(int &rx, int &ry) {
   // An untouched panel floats to the rails (near 0 or 4095); a real press
   // lands comfortably inside this window. Keep the window wide so corner
   // presses near the bezel still register.
-  if (x < 80 || x > 4015 || y < 80 || y > 4015) return false;
+  if (x < 80 || x > 4015 || y < 80 || y > 4015) {
+    // Bit-banged reads occasionally drop a sample mid-drag: the panel still
+    // asserts IRQ, the conversion comes back garbage. Bridge those gaps with
+    // the last good point for 80 ms instead of reporting a release.
+    bool irqLow = digitalRead(TOUCH_IRQ) == LOW;
+    if (irqLow && _lastSeen && millis() - _lastSeen < 80) {
+      rx = _lastX;
+      ry = _lastY;
+      return true;
+    }
+    return false;
+  }
+  _lastX = x;
+  _lastY = y;
+  _lastSeen = millis();
   rx = x;
   ry = y;
   return true;
@@ -118,6 +132,26 @@ bool TouchXPT::read(int &sx, int &sy) {
   if (sx >= _w) sx = _w - 1;
   if (sy < 0) sy = 0;
   if (sy >= _h) sy = _h - 1;
+  return true;
+}
+
+bool TouchXPT::readSmooth(int &sx, int &sy) {
+  int x, y;
+  if (!read(x, y)) {
+    _emaX = _emaY = -1;
+    return false;
+  }
+  if (_emaX < 0) {
+    _emaX = x;
+    _emaY = y;
+  } else {
+    // 0.45 on the new sample: enough to kill the 2-3 px jitter of the XPT
+    // without the paddle lagging a finger.
+    _emaX += (x - _emaX) * 0.45f;
+    _emaY += (y - _emaY) * 0.45f;
+  }
+  sx = (int)(_emaX + 0.5f);
+  sy = (int)(_emaY + 0.5f);
   return true;
 }
 

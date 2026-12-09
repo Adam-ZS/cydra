@@ -10,6 +10,7 @@ void systemInfo(UI &ui);
 void touchTest(UI &ui);
 void colorTest(UI &ui);
 void about(UI &ui);
+void themePick(UI &ui);
 void snake(UI &ui);
 void orbit(UI &ui);
 void matrix(UI &ui);

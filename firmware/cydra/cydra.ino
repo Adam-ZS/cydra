@@ -12,6 +12,7 @@
 #include "modules.h"
 #include "wifi_tests.h"
 #include "webui.h"
+#include "theme.h"
 
 UI ui;
 
@@ -126,6 +127,7 @@ static void systemMenu() {
       "SYSTEM INFO",
       "ABOUT",
       "BRIGHTNESS",
+      "THEME",
       "WEB CTRL",
       "WEB PASS",
       "DEEP SLEEP",
@@ -135,19 +137,21 @@ static void systemMenu() {
       "Serial and radio summary for this board.\nChip, flash size, heap and MAC.",
       "Version, build and feature summary.",
       "Panel backlight from dim to full.",
+      "Repaint the whole UI.\nSeven palettes, live preview, saved to NVS.\nHeaders, buttons, rails and text all follow the pick.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
       "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
       "Stops the radios and powers down. BOOT wakes it.",
       "Restarts the firmware.",
   };
   for (;;) {
-    int sel = ui.menu("SYSTEM", items, 7, true);
+    int sel = ui.menu("SYSTEM", items, 8, true);
     if (sel < 0) return;
     if (!ui.intro(items[sel], sysIntro[sel])) continue;
     switch (sel) {
       case 0: modules::systemInfo(ui); break;
       case 1: modules::about(ui); break;
-      case 2: {
+      case 2: modules::themePick(ui); break;
+      case 3: {
         uint8_t level = ui.brightness();
         TFT_eSPI &t = ui.tft();
         int W = t.width();
@@ -213,10 +217,10 @@ static void systemMenu() {
         }
         break;
       }
-      case 3:
+      case 4:
         webui::control(ui);
         break;
-      case 4: {
+      case 5: {
         char np[9] = "";
         if (ui.textInput("AP PASSWORD", np, sizeof(np)) && strlen(np)) {
           for (size_t i = strlen(np); i < 8; i++) np[i] = '0';
@@ -239,7 +243,7 @@ static void systemMenu() {
         }
         break;
       }
-      case 5:
+      case 6:
         ui.tft().fillScreen(C_BG);
         ui.header("DEEP SLEEP", false);
         ui.tft().setTextDatum(TL_DATUM);
@@ -261,7 +265,7 @@ static void systemMenu() {
           }
         }
         break;
-      case 6:
+      case 7:
         ui.tft().fillScreen(C_BG);
         ui.header("SYSTEM", false);
         ui.tft().setTextDatum(TL_DATUM);
@@ -276,6 +280,7 @@ static void systemMenu() {
 }
 
 void setup() {
+  themeInit();
   Serial.begin(115200);
   delay(150);
   Serial.println();
