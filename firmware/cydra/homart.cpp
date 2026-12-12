@@ -24,6 +24,8 @@ bool gOpen = false;
 uint16_t gFrames = 0;
 uint8_t gIndex = 0;
 
+uint8_t gMap[5];
+uint8_t gMapCount = 0;
 uint16_t gPal[256];
 uint16_t gLine[ART_W * 8];
 
@@ -33,13 +35,17 @@ bool mount() {
   if (gMounted) return true;
   if (gTried) return false;
   gTried = true;
-  static SPIClass sdSPI(VSPI);
+#if defined(USE_HSPI_PORT)
+  static SPIClass sdSPI(VSPI);      // display owns HSPI on the 2.8" board
+#else
+  static SPIClass sdSPI(HSPI);      // display owns VSPI on the 3.5" board
+#endif
   sdSPI.begin(18, 19, 23, 5);
   gMounted = SD.begin(5, sdSPI, 10000000);
   return gMounted;
 }
 
-void retry() { gTried = false; }
+void retry() { gTried = false; gMapCount = 0; }
 
 void unmount() {
   if (gOpen) close();
@@ -49,13 +55,26 @@ void unmount() {
   gMounted = false;
 }
 
-uint8_t count() { return sizeof(NAMES) / sizeof(NAMES[0]); }
+uint8_t count() {
+  if (!mount()) return 0;
+  if (gMapCount) return gMapCount;
+  for (uint8_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++) {
+    char path[26];
+    snprintf(path, sizeof(path), "/ui/theme%u.hui", i);
+    if (SD.exists(path)) gMap[gMapCount++] = i;
+  }
+  return gMapCount;
+}
 
-const char *name(uint8_t i) { return i < count() ? NAMES[i] : "ART"; }
+const char *name(uint8_t i) {
+  return i < count() ? NAMES[gMap[i]] : "ART";
+}
 
 bool open(uint8_t i) {
   close();
   if (!gMounted && !mount()) return false;
+  if (i >= count()) return false;
+  i = gMap[i];
   char path[26];
   snprintf(path, sizeof(path), "/ui/theme%u.hui", i);
   gFile = SD.open(path, FILE_READ);

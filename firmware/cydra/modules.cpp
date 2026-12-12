@@ -126,9 +126,10 @@ void wifiScan(UI &ui) {
       }
     };
 
-    if (n == 0) {
+    if (n <= 0) {
       t.setTextColor(C_MUTED, C_BG);
-      t.drawString("Nothing in range. Tap to rescan.", 12, 70, 2);
+      t.drawString(n < 0 ? "Scan busy. Tap to retry." : "Nothing in range. Tap to rescan.",
+                   12, 70, 2);
     } else {
       drawPage();
     }
@@ -488,7 +489,7 @@ void about(UI &ui) {
   t.drawString("Touch smoothing, scroll bars, best scores.", 12, 160, 1);
 
   t.setTextColor(C_ACCENT2, C_BG);
-  t.drawString("made with cold coffee, for LO", 12, 188, 1);
+  t.drawString("built for field work", 12, 188, 1);
 
   ui.drawAfMark(W - 78, 140, 1);
 
@@ -1285,9 +1286,11 @@ int homeArt(UI &ui, uint8_t pack) {
 
 void artPick(UI &ui) {
   homart::retry();
-  static const char *items[6] = {"NO ART (FLAT UI)"};
-  for (uint8_t i = 0; i < homart::count(); i++) items[i + 1] = homart::name(i);
-  int sel = ui.menu("HOME ART", items, homart::count() + 1, true);
+  static const char *items[13] = {"NO ART (FLAT UI)"};
+  uint8_t packs = homart::count();
+  if (packs > 12) packs = 12;
+  for (uint8_t i = 0; i < packs; i++) items[i + 1] = homart::name(i);
+  int sel = ui.menu("HOME ART", items, packs + 1, true);
   if (sel < 0) return;
 
   Preferences p;

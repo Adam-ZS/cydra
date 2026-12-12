@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.2-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.3-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -45,8 +45,9 @@ firmware.
   channel, so networks no longer recover between bursts.
 - Glass panels behind menu rows and home tiles, with a shaded rim and a
   specular dot; the panel reacts to touch and theme without any image assets.
-- `HOME ART` in SYSTEM loads HUI1 packs from SD and plays them behind the home
-  screen; no pack on the card falls back to the drawn lens.
+- `HOME ART` in SYSTEM lists the HUI1 packs actually present on the card and
+  draws the chosen frame as the home backdrop; no pack selected falls back to
+  the drawn lens.
 - BLE HID keyboard, Pong, Reaction and Memory arrive in TOOLS.
 - The full header strip is a back button on every screen, including floods,
   sniffers, the portal and games.
@@ -74,8 +75,8 @@ firmware.
 ### 2.4 GHz survey
 
 - **Wi-Fi scan**: passive scan of 2.4 GHz access points. Shows SSID, channel,
-  RSSI, encryption type, and hidden networks. Tap a row for BSSID, channel, and
-  signal detail. Results are sorted by signal.
+  RSSI, encryption type, and hidden networks, sorted by signal. Tap anywhere
+  to rescan.
 - **Probe request survey**: collects probe requests from nearby clients:
   MAC, SSID, and RSSI. Hops channels every 150 ms and keeps a rolling list.
 - **Channel utilization map**: live frame density for channels 1 to 13. Taller
@@ -94,25 +95,23 @@ firmware.
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **EvilPortal + Deauth**: presents a twin SSID and serves a local
-  captive page. Four twin styles:
-  - `SAME NAME`, the target SSID with a trailing space, so the phone treats
-    the clone as a new profile instead of colliding with the saved WPA2 one.
-  - `INVISIBLE`, same idea with a zero-width suffix.
-  - `GUEST SUFFIX`, `<ssid>_Guest` for a less suspicious entry.
-  - `CLONE BSSID`, identical SSID and BSSID, so the clone and the real AP
-    merge into one entry in the scan list. Nothing on the board can stop the
-    real AP from beaconing; this is the closest a second radio can get to
-    hiding it.
+- **EvilPortal + Deauth** and **Deauth + Clone**: raise a twin AP and serve
+  the captive page. Three portal modes:
+  - `EVILPORTAL + DEAUTH` keeps a distinct MAC and adds a trailing space to
+    the SSID, so the phone sees a new profile instead of colliding with the
+    saved WPA2 entry. Clients of the real AP are kicked by unicast.
+  - `DEAUTH + CLONE` adopts the target BSSID so the clone and the real AP
+    merge into one scan entry. Broadcast kicks stop the moment a guest joins.
+  - `NEW SSID + LOGIN` raises an unrelated SSID with a choice of provider
+    login pages.
   A `CLONE AUTH` prompt appears when the target SSID already has a key in the
-  local log: pick `WPA2` to raise the clone with that key (phones with a saved
-  profile associate normally) or `OPEN AP`.
-  Submitted credentials are recorded for the engagement. The screen shows
-  visitor count, the last submitted password, and up to six client IP/OS
-  fingerprints. Captured keys stay on the operator side: the device screen
-  keeps a live four-row rail of the current session only, and the phone
-  dashboard lists them under Saved Credentials. Victim-facing portal pages
-  never display captured keys.
+  local log: pick `WPA2` to raise the clone with that key or `OPEN AP`.
+  Submitted credentials are recorded for the engagement. The screen shows the
+  visitor count, the last submitted password, and the most recent client's
+  IP and OS. Captured keys stay on the operator side: the device keeps a live
+  four-row rail for the current session only, and the phone dashboard lists
+  them under Saved Credentials. Victim-facing portal pages never display
+  captured keys.
 - **Pass Test**: tries five common keys
   against every visible AP:
   - `12345678`
@@ -124,8 +123,8 @@ firmware.
   One attempt per key per AP, 1800 ms per attempt. Open APs are tested without a
   key. A failed BSSID is cached in NVS under `cydpasstest` and skipped on the
   next sweep; `CLEAR FAILED` resets that list. A match is written to Saved
-  Creds and shown on screen with the SSID and key side by side; long keys drop
-  to the small font and scale to fit the panel. Stop at any time with BOOT or a
+  Creds, and the results screen reports the match count and points at that
+  screen; long SSIDs scale to fit the panel. Stop at any time with BOOT or a
   tap.
 - **WPS survey**: finds access points advertising the WPS vendor information
   element and reports model, manufacturer, and flags.
@@ -140,8 +139,8 @@ firmware.
 ### Credential workflow
 
 - **Saved Creds**: pages through every login recorded by the portal or found
-  by `PASS TEST`. Stored in NVS under `cydcreds`; survives a reboot until
-  cleared.
+  by `PASS TEST`. Stored in NVS under `cydsavedLogins`; survives a reboot
+  until cleared.
 - **Failed-key cache**: `PASS TEST` remembers BSSIDs that did not match, so
   repeat sweeps are faster. Clear it from the `PASS TEST` menu.
 - **No cloud, no upload**: credentials stay on the board. Export is manual:

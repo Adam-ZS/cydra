@@ -164,7 +164,7 @@ static void systemMenu() {
       "Serial and radio summary for this board.\nChip, flash size, heap and MAC.",
       "Version, build and feature summary.",
       "Panel backlight from dim to full.",
-      "Repaint the whole UI.\nSeven palettes, live preview, saved to NVS.\nHeaders, buttons, rails and text all follow the pick.",
+      "Repaint the whole UI.\nEighteen palettes, live preview, saved to NVS.\nHeaders, buttons, rails and text all follow the pick.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
       "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
       "Stops the radios and powers down. BOOT wakes it.",
@@ -289,6 +289,8 @@ static void systemMenu() {
             ui.backlightOff();
             delay(300);
             esp_sleep_enable_ext0_wakeup(GPIO_NUM_36, 0);
+            // BOOT is also RTC-capable; allow either pad to wake the board.
+            esp_sleep_enable_ext1_wakeup(1ULL << 0, ESP_EXT1_WAKEUP_ALL_LOW);
             esp_deep_sleep_start();
           }
         }

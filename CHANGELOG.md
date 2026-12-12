@@ -1,3 +1,18 @@
+## [0.3.3] - 2026-12-12
+
+### Fixed
+- Deauth flood now raises a carrier AP and uses the learned-AP sweep, so
+  frames leave the radio instead of being dropped by an idle station.
+- Portal: distinct MAC in mode 0, unicast kicks filtered to the real AP,
+  120 ms association polling.
+- Three unbounded touch waits replaced with `waitRelease(200)`.
+- Negative scan results reported as a busy scan, not as zero networks.
+- SYSTEM intros realigned; THEME says eighteen palettes.
+- Deep sleep wakes on BOOT too.
+
+### Changed
+- Home art is a static backdrop; the pack list only shows files on the card.
+
 ## [0.3.2] - 2026-12-12
 
 ### Fixed

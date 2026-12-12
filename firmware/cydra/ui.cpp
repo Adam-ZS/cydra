@@ -1,6 +1,8 @@
 #include "ui.h"
 #include "theme.h"
+#include "homart.h"
 #include <ctype.h>
+#include <Preferences.h>
 
 bool UI::begin() {
   _tft.init();
@@ -120,7 +122,9 @@ void UI::footer(const char *hint) {
   _tft.drawFastHLine(0, H - FOOTER_H, W, C_PANEL2);
   _tft.setTextDatum(TL_DATUM);
   _tft.setTextColor(C_MUTED, C_BG);
-  _tft.drawString(hint, 8, H - FOOTER_H + 4, 1);
+  char fit[72];
+  textFit(hint, fit, sizeof(fit), W - 16, 1);
+  _tft.drawString(fit, 8, H - FOOTER_H + 4, 1);
 }
 
 bool UI::intro(const char *title, const char *body) {
@@ -639,8 +643,22 @@ int UI::home(const char *title, const char *const *labels,
   const int lGap = 6;
   int lH = (H - lTop - FOOTER_H - 8 - (count - 1) * lGap) / count;
 
+  // Home art pack: one static frame behind the interface. Animating it stole
+  // SPI time from the touch controller, so the pack is a backdrop.
+  int artPack = -1;
+  {
+    Preferences p;
+    p.begin("cydlook", true);
+    artPack = p.getInt("pack", -1);
+    p.end();
+  }
+
   for (;;) {
     _tft.fillScreen(C_BG);
+    if (artPack >= 0 && homart::mount() && homart::open((uint8_t)artPack)) {
+      homart::draw(0, _tft, 0, 0);
+      homart::close();
+    }
     header("", false);
     drawBrand(8, 2, false);
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN);
@@ -1170,8 +1188,11 @@ void UI::splash() {
     delay(110);
   };
 
-  line("> esp32 240MHz ..... OK", C_TEXT);
-  line("> ili9341 320x240 .. OK", C_TEXT);
+  line("> boot / self test .. OK", C_TEXT);
+  char pb[40];
+  snprintf(pb, sizeof(pb), "> panel %dx%d ....... OK",
+           _tft.width(), _tft.height());
+  line(pb, C_TEXT);
   line("> xpt2046 touch .... OK", C_TEXT);
   line("> nvs / config ..... OK", C_TEXT);
   line("> radios ........... OK", C_TEXT);
@@ -1225,7 +1246,7 @@ void UI::smiley(int holdMs) {
   while (millis() - start < (uint32_t)holdMs) {
     int x, y;
     if (_touch.read(x, y)) {
-      while (_touch.pressed()) delay(10);
+      waitRelease(200);
       return;
     }
     if (!blink && millis() - lastBlink > 1900) {
