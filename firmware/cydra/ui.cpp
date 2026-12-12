@@ -554,11 +554,42 @@ void UI::drawChevron(int x, int y, uint16_t color) {
   _tft.drawLine(x + 11, y + 6, x + 5, y + 12, color);
 }
 
+uint16_t UI::shade(uint16_t c, int d) {
+  int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+  int rr = r * 255 / 31 + d, gg = g * 255 / 63 + d, bb = b * 255 / 31 + d;
+  if (rr < 0) rr = 0; if (rr > 255) rr = 255;
+  if (gg < 0) gg = 0; if (gg > 255) gg = 255;
+  if (bb < 0) bb = 0; if (bb > 255) bb = 255;
+  return _tft.color565(rr, gg, bb);
+}
+
+void UI::glassPanel(int x, int y, int w, int h, int r, uint16_t base) {
+  if (r * 2 > h) r = h / 2;
+  _tft.fillRoundRect(x + 2, y + 3, w, h, r, shade(base, -34));
+  _tft.fillRoundRect(x, y, w, h, r, base);
+  int half = h / 2;
+  for (int i = 2; i < half - 1; i++) {
+    int d = 30 - (i * 60) / half;
+    _tft.drawFastHLine(x + r / 2, y + i, w - r, shade(base, d));
+  }
+  _tft.drawRoundRect(x, y, w, h, r, shade(base, 62));
+  _tft.drawFastHLine(x + r, y + h - 2, w - 2 * r, shade(base, -46));
+  _tft.fillRect(x + 3, y + 2, 2, 2, shade(base, 90));
+}
+
+void UI::waitRelease(uint32_t maxMs) {
+  uint32_t t0 = millis();
+  while (millis() - t0 < maxMs) {
+    int x, y;
+    if (!_touch.read(x, y)) return;
+    delay(5);
+  }
+}
+
 void UI::drawTile(int x, int y, int w, int h, int index,
                   const char *label, const char *sub) {
-  _tft.fillRoundRect(x, y, w, h, 6, C_PANEL);
-  _tft.drawRoundRect(x, y, w, h, 6, C_GREEN_DIM);
-  _tft.drawRoundRect(x + 3, y + 3, w - 6, h - 6, 4, C_PANEL2);
+  glassPanel(x, y, w, h, 8, C_PANEL);
+  _tft.drawRoundRect(x + 3, y + 3, w - 6, h - 6, 6, shade(C_PANEL, 22));
 
   // cut corner + diagonal accent: cheap, reads like a field terminal
   _tft.fillTriangle(x + w - 14, y + h, x + w, y + h - 14,
@@ -750,8 +781,8 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
         termText(idx, W - 56, y + 12, 2, C_GREEN_DIM, C_PANEL, TR_DATUM);
         drawChevron(W - 34, y + 16, C_GREEN);
       } else {
-        _tft.fillRoundRect(4, y, W - 44, bh, 5, C_PANEL);
-        _tft.drawRoundRect(4, y, W - 44, bh, 5, C_GREEN_DIM);
+        glassPanel(4, y, W - 44, bh, 6, C_PANEL);
+        _tft.drawRoundRect(4, y, W - 44, bh, 6, C_GREEN_DIM);
 
         _tft.fillRoundRect(6, y + 2, 34, bh - 4, 4, C_PANEL2);
         _tft.fillRect(32, y + 2, 6, bh - 4, C_PANEL2);

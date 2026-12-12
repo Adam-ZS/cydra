@@ -1700,7 +1700,7 @@ void control(UI &ui) {
     }
 
     if (ui.touch().pressed()) {
-      while (ui.touch().pressed()) delay(5);
+      ui.waitRelease(400);
       break;
     }
     delay(2);

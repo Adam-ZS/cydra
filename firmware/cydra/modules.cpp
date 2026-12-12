@@ -2,9 +2,11 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <NimBLEHIDDevice.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <SD.h>
+#include "homart.h"
 #include <SPI.h>
 #include <esp_chip_info.h>
 #include <esp_system.h>
@@ -156,7 +158,7 @@ void wifiScan(UI &ui) {
 void bleScan(UI &ui) {
   static bool inited = false;
   if (!inited) {
-    NimBLEDevice::init("Cydra");
+    NimBLEDevice::init("cyd-lite");
     inited = true;
   }
 
@@ -300,24 +302,43 @@ void systemInfo(UI &ui) {
   char temp[24];
   snprintf(temp, sizeof(temp), "%.1f C", temperatureRead());
 
+  const char *rs = "unknown";
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: rs = "power on"; break;
+    case ESP_RST_SW: rs = "software"; break;
+    case ESP_RST_PANIC: rs = "crash"; break;
+    case ESP_RST_INT_WDT: rs = "int watchdog"; break;
+    case ESP_RST_TASK_WDT: rs = "task watchdog"; break;
+    case ESP_RST_BROWNOUT: rs = "brownout"; break;
+    case ESP_RST_DEEPSLEEP: rs = "deep sleep"; break;
+    default: break;
+  }
+  char minheap[24];
+  snprintf(minheap, sizeof(minheap), "%u KB",
+           (unsigned)(ESP.getMinFreeHeap() / 1024));
+  char sketch[24];
+  snprintf(sketch, sizeof(sketch), "%u KB",
+           (unsigned)(ESP.getSketchSize() / 1024));
+
   t.fillScreen(C_BG);
   ui.header("SYSTEM INFO");
 
-  int y = 44;
-  const int step = 20;
+  int y = 40;
+  const int step = 18;
   infoLine(t, y, "Chip", chip); y += step;
-  infoLine(t, y, "Cores", cores); y += step;
   infoLine(t, y, "Flash", flash); y += step;
+  infoLine(t, y, "Sketch", sketch); y += step;
   infoLine(t, y, "Free heap", heap); y += step;
+  infoLine(t, y, "Low water", minheap); y += step;
   infoLine(t, y, "Uptime", up); y += step;
   infoLine(t, y, "Die temp", temp); y += step;
-  infoLine(t, y, "Panel", PANEL_NAME); y += step;
-  infoLine(t, y, "Touch", ui.touchCalibrated() ? "calibrated" : "fallback"); y += step;
+  infoLine(t, y, "Reset", rs); y += step;
+  infoLine(t, y, "SDK", ESP.getSdkVersion()); y += step;
 
   String mac = WiFi.macAddress();
   infoLine(t, y, "MAC", mac.c_str());
 
-  ui.footer("BOOT = BACK");
+  ui.footer("X / BOOT = BACK");
 
   int x, y2;
   ui.waitTap(x, y2, true);
@@ -372,16 +393,17 @@ void touchTest(UI &ui) {
 
   int lastX = -100, lastY = -100;
   while (digitalRead(0) == HIGH) {
+    if (ui.backTapped()) break;
     int x, y;
     if (ui.touch().read(x, y)) {
       // BACK button (top-left)
       if (x >= 12 && x < 116 && y >= 60 && y < 112) {
-        while (ui.touch().pressed()) delay(10);
+        ui.waitRelease(400);
         break;
       }
       // QUIT button (top-right)
       if (x >= W - 124 && x < W - 12 && y >= 60 && y < 112) {
-        while (ui.touch().pressed()) delay(10);
+        ui.waitRelease(400);
         break;
       }
       if (abs(x - lastX) > 3 || abs(y - lastY) > 3) {
@@ -453,20 +475,22 @@ void about(UI &ui) {
   ui.drawBrand(12, 42, false);
   t.setTextDatum(TL_DATUM);
   t.setTextColor(C_MUTED, C_BG);
-  t.drawString("v" CYDRA_VERSION "  //  field build", 12, 80, 1);
+  t.drawString("v" CYD_LITE_VERSION "  //  field build", 12, 80, 1);
 
   t.setTextColor(C_TEXT, C_BG);
-  t.drawString("Deauth + beacon tests", 12, 96, 1);
-  t.drawString("Portal + credential tests", 12, 110, 1);
-  t.drawString("WPS survey + capture", 12, 124, 1);
-  t.drawString("Auth/probe load tests", 12, 138, 1);
-  t.drawString("Channel map + deauth IDS", 12, 152, 1);
-  t.drawString("Phone panel + SD logs", 12, 166, 1);
+  t.drawString("16 Wi-Fi tools: deauth, portal, recon", 12, 94, 1);
+  t.drawString("WPS scan + pixie TLV capture", 12, 106, 1);
+  t.drawString("BLE scan + HID keyboard out", 12, 118, 1);
+  t.drawString("18 themes, 6 games, SD browser", 12, 130, 1);
+  t.drawString("Phone dashboard on :8080", 12, 142, 1);
 
   t.setTextColor(C_MUTED, C_BG);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("Authorized testing only.", 12, 186, 1);
-  t.drawString("Use on networks you own.", 12, 200, 1);
+  t.drawString("Touch smoothing, scroll bars, best scores.", 12, 160, 1);
+
+  t.setTextColor(C_ACCENT2, C_BG);
+  t.drawString("made with cold coffee, for LO", 12, 188, 1);
+
+  ui.drawAfMark(W - 78, 140, 1);
 
   ui.footer("BOOT = BACK");
   int x, y;
@@ -486,6 +510,9 @@ void snake(UI &ui) {
 
   int sx[96], sy[96];
   int len = 4, dx = 1, dy = 0, fx, fy, score = 0;
+  Preferences gpref;
+  gpref.begin("cydgame", false);
+  uint16_t best = gpref.getUShort("snake", 0);
   uint32_t speed = 150;
 
   auto put = [&](int cx, int cy, uint16_t col) {
@@ -539,7 +566,8 @@ void snake(UI &ui) {
     }
 
     int tx = 0, ty = 0;
-    bool down = ui.touch().read(tx, ty);
+    bool down = ui.touch().readSmooth(tx, ty);
+    if (down && ui.isBack(tx, ty)) return;
     if (down) {
       lx = tx;
       ly = ty;
@@ -615,10 +643,18 @@ void snake(UI &ui) {
   snprintf(b, sizeof(b), "score %d", score);
   t.setTextColor(C_AMBER, C_BG);
   t.drawString(b, W / 2, y0 + rows * cell / 2 + 8, 2);
+  if (score > best) {
+    best = score;
+    gpref.putUShort("snake", best);
+  }
+  snprintf(b, sizeof(b), "best %u", (unsigned)best);
+  t.setTextColor(C_MUTED, C_BG);
+  t.drawString(b, W / 2, y0 + rows * cell / 2 + 30, 1);
   t.setTextDatum(TL_DATUM);
   delay(180);
   int x, y;
   ui.waitTap(x, y, true);
+  gpref.end();
 }
 
 // ---------------------------------------------------------------------------
@@ -734,8 +770,11 @@ void sdFiles(UI &ui) {
   t.setTextColor(C_MUTED, C_BG);
   t.drawString("mounting...", 12, 44, 2);
 
-  SPI.begin(18, 19, 23, 5);
-  bool ok = SD.begin(5, SPI, 4000);
+  // SD lives on VSPI, the display owns HSPI. Hand the card its own SPIClass so
+  // mounting never reconfigures the bus TFT_eSPI is drawing from.
+  static SPIClass sdSPI(VSPI);
+  sdSPI.begin(18, 19, 23, 5);
+  bool ok = SD.begin(5, sdSPI, 10000000);
   if (!ok) {
     t.fillScreen(C_BG);
     ui.header("SD CARD", true);
@@ -819,20 +858,24 @@ void sdFiles(UI &ui) {
     if (digitalRead(0) == LOW) {
       while (digitalRead(0) == LOW) delay(10);
       SD.end();
-      SPI.end();
+      sdSPI.end();
+      pinMode(5, OUTPUT);
+      digitalWrite(5, HIGH);
       return;
     }
     int x, y;
     if (!ui.waitTap(x, y, true)) {
       SD.end();
-      SPI.end();
+      sdSPI.end();
+      pinMode(5, OUTPUT);
+      digitalWrite(5, HIGH);
       return;
     }
     if (y >= H - FOOTER_H - 28 && y <= H - FOOTER_H - 4 && x >= 6 && x <= 138) {
       File f = SD.open("/cyd-log.txt", FILE_WRITE);
       if (f) {
-        f.printf("NULLSEC CYD-LITE log\n");
-        f.printf("firmware %s\n\n", CYDRA_VERSION);
+        f.printf("CYDRA field log\n");
+        f.printf("firmware %s\n\n", CYD_LITE_VERSION);
         f.printf("-- credentials --\n");
         Preferences p;
         if (p.begin("cydcreds", true)) {
@@ -851,6 +894,259 @@ void sdFiles(UI &ui) {
     page = (page + 1) * perPage >= count ? 0 : page + 1;
     draw();
   }
+}
+
+// --------------------------------------------------------------- BLE keys
+namespace {
+const uint8_t kKeyMap[] = {
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01, 0x05, 0x07, 0x19,
+    0xE0, 0x29, 0xE7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08,
+    0x81, 0x02, 0x95, 0x01, 0x75, 0x08, 0x81, 0x01, 0x95, 0x05, 0x75,
+    0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, 0x95, 0x01,
+    0x75, 0x03, 0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25,
+    0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0};
+
+volatile bool gBleLinked = false;   // encrypted + subscribed, safe to type
+volatile bool gBleConn = false;     // link up, pairing may still be pending
+char gBleHost[20] = "waiting";
+
+class KeyServerCb : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer *, ble_gap_conn_desc *d) override {
+    gBleConn = true;
+    gBleLinked = false;
+    // iOS does not start pairing by itself for every HID peripheral: it
+    // connects, reads the report map, and then waits for the device to ask for
+    // security. Without this the iPhone sits on an unencrypted link and every
+    // keystroke is dropped by the READ_ENC report characteristic.
+    if (d) NimBLEDevice::startSecurity(d->conn_handle);
+    if (d) {
+      const uint8_t *a = d->peer_ota_addr.val;
+      snprintf(gBleHost, sizeof(gBleHost), "%02X:%02X:%02X:%02X:%02X:%02X",
+               a[5], a[4], a[3], a[2], a[1], a[0]);
+    }
+  }
+  // The HID report characteristics are READ_ENC, so a host that connects
+  // without bonding can read nothing and types nothing. Only arm the keys
+  // once the link is actually encrypted.
+  void onAuthenticationComplete(ble_gap_conn_desc *d) override {
+    gBleLinked = d && d->sec_state.encrypted;
+  }
+  void onDisconnect(NimBLEServer *) override {
+    gBleLinked = false;
+    gBleConn = false;
+    NimBLEDevice::startAdvertising();
+  }
+};
+
+uint8_t keyFor(char c) {
+  if (c >= 'a' && c <= 'z') return 0x04 + (c - 'a');
+  if (c >= '1' && c <= '9') return 0x1E + (c - '1');
+  switch (c) {
+    case '0': return 0x27;
+    case ' ': return 0x2C;
+    case '.': return 0x37;
+    case ',': return 0x36;
+    case '/': return 0x38;
+    case ';': return 0x33;
+    case '\'': return 0x34;
+    case '-': return 0x2D;
+    case '=': return 0x2E;
+  }
+  return 0;
+}
+
+NimBLECharacteristic *gBootIn = nullptr;
+uint32_t gBleSent = 0;
+
+void sendKey(NimBLECharacteristic *out, uint8_t key) {
+  if (!gBleLinked) return;
+  // The report map declares Report ID 1, so report-protocol hosts expect the
+  // ID as the first byte. Boot-protocol hosts (Windows setup, BIOS, some
+  // Android stacks) read the 0x2A22 characteristic instead and expect eight
+  // bytes with no report ID, so every keystroke goes out on both pipes.
+  // HID over GATT: the Report ID lives in the 0x2908 descriptor, never in the
+  // payload. A 9-byte report with a leading 0x01 is rejected as malformed.
+  uint8_t r[8] = {0, 0, key, 0, 0, 0, 0, 0};
+  out->setValue(r, sizeof(r));
+  out->notify();
+  if (gBootIn) {
+    uint8_t b[8] = {0, 0, key, 0, 0, 0, 0, 0};
+    gBootIn->setValue(b, sizeof(b));
+    gBootIn->notify();
+  }
+  gBleSent++;
+  delay(16);
+  uint8_t z[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  out->setValue(z, sizeof(z));
+  out->notify();
+  if (gBootIn) {
+    uint8_t zb[8] = {0};
+    gBootIn->setValue(zb, sizeof(zb));
+    gBootIn->notify();
+  }
+}
+}  // namespace
+
+void bleKeyboard(UI &ui) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+
+  NimBLEDevice::init("CYDRA KEYS");
+  NimBLEDevice::setSecurityAuth(true, false, true);
+  NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+  NimBLEServer *srv = NimBLEDevice::createServer();
+  static KeyServerCb *keyCb = nullptr;
+  if (!keyCb) keyCb = new KeyServerCb();
+  srv->setCallbacks(keyCb);
+  NimBLEHIDDevice *hid = new NimBLEHIDDevice(srv);
+  hid->manufacturer("CYDRA");
+  hid->pnp(0x02, 0xE502, 0xA111, 0x0210);
+  hid->hidInfo(0x00, 0x02);
+  hid->reportMap((uint8_t *)kKeyMap, sizeof(kKeyMap));
+
+  // All report characteristics must exist before the service starts, and the
+  // boot protocol pair keeps Windows from sitting on "driver not ready".
+  NimBLECharacteristic *out = hid->inputReport(1);
+  hid->outputReport(1);
+  gBootIn = hid->bootInput();
+  hid->bootOutput();
+  hid->startServices();
+  hid->setBatteryLevel(100);
+
+  NimBLEAdvertising *adv = srv->getAdvertising();
+  srv->advertiseOnDisconnect(true);
+  adv->setAppearance(HID_KEYBOARD);
+  adv->addServiceUUID(hid->hidService()->getUUID());
+  adv->setName("CYDRA KEYS");
+  NimBLEDevice::startAdvertising();
+  gBleSent = 0;
+  Serial.println("[BLE] advertising as CYDRA KEYS");
+
+  const char *rowTxt[4] = {"1234567890", "qwertyuiop", "asdfghjkl;'",
+                           "zxcvbnm,./"};
+  const int m = 6, gap = 2, cols = 10, kw = (W - m * 2 - gap * 9) / cols;
+  const int kh = 28, ky = 66;
+
+  t.fillScreen(C_BG);
+  ui.header("BLE KEYS", true);
+
+  auto status = [&]() {
+    t.fillRect(0, 36, W, 26, C_BG);
+    t.setTextDatum(TL_DATUM);
+    if (gBleLinked) {
+      t.setTextColor(C_GREEN, C_BG);
+      t.drawString("LINKED", 10, 40, 2);
+      t.setTextColor(C_MUTED, C_BG);
+      char raw[40], line[40];
+      snprintf(raw, sizeof(raw), "%s  %lu", gBleHost,
+               (unsigned long)gBleSent);
+      ui.textFit(raw, line, sizeof(line), W - 20, 1);
+      t.drawString(line, 10, 58, 1);
+    } else if (gBleConn) {
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString("PAIRING", 10, 40, 2);
+      t.setTextColor(C_MUTED, C_BG);
+      t.drawString("accept the prompt on the host", 10, 58, 1);
+    } else {
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString("PAIR", 10, 40, 2);
+      t.setTextColor(C_TEXT, C_BG);
+      t.drawString("CYDRA KEYS", 70, 40, 2);
+      t.setTextColor(C_MUTED, C_BG);
+      t.drawString("add it in phone bluetooth", 10, 58, 1);
+    }
+  };
+
+  auto keys = [&]() {
+    t.fillRect(0, ky - 4, W, 5 * (kh + 4) + 6, C_BG);
+    for (int r = 0; r < 4; r++) {
+      for (int c = 0; c < cols; c++) {
+        char ch = rowTxt[r][c];
+        if (!ch) continue;
+        int x = m + c * (kw + gap);
+        int y = ky + r * (kh + 4);
+        t.drawRect(x, y, kw, kh, C_GREEN_DIM);
+        t.setTextColor(C_GREEN, C_BG);
+        t.setTextDatum(MC_DATUM);
+        t.drawString(String(ch), x + kw / 2, y + kh / 2, 2);
+      }
+    }
+    int y = ky + 4 * (kh + 4);
+    int sw = kw * 4 + gap * 3;
+    t.drawRect(m, y, sw, kh, C_GREEN_DIM);
+    t.setTextDatum(MC_DATUM);
+    t.drawString("SPACE", m + sw / 2, y + kh / 2, 2);
+    t.drawRect(m + sw + gap, y, kw * 3 + gap * 2, kh, C_AMBER);
+    t.drawString("DEL", m + sw + gap + (kw * 3 + gap * 2) / 2, y + kh / 2, 2);
+    int ex = m + sw + gap + kw * 3 + gap * 2 + gap;
+    t.drawRect(ex, y, W - m - ex, kh, C_GREEN_DIM);
+    t.drawString("ENTER", ex + (W - m - ex) / 2, y + kh / 2, 2);
+    t.setTextDatum(TL_DATUM);
+  };
+
+  status();
+  keys();
+  // One-tap sanity check: types "test" so a host can be verified without
+  // hunting for letters.
+  t.drawRect(W - 66, 38, 56, 22, C_AMBER);
+  t.setTextDatum(MC_DATUM);
+  t.setTextColor(C_AMBER, C_BG);
+  t.drawString("TEST", W - 38, 49, 1);
+  t.setTextDatum(TL_DATUM);
+  ui.footer("TAP = TYPE    BOOT = EXIT");
+
+  int lastX = -1, lastY = -1;
+  bool wasDown = false;
+  for (;;) {
+    if (digitalRead(0) == LOW) {
+      while (digitalRead(0) == LOW) delay(10);
+      break;
+    }
+    int x = 0, y = 0;
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      lastX = x;
+      lastY = y;
+    } else if (wasDown) {
+      if (lastY < HEADER_H) break;
+      if (x >= W - 70 && x < W - 8 && y >= 34 && y < 64) {
+        static const char *probe = "test";
+        for (int i = 0; probe[i]; i++) {
+          uint8_t k = keyFor(probe[i]);
+          if (k) sendKey(out, k);
+        }
+        continue;
+      }
+      int cch = -1;
+      for (int r = 0; r < 4 && cch < 0; r++)
+        for (int c = 0; c < cols; c++) {
+          char ch = rowTxt[r][c];
+          if (!ch) continue;
+          int kx = m + c * (kw + gap);
+          int kyy = ky + r * (kh + 4);
+          if (lastX >= kx && lastX < kx + kw && lastY >= kyy && lastY < kyy + kh) {
+            uint8_t k = keyFor(ch);
+            if (k) sendKey(out, k);
+            cch = 0;
+            break;
+          }
+        }
+      int by = ky + 4 * (kh + 4);
+      int sw = kw * 4 + gap * 3;
+      if (lastY >= by && lastY < by + kh) {
+        if (lastX < m + sw) sendKey(out, 0x2C);
+        else if (lastX < m + sw + gap + kw * 3 + gap * 2) sendKey(out, 0x2A);
+        else sendKey(out, 0x28);
+      }
+      status();
+    }
+    wasDown = down;
+    delay(8);
+  }
+
+  gBootIn = nullptr;
+  gBleLinked = false;
+  NimBLEDevice::deinit(true);
 }
 
 // Palette picker. Bruce's UI colour set, one line per look. Choosing a name
@@ -902,6 +1198,442 @@ void themePick(UI &ui) {
     }
 
     ui.footer("TAP = NEXT    BOOT = BACK");
+    int x, y;
+    if (!ui.waitTap(x, y, true)) return;
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// SD art home. The five HUI packs are 320x216 animated backdrops; the four
+// panels sit on top as real buttons, so every radio screen stays one tap away.
+// ---------------------------------------------------------------------------
+uint8_t homeArtPack() {
+  Preferences p;
+  if (!p.begin("cydlook", true)) return 0;
+  int v = p.getInt("pack", -1);
+  p.end();
+  if (v < 0) {
+    // First boot with a card: lead with the art home, because that is the
+    // shell 0.3.x ships. No card, no art - fall through to the flat tiles.
+    return homart::mount() ? 1 : 0;
+  }
+  return (v > homart::count()) ? 0 : (uint8_t)v;
+}
+
+int homeArt(UI &ui, uint8_t pack) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+  const int H = t.height();
+  if (!homart::open(pack)) return -1;
+
+  // The packs carry their own header (// pack, title, A-heart-penguin-F) and
+  // their own four button slabs. Draw one frame and leave it alone: no
+  // redraw loop, no overlay, no tearing on the panel.
+  if (!homart::draw(0, t, 0, 0)) {
+    homart::close();
+    return -1;
+  }
+
+  t.fillRect(0, 216, W, H - 216, C_BG);
+  t.setTextDatum(TL_DATUM);
+  t.setTextColor(C_GREEN, C_BG);
+  t.drawString(homart::name(pack), 8, 222, 1);
+  t.setTextDatum(TR_DATUM);
+  t.setTextColor(C_MUTED, C_BG);
+  t.drawString("SD OK  |  2.4 GHz", W - 8, 222, 1);
+  t.setTextDatum(TL_DATUM);
+  t.drawFastHLine(0, 217, W, C_GREEN_DIM);
+
+  uint16_t n = homart::frames();
+  uint16_t f = 0;
+  uint32_t tick = millis();
+  for (;;) {
+    if (digitalRead(0) == LOW) {
+      delay(25);
+      if (digitalRead(0) == LOW) {
+        while (digitalRead(0) == LOW) delay(10);
+        homart::close();
+        return -1;
+      }
+    }
+    if (n > 1 && millis() - tick > 140) {
+      tick = millis();
+      f = (uint16_t)((f + 1) % n);
+      homart::draw(f, t, 0, 0);
+    }
+    int x = 0, y = 0;
+    if (ui.touch().read(x, y)) {
+      while (ui.touch().read(x, y)) delay(6);
+      if (y >= 216) continue;
+      // Exact slabs the artwork draws: WiFi / Tools on top, System / Games
+      // below, companion in the middle. Values mirror the reference home().
+      static const int16_t R[4][4] = {
+          {3, 49, 112, 81}, {209, 49, 318, 81},
+          {3, 133, 112, 82}, {209, 133, 318, 82},
+      };
+      for (int i = 0; i < 4; i++) {
+        if (x >= R[i][0] && x <= R[i][2] && y >= R[i][1] && y <= R[i][3]) {
+          homart::close();
+          return i;
+        }
+      }
+    }
+    delay(8);
+  }
+}
+
+void artPick(UI &ui) {
+  homart::retry();
+  static const char *items[6] = {"NO ART (FLAT UI)"};
+  for (uint8_t i = 0; i < homart::count(); i++) items[i + 1] = homart::name(i);
+  int sel = ui.menu("HOME ART", items, homart::count() + 1, true);
+  if (sel < 0) return;
+
+  Preferences p;
+  p.begin("cydlook", false);
+  p.putInt("pack", sel);
+  p.end();
+
+  if (sel == 0) {
+    homart::close();
+    return;
+  }
+  TFT_eSPI &t = ui.tft();
+  int W = t.width(), H = t.height();
+  t.fillScreen(C_BG);
+  ui.header("HOME ART", true);
+  t.setTextDatum(TL_DATUM);
+  if (homart::open((uint8_t)sel - 1)) {
+    t.setTextColor(C_GREEN, C_BG);
+    t.drawString("loaded from SD", 12, 44, 2);
+    t.setTextColor(C_MUTED, C_BG);
+    char buf[40];
+    snprintf(buf, sizeof(buf), "%u frames  %s", homart::frames(),
+             homart::name(sel - 1));
+    t.drawString(buf, 12, 68, 1);
+    t.drawString("HOME will use it on the next screen.", 12, 86, 1);
+    homart::close();
+  } else {
+    t.setTextColor(C_BAD, C_BG);
+    t.drawString("NO /ui/theme FILE", 12, 44, 2);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("Copy the sd-card folder to the card root.", 12, 68, 1);
+  }
+  ui.footer("TAP = BACK");
+  int x, y;
+  ui.waitTap(x, y, true);
+}
+
+
+// ---------------------------------------------------------------------------
+// PONG  - drag the right paddle, first to five
+// ---------------------------------------------------------------------------
+void pong(UI &ui) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+  const int H = t.height();
+  const int top = 40, bot = H - 26;
+  const int pw = 6, ph = 36;
+
+  int myY = (top + bot) / 2, aiY = (top + bot) / 2;
+  int bx = W / 2, by = (top + bot) / 2;
+  int vx = 3, vy = 2;
+  int me = 0, ai = 0;
+  bool run = false;
+
+  auto field = [&]() {
+    t.fillScreen(C_BG);
+    ui.header("PONG", true);
+    t.drawFastHLine(0, top - 2, W, C_GREEN_DIM);
+    t.drawFastHLine(0, bot, W, C_GREEN_DIM);
+    for (int y = top; y < bot; y += 10) t.drawFastVLine(W / 2, y, 5, C_PANEL2);
+  };
+
+  auto hud = [&]() {
+    t.fillRect(0, 30, W, 12, C_BG);
+    t.setTextDatum(TC_DATUM);
+    t.setTextColor(C_GREEN, C_BG);
+    char b[24];
+    snprintf(b, sizeof(b), "%d      %d", me, ai);
+    t.drawString(b, W / 2, 30, 2);
+    t.setTextDatum(TL_DATUM);
+  };
+
+  field();
+  hud();
+  t.setTextColor(C_MUTED, C_BG);
+  t.drawString("TAP TO SERVE   BOOT = BACK", 12, bot + 6, 1);
+
+  uint32_t last = millis();
+  for (;;) {
+    if (digitalRead(0) == LOW) {
+      while (digitalRead(0) == LOW) delay(10);
+      return;
+    }
+    int x = 0, y = 0;
+    if (ui.touch().readSmooth(x, y)) {
+      if (ui.isBack(x, y)) return;
+      myY = y;
+      if (myY < top + ph / 2) myY = top + ph / 2;
+      if (myY > bot - ph / 2) myY = bot - ph / 2;
+      if (!run) {
+        run = true;
+        bx = W / 2;
+        by = (top + bot) / 2;
+        vx = (me + ai) & 1 ? -3 : 3;
+        vy = 2;
+      }
+    }
+    if (millis() - last < 16) { delay(2); continue; }
+    last = millis();
+    if (!run) continue;
+
+    bx += vx;
+    by += vy;
+    if (by < top + 4) { by = top + 4; vy = -vy; }
+    if (by > bot - 4) { by = bot - 4; vy = -vy; }
+
+    // AI tracks the ball with a lazy lerp so it misses at speed
+    int want = by;
+    if (aiY < want - 2) aiY += 2;
+    else if (aiY > want + 2) aiY -= 2;
+    if (aiY < top + ph / 2) aiY = top + ph / 2;
+    if (aiY > bot - ph / 2) aiY = bot - ph / 2;
+
+    if (bx < 6 + pw && bx > 4 && by > aiY - ph / 2 && by < aiY + ph / 2) {
+      vx = 3;
+      vy += (by - aiY) / 12;
+      if (vy > 4) vy = 4;
+      if (vy < -4) vy = -4;
+    }
+    if (bx > W - 6 - pw && by > myY - ph / 2 && by < myY + ph / 2) {
+      vx = -3;
+      vy += (by - myY) / 12;
+      if (vy > 4) vy = 4;
+      if (vy < -4) vy = -4;
+    }
+
+    if (bx < 0) { ai++; run = false; }
+    if (bx > W) { me++; run = false; }
+
+    field();
+    hud();
+    t.fillRoundRect(4, aiY - ph / 2, pw, ph, 3, C_AMBER);
+    t.fillRoundRect(W - 4 - pw, myY - ph / 2, pw, ph, 3, C_GREEN);
+    t.fillRect(bx - 3, by - 3, 6, 6, C_TEXT);
+
+    if (!run) {
+      t.setTextDatum(TC_DATUM);
+      t.setTextColor(me >= 5 ? C_GOOD : (ai >= 5 ? C_BAD : C_MUTED), C_BG);
+      t.drawString(me >= 5 ? "YOU WIN - TAP" : (ai >= 5 ? "AI WINS - TAP" : "TAP TO SERVE"),
+                   W / 2, (top + bot) / 2 - 10, 2);
+      t.setTextDatum(TL_DATUM);
+      if (me >= 5 || ai >= 5) { me = 0; ai = 0; }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// REACTION - tap the instant the block turns green
+// ---------------------------------------------------------------------------
+void reaction(UI &ui) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+  const int H = t.height();
+  Preferences p;
+  uint16_t best = 0;
+  if (p.begin("cydgame", true)) {
+    best = p.getUShort("react", 0);
+    p.end();
+  }
+
+  for (;;) {
+    t.fillScreen(C_BG);
+    ui.header("REACTION", true);
+    t.setTextDatum(TC_DATUM);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("wait for green", W / 2, 60, 2);
+    if (best) {
+      char b[28];
+      snprintf(b, sizeof(b), "best %u ms", best);
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString(b, W / 2, 88, 1);
+    }
+    ui.footer("TAP = GO   BOOT = BACK");
+
+    int x = 0, y = 0;
+    if (!ui.waitTap(x, y, true)) return;
+
+    uint32_t wait = 900 + (esp_random() % 2400);
+    t.fillScreen(C_BG);
+    ui.header("REACTION", true);
+    t.setTextDatum(TC_DATUM);
+    t.setTextColor(C_BAD, C_BG);
+    t.drawString("WAIT...", W / 2, 90, 4);
+    uint32_t start = millis();
+    bool early = false;
+    while (millis() - start < wait) {
+      int rx, ry;
+      if (ui.touch().read(rx, ry)) {
+        if (ui.isBack(rx, ry)) return;
+        early = true;
+        break;
+      }
+      if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
+      delay(2);
+    }
+
+    uint32_t at = millis();
+    if (!early) {
+      t.fillScreen(C_GOOD);
+      t.setTextDatum(TC_DATUM);
+      t.setTextColor(C_BG, C_GOOD);
+      t.drawString("TAP", W / 2, 90, 4);
+      while (!ui.touch().pressed()) {
+        if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
+        delay(1);
+      }
+      at = millis() - at;
+      ui.waitRelease(400);
+    }
+
+    t.fillScreen(C_BG);
+    ui.header("REACTION", true);
+    t.setTextDatum(TC_DATUM);
+    char b[40];
+    if (early) {
+      t.setTextColor(C_BAD, C_BG);
+      t.drawString("TOO EARLY", W / 2, 80, 3);
+      t.setTextColor(C_MUTED, C_BG);
+      t.drawString("tap to retry", W / 2, 116, 1);
+    } else {
+      t.setTextColor(at < 250 ? C_GOOD : C_AMBER, C_BG);
+      snprintf(b, sizeof(b), "%lu ms", (unsigned long)at);
+      t.drawString(b, W / 2, 76, 4);
+      if (!best || at < best) {
+        best = (uint16_t)(at > 65000 ? 65000 : at);
+        Preferences q;
+        if (q.begin("cydgame", false)) { q.putUShort("react", best); q.end(); }
+        t.setTextColor(C_GREEN, C_BG);
+        t.drawString("NEW BEST", W / 2, 116, 2);
+      } else {
+        snprintf(b, sizeof(b), "best %u ms", best);
+        t.setTextColor(C_MUTED, C_BG);
+        t.drawString(b, W / 2, 116, 1);
+      }
+    }
+    t.setTextDatum(TL_DATUM);
+    ui.footer("TAP = AGAIN   BOOT = BACK");
+    if (!ui.waitTap(x, y, true)) return;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MEMORY - repeat the growing colour sequence
+// ---------------------------------------------------------------------------
+void memory(UI &ui) {
+  TFT_eSPI &t = ui.tft();
+  const int W = t.width();
+  const int H = t.height();
+  const uint16_t padCol[4] = {C_GREEN, C_AMBER, C_BAD, C_ACCENT2};
+  const char *padName[4] = {"1", "2", "3", "4"};
+  const int top = 44;
+  const int px[4] = {10, W / 2 + 4, 10, W / 2 + 4};
+  const int py[4] = {top, top, top + 84, top + 84};
+  const int pw = W / 2 - 14;
+  const int ph = 78;
+
+  uint8_t seq[32];
+  uint8_t len = 0;
+  Preferences p;
+  uint8_t best = 0;
+  if (p.begin("cydgame", true)) {
+    best = p.getUChar("mem", 0);
+    p.end();
+  }
+
+  for (;;) {
+    len = 3;
+    for (uint8_t i = 0; i < len; i++) seq[i] = esp_random() % 4;
+    bool dead = false;
+
+    while (!dead) {
+      t.fillScreen(C_BG);
+      ui.header("MEMORY", true);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_BG);
+      char b[28];
+      snprintf(b, sizeof(b), "round %u   best %u", len - 2, best);
+      t.drawString(b, 10, 30, 1);
+      for (int i = 0; i < 4; i++) {
+        t.fillRoundRect(px[i], py[i], pw, ph, 8, C_PANEL);
+        t.drawRoundRect(px[i], py[i], pw, ph, 8, padCol[i]);
+        t.setTextDatum(TC_DATUM);
+        t.setTextColor(padCol[i], C_PANEL);
+        t.drawString(padName[i], px[i] + pw / 2, py[i] + 28, 3);
+      }
+      t.setTextDatum(TL_DATUM);
+      ui.footer("WATCH   BOOT = BACK");
+
+      delay(420);
+      for (uint8_t i = 0; i < len && !dead; i++) {
+        int k = seq[i];
+        t.fillRoundRect(px[k], py[k], pw, ph, 8, padCol[k]);
+        delay(len > 8 ? 190 : 300);
+        t.fillRoundRect(px[k], py[k], pw, ph, 8, C_PANEL);
+        t.drawRoundRect(px[k], py[k], pw, ph, 8, padCol[k]);
+        t.setTextDatum(TC_DATUM);
+        t.setTextColor(padCol[k], C_PANEL);
+        t.drawString(padName[k], px[k] + pw / 2, py[k] + 28, 3);
+        t.setTextDatum(TL_DATUM);
+        if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
+        delay(110);
+      }
+
+      for (uint8_t step = 0; step < len && !dead; step++) {
+        int x = 0, y = 0;
+        if (!ui.waitTap(x, y, false)) return;
+        if (x < 48 && y < HEADER_H) return;
+        int hit = -1;
+        for (int i = 0; i < 4; i++) {
+          if (x >= px[i] && x < px[i] + pw && y >= py[i] && y < py[i] + ph) hit = i;
+        }
+        if (hit < 0) { step--; continue; }
+        if (hit != seq[step]) { dead = true; break; }
+        t.fillRoundRect(px[hit], py[hit], pw, ph, 8, padCol[hit]);
+        delay(90);
+        t.fillRoundRect(px[hit], py[hit], pw, ph, 8, C_PANEL);
+        t.drawRoundRect(px[hit], py[hit], pw, ph, 8, padCol[hit]);
+        t.setTextDatum(TC_DATUM);
+        t.setTextColor(padCol[hit], C_PANEL);
+        t.drawString(padName[hit], px[hit] + pw / 2, py[hit] + 28, 3);
+        t.setTextDatum(TL_DATUM);
+      }
+
+      if (!dead) {
+        if (len - 2 > best) {
+          best = len - 2;
+          Preferences q;
+          if (q.begin("cydgame", false)) { q.putUChar("mem", best); q.end(); }
+        }
+        if (len < 32) seq[len++] = esp_random() % 4;
+        else dead = true;
+      }
+    }
+
+    t.fillScreen(C_BG);
+    ui.header("MEMORY", true);
+    t.setTextDatum(TC_DATUM);
+    t.setTextColor(C_BAD, C_BG);
+    t.drawString("WRONG PAD", W / 2, 76, 3);
+    t.setTextColor(C_TEXT, C_BG);
+    char b[32];
+    snprintf(b, sizeof(b), "reached round %u", len - 2);
+    t.drawString(b, W / 2, 112, 2);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("tap = retry", W / 2, 138, 1);
+    t.setTextDatum(TL_DATUM);
     int x, y;
     if (!ui.waitTap(x, y, true)) return;
   }

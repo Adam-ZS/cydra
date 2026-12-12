@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 class UI;
 
 namespace modules {
@@ -15,4 +17,11 @@ void snake(UI &ui);
 void orbit(UI &ui);
 void matrix(UI &ui);
 void sdFiles(UI &ui);
+void bleKeyboard(UI &ui);
+int homeArt(UI &ui, uint8_t pack);
+uint8_t homeArtPack();
+void artPick(UI &ui);
+void pong(UI &ui);
+void reaction(UI &ui);
+void memory(UI &ui);
 }

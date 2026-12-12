@@ -94,29 +94,55 @@ static void bleMenu() {
   }
 }
 
+static void gamesMenu();
+
 static void toolsMenu() {
   static const char *items[] = {
-      "SNAKE",
-      "ORBIT",
-      "MATRIX",
+      "GAMES",
       "SD CARD",
+      "BLE SCAN",
+      "BLE KEYS",
       "SMILEY TEST",
-      "TOUCH READ",
-      "COLOR TEST",
       "CALIBRATE",
+      "COLOR TEST",
+      "TOUCH READ",
   };
   for (;;) {
     int sel = ui.menu("TOOLS", items, 8, true);
     if (sel < 0) return;
     switch (sel) {
+      case 0: gamesMenu(); break;
+      case 1: modules::sdFiles(ui); break;
+      case 2: modules::bleScan(ui); break;
+      case 3: modules::bleKeyboard(ui); break;
+      case 4: modules::smiley(ui); break;
+      case 5: ui.calibrateTouch(); break;
+      case 6: modules::colorTest(ui); break;
+      case 7: modules::touchTest(ui); break;
+      default: break;
+    }
+  }
+}
+
+static void gamesMenu() {
+  static const char *items[] = {
+      "SNAKE",
+      "ORBIT",
+      "MATRIX",
+      "PONG",
+      "REACTION",
+      "MEMORY",
+  };
+  for (;;) {
+    int sel = ui.menu("GAMES", items, 6, true);
+    if (sel < 0) return;
+    switch (sel) {
       case 0: modules::snake(ui); break;
       case 1: modules::orbit(ui); break;
       case 2: modules::matrix(ui); break;
-      case 3: modules::sdFiles(ui); break;
-      case 4: modules::smiley(ui); break;
-      case 5: modules::touchTest(ui); break;
-      case 6: modules::colorTest(ui); break;
-      case 7: ui.calibrateTouch(); break;
+      case 3: modules::pong(ui); break;
+      case 4: modules::reaction(ui); break;
+      case 5: modules::memory(ui); break;
       default: break;
     }
   }
@@ -126,12 +152,13 @@ static void systemMenu() {
   static const char *items[] = {
       "SYSTEM INFO",
       "ABOUT",
-      "BRIGHTNESS",
       "THEME",
+      "BRIGHTNESS",
       "WEB CTRL",
       "WEB PASS",
       "DEEP SLEEP",
       "REBOOT",
+      "HOME ART",
   };
   static const char *sysIntro[] = {
       "Serial and radio summary for this board.\nChip, flash size, heap and MAC.",
@@ -142,9 +169,10 @@ static void systemMenu() {
       "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
       "Stops the radios and powers down. BOOT wakes it.",
       "Restarts the firmware.",
+      "Pick a HUI1 art pack from the SD card for the home screen.",
   };
   for (;;) {
-    int sel = ui.menu("SYSTEM", items, 8, true);
+    int sel = ui.menu("SYSTEM", items, 9, true);
     if (sel < 0) return;
     if (!ui.intro(items[sel], sysIntro[sel])) continue;
     switch (sel) {
@@ -274,7 +302,8 @@ static void systemMenu() {
         delay(600);
         ESP.restart();
         break;
-      default: break;
+
+      case 8: modules::artPick(ui); break;      default: break;
     }
   }
 }

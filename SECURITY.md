@@ -25,9 +25,9 @@ wireless testing tools.
 
 ## Reporting a vulnerability
 
-If you find a security issue in Cydra itself — for example, a memory-safety bug,
+If you find a security issue in Cydra itself, for example, a memory-safety bug,
 an unexpected network service, a dashboard injection, or a way for captured data
-to escape the device — please report it privately:
+to escape the device, please report it privately:
 
 - Open a [private security advisory](https://github.com/Adam-ZS/cydra/security/advisories/new), or
 - Contact the maintainer through GitHub.

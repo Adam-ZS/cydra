@@ -53,6 +53,9 @@ public:
   void drawPenguin(int x, int y, int scale = 1);
   void drawBrand(int x, int y, bool big);
   void drawAfMark(int x, int y, int scale = 1);
+  void glassPanel(int x, int y, int w, int h, int r, uint16_t base);
+  void waitRelease(uint32_t maxMs = 400);
+  uint16_t shade(uint16_t c, int d);
   // Wireframe sphere. ang rotates the meridians; cheap enough to animate.
   void globe(int cx, int cy, int r, float ang, uint16_t col = C_GREEN);
 

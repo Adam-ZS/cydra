@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.0-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.2-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -23,7 +23,7 @@ administration, and maker work**. Everything runs on the board: no laptop, no
 cloud account, no external service.
 
 The interface is a dark terminal theme drawn with TFT_eSPI primitives. Every
-icon, tile, and the Cydra lens mark are code — there are no image assets in the
+icon, tile, and the Cydra lens mark are code. There are no image assets in the
 firmware.
 
 > **Authorized testing only.** Use Cydra only on networks and devices you own or
@@ -34,6 +34,24 @@ firmware.
 > are responsible for knowing and following the rules where you operate.
 
 ![Cydra screens](docs/device-trio.png)
+
+## What's new in v0.3.2
+
+- Portal associations are reliable: the capture hotspot keeps a distinct MAC,
+  unicast kicks only target the real AP's clients, and the association list is
+  polled every 120 ms so the page is never deauthenticated mid-join.
+- Deauth flood keeps a live AP registry learned from beacons and probe
+  responses, then sweeps every channel every 12 ms with a settle delay per
+  channel, so networks no longer recover between bursts.
+- Glass panels behind menu rows and home tiles, with a shaded rim and a
+  specular dot; the panel reacts to touch and theme without any image assets.
+- `HOME ART` in SYSTEM loads HUI1 packs from SD and plays them behind the home
+  screen; no pack on the card falls back to the drawn lens.
+- BLE HID keyboard, Pong, Reaction and Memory arrive in TOOLS.
+- The full header strip is a back button on every screen, including floods,
+  sniffers, the portal and games.
+- Every pressed-state wait is now a `waitRelease(400)` helper, so a stuck touch
+  sample can never park the firmware.
 
 ## Feature matrix
 
@@ -47,40 +65,42 @@ firmware.
 | **Touch and display** | Calibration wizard, live touch read, colour test, smiley test, brightness |
 | **System** | Chip, flash, sketch, heap and low-water, uptime, die temp, reset reason, SDK, MAC, deep sleep, reboot |
 | **Storage** | SD browser, field log |
-| **Arcade** | Snake, Orbit, Matrix |
+| **Arcade** | Snake, Orbit, Matrix, Pong, Reaction, Memory |
+| **Keyboard** | BLE HID keyboard with an on-screen QWERTY; pairs as `CYDRA KEYS` |
+| **Home screen** | HUI1 art packs from SD, animated, 24 frames |
 
 ## Tools in detail
 
 ### 2.4 GHz survey
 
-- **Wi-Fi scan** — passive scan of 2.4 GHz access points. Shows SSID, channel,
+- **Wi-Fi scan**: passive scan of 2.4 GHz access points. Shows SSID, channel,
   RSSI, encryption type, and hidden networks. Tap a row for BSSID, channel, and
   signal detail. Results are sorted by signal.
-- **Probe request survey** — collects probe requests from nearby clients:
+- **Probe request survey**: collects probe requests from nearby clients:
   MAC, SSID, and RSSI. Hops channels every 150 ms and keeps a rolling list.
-- **Channel utilization map** — live frame density for channels 1 to 13. Taller
+- **Channel utilization map**: live frame density for channels 1 to 13. Taller
   bars mean a busier channel. Useful before choosing where to sit.
-- **Deauthentication monitor** — counts deauthentication and disassociation
+- **Deauthentication monitor**: counts deauthentication and disassociation
   frames around you and keeps recent events with channel and subtype.
 
 ### 2.4 GHz assessment
 
-- **Target Deauth** — selects an authorized AP, sniffs its channel, and
+- **Target Deauth**: selects an authorized AP, sniffs its channel, and
   sends unicast deauthentication frames to associated clients. Use it to verify
   whether the AP enforces management-frame protection (802.11w) and whether
   clients reconnect as expected. The screen reports frames sent and clients
   seen.
-- **Beacon Spam** — generates beacon frames with randomized BSSIDs and a
+- **Beacon Spam**: generates beacon frames with randomized BSSIDs and a
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **EvilPortal + Deauth** — presents a twin SSID and serves a local
+- **EvilPortal + Deauth**: presents a twin SSID and serves a local
   captive page. Four twin styles:
-  - `SAME NAME` — the target SSID with a trailing space, so the phone treats
+  - `SAME NAME`, the target SSID with a trailing space, so the phone treats
     the clone as a new profile instead of colliding with the saved WPA2 one.
-  - `INVISIBLE` — same idea with a zero-width suffix.
-  - `GUEST SUFFIX` — `<ssid>_Guest` for a less suspicious entry.
-  - `CLONE BSSID` — identical SSID and BSSID, so the clone and the real AP
+  - `INVISIBLE`, same idea with a zero-width suffix.
+  - `GUEST SUFFIX`, `<ssid>_Guest` for a less suspicious entry.
+  - `CLONE BSSID`, identical SSID and BSSID, so the clone and the real AP
     merge into one entry in the scan list. Nothing on the board can stop the
     real AP from beaconing; this is the closest a second radio can get to
     hiding it.
@@ -93,7 +113,7 @@ firmware.
   keeps a live four-row rail of the current session only, and the phone
   dashboard lists them under Saved Credentials. Victim-facing portal pages
   never display captured keys.
-- **Pass Test** — tries five common keys
+- **Pass Test**: tries five common keys
   against every visible AP:
   - `12345678`
   - `123456789`
@@ -107,24 +127,24 @@ firmware.
   Creds and shown on screen with the SSID and key side by side; long keys drop
   to the small font and scale to fit the panel. Stop at any time with BOOT or a
   tap.
-- **WPS survey** — finds access points advertising the WPS vendor information
+- **WPS survey**: finds access points advertising the WPS vendor information
   element and reports model, manufacturer, and flags.
-- **WPS capture** — collects the WPS EAPOL exchange (M1–M8, nonces, registrar
+- **WPS capture**: collects the WPS EAPOL exchange (M1-M8, nonces, registrar
   key) and dumps it to serial for offline analysis. The ESP32 SDK has no
   registrar API, so PIN recovery is an offline `pixiewps` step on a PC.
-- **Auth Flood** — sends authentication frames with rotating
+- **Auth Flood**: sends authentication frames with rotating
   random MACs to measure association-table behavior and client impact.
-- **Probe Flood** — sends probe requests for a rotating set of
+- **Probe Flood**: sends probe requests for a rotating set of
   common SSIDs to measure client and scanner response under load.
 
 ### Credential workflow
 
-- **Saved Creds** — pages through every login recorded by the portal or found
+- **Saved Creds**: pages through every login recorded by the portal or found
   by `PASS TEST`. Stored in NVS under `cydcreds`; survives a reboot until
   cleared.
-- **Failed-key cache** — `PASS TEST` remembers BSSIDs that did not match, so
+- **Failed-key cache**: `PASS TEST` remembers BSSIDs that did not match, so
   repeat sweeps are faster. Clear it from the `PASS TEST` menu.
-- **No cloud, no upload** — credentials stay on the board. Export is manual:
+- **No cloud, no upload**: credentials stay on the board. Export is manual:
   read them from the device screen, or use the serial log.
 
 ### Phone dashboard
@@ -141,39 +161,39 @@ firmware.
 
 ### Touch and display
 
-- **Calibration wizard** — corner targets plus a fast tap battery. The result is
+- **Calibration wizard**: corner targets plus a fast tap battery. The result is
   stored in NVS and survives a reflash. Hold BOOT at power-on to force it.
-- **Live touch read** — raw and mapped coordinates for validating the panel,
+- **Live touch read**: raw and mapped coordinates for validating the panel,
   finding dead zones, or checking edge drift.
-- **Smoothed drag** — reads are bridged through the panel's IRQ line for 80 ms
+- **Smoothed drag**: reads are bridged through the panel's IRQ line for 80 ms
   when a conversion drops out mid-drag, then filtered with an EMA, so paddles
   and swipes track the finger instead of stepping.
-- **Header is a button** — the whole top strip returns to the previous screen on
+- **Header is a button**: the whole top strip returns to the previous screen on
   every screen that shows the X, including games and long-running tests that
   own their loop. BOOT is still the hard exit.
-- **Colour test** — full-screen bars for panel tint and dead pixels.
-- **Smiley test** — display proof-of-life with a blink animation.
-- **Brightness** — dim to full from the touch UI, persisted in NVS under
+- **Colour test**: full-screen bars for panel tint and dead pixels.
+- **Smiley test**: display proof-of-life with a blink animation.
+- **Brightness**: dim to full from the touch UI, persisted in NVS under
   `cydset`.
 
 ### System
 
-- **System info** — chip model, core count, flash size, free heap, and MAC.
-- **Deep sleep** — radios off, backlight off, wake by touch or BOOT.
-- **Reboot** — clean restart without unplugging the board.
+- **System info**: chip model, core count, flash size, free heap, and MAC.
+- **Deep sleep**: radios off, backlight off, wake by touch or BOOT.
+- **Reboot**: clean restart without unplugging the board.
 
 ### Storage
 
-- **SD browser** — pages through the card root, opens folders, and writes
+- **SD browser**: pages through the card root, opens folders, and writes
   `/cyd-log.txt` with the firmware version and a short field snapshot.
-- **Card support** — FAT32, 32 GB or smaller. Pins: CS 5, CLK 18, MOSI 23,
+- **Card support**: FAT32, 32 GB or smaller. Pins: CS 5, CLK 18, MOSI 23,
   MISO 19.
 
 ### Arcade
 
-- **Snake** — swipe to steer, tap the header to leave.
-- **Orbit** — a small wireframe solar-system toy.
-- **Matrix** — falling glyph rain.
+- **Snake**: swipe to steer, tap the header to leave.
+- **Orbit**: a small wireframe solar-system toy.
+- **Matrix**: falling glyph rain.
 
 ### Interface
 
@@ -312,4 +332,4 @@ first, and keep changes inside the documented authorized-assessment scope.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

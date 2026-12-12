@@ -1,3 +1,27 @@
+## [0.3.2] - 2026-12-12
+
+### Fixed
+- Portal joins no longer fail intermittently: mode 0 keeps a distinct BSSID
+  and appends a trailing space to the SSID, unicast deauth is filtered to the
+  real AP's clients, and associated stations are polled every 120 ms.
+- Deauth flood re-learns APs from beacons and probe responses and sweeps all
+  channels with a per-channel settle delay instead of relying on unicast to a
+  mostly empty client table.
+- Menu rows and home tiles repaint correctly when the palette changes
+  mid-session.
+
+### Added
+- `HOME ART` (HUI1 packs from SD), BLE HID keyboard, Pong, Reaction, Memory.
+- Glass panel helper with rim, shadow and specular highlight.
+
+## [0.3.1] - 2026-12-10
+
+### Added
+- Three new palettes and the Flipper-style list layout.
+
+### Changed
+- Deauth flood rewritten around a learned AP registry.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added
