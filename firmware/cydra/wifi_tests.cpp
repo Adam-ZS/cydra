@@ -276,7 +276,7 @@ ApEntry gAps[MAX_APS];
 volatile int gApCount = 0;
 portMUX_TYPE gApMux = portMUX_INITIALIZER_UNLOCKED;
 
-static inline void learnAp(const uint8_t *bssid, uint8_t ch) {
+static inline IRAM_ATTR void learnAp(const uint8_t *bssid, uint8_t ch) {
   if (bssid[0] & 0x01) return;
   portENTER_CRITICAL(&gApMux);
   for (int i = 0; i < gApCount; i++) {
@@ -3448,7 +3448,7 @@ struct PixieData {
 };
 PixieData gPixie;
 
-void pixieTake(uint16_t id, const uint8_t *val, int len) {
+IRAM_ATTR void pixieTake(uint16_t id, const uint8_t *val, int len) {
   if (id == 0x103C && len > 0) {                 // registrar public key
     int c = len > 192 ? 192 : len;
     memcpy(gPixie.pk, val, c);

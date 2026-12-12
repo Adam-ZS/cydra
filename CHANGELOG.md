@@ -1,3 +1,9 @@
+## [0.3.4] - 2026-12-12
+
+### Fixed
+- Sniffer helpers `learnAp` and `pixieTake` are IRAM-resident, so a flash
+  write or SD flush during sniffing cannot vector into unmapped flash.
+
 ## [0.3.3] - 2026-12-12
 
 ### Fixed
