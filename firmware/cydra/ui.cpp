@@ -892,6 +892,21 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     }
     if (back && y < HEADER_H) return -1;
 
+    if (y >= MENU_TOP) {
+      int row = (y - MENU_TOP) / MENU_ROW_H;
+      int ry = MENU_TOP + row * MENU_ROW_H;
+      if (row < visible && first + row < count) {
+        if (flip) {
+          _tft.drawRect(0, ry, W, MENU_ROW_H - 4, C_AMBER);
+          _tft.fillRect(0, ry, 4, MENU_ROW_H - 4, C_AMBER);
+        } else {
+          _tft.drawRoundRect(4, ry, W - 44, MENU_ROW_H - 4, 6, C_AMBER);
+          _tft.drawRoundRect(5, ry + 1, W - 46, MENU_ROW_H - 6, 5, C_GREEN_DIM);
+        }
+        delay(10);
+      }
+    }
+
     // Hold and drag to scroll: every row of travel pages the list by one, so
     // a swipe moves the menu instead of being swallowed as a dead press.
     int dragY = y;
@@ -943,6 +958,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
           termText(num, 23, ry + 12, 2, C_BG, C_AMBER, TC_DATUM);
         }
         delay(90);
+        waitRelease(150);
         return idx;
       }
     }

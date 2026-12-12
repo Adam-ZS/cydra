@@ -558,7 +558,7 @@ void snake(UI &ui) {
 
   uint32_t last = millis();
   bool wasDown = false;
-  int px = 0, py = 0, lx = 0, ly = 0;
+  int px = 0, py = 0;
 
   for (;;) {
     if (digitalRead(0) == LOW) {
@@ -568,25 +568,21 @@ void snake(UI &ui) {
 
     int tx = 0, ty = 0;
     bool down = ui.touch().readSmooth(tx, ty);
-    if (down && ui.isBack(tx, ty)) return;
     if (down) {
-      lx = tx;
-      ly = ty;
+      if (ui.isBack(tx, ty)) return;
       if (!wasDown) {
         px = tx;
         py = ty;
       }
-    }
-    if (!down && wasDown) {
-      int ddx = lx - px, ddy = ly - py;
-      if (abs(ddx) > 26 || abs(ddy) > 26) {
-        if (abs(ddx) > abs(ddy)) {
-          if (dx == 0) { dx = ddx > 0 ? 1 : -1; dy = 0; }
+      int ddx = tx - px, ddy = ty - py;
+      if (abs(ddx) > 16 || abs(ddy) > 16) {
+        if (abs(ddx) >= abs(ddy)) {
+          if (dy != 0) { dx = ddx > 0 ? 1 : -1; dy = 0; }
         } else {
-          if (dy == 0) { dy = ddy > 0 ? 1 : -1; dx = 0; }
+          if (dx != 0) { dy = ddy > 0 ? 1 : -1; dx = 0; }
         }
-      } else if (py < HEADER_H || ly < HEADER_H) {
-        return;
+        px = tx;
+        py = ty;
       }
     }
     wasDown = down;
@@ -1203,87 +1199,6 @@ void themePick(UI &ui) {
     if (!ui.waitTap(x, y, true)) return;
   }
 }
-
-
-// ---------------------------------------------------------------------------
-// SD art home. The five HUI packs are 320x216 animated backdrops; the four
-// panels sit on top as real buttons, so every radio screen stays one tap away.
-// ---------------------------------------------------------------------------
-uint8_t homeArtPack() {
-  Preferences p;
-  if (!p.begin("cydlook", true)) return 0;
-  int v = p.getInt("pack", -1);
-  p.end();
-  if (v < 0) {
-    // First boot with a card: lead with the art home, because that is the
-    // shell 0.3.x ships. No card, no art - fall through to the flat tiles.
-    return homart::mount() ? 1 : 0;
-  }
-  return (v > homart::count()) ? 0 : (uint8_t)v;
-}
-
-int homeArt(UI &ui, uint8_t pack) {
-  TFT_eSPI &t = ui.tft();
-  const int W = t.width();
-  const int H = t.height();
-  if (!homart::open(pack)) return -1;
-
-  // The packs carry their own header (// pack, title, A-heart-penguin-F) and
-  // their own four button slabs. Draw one frame and leave it alone: no
-  // redraw loop, no overlay, no tearing on the panel.
-  if (!homart::draw(0, t, 0, 0)) {
-    homart::close();
-    return -1;
-  }
-
-  t.fillRect(0, 216, W, H - 216, C_BG);
-  t.setTextDatum(TL_DATUM);
-  t.setTextColor(C_GREEN, C_BG);
-  t.drawString(homart::name(pack), 8, 222, 1);
-  t.setTextDatum(TR_DATUM);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("SD OK  |  2.4 GHz", W - 8, 222, 1);
-  t.setTextDatum(TL_DATUM);
-  t.drawFastHLine(0, 217, W, C_GREEN_DIM);
-
-  uint16_t n = homart::frames();
-  uint16_t f = 0;
-  uint32_t tick = millis();
-  for (;;) {
-    if (digitalRead(0) == LOW) {
-      delay(25);
-      if (digitalRead(0) == LOW) {
-        while (digitalRead(0) == LOW) delay(10);
-        homart::close();
-        return -1;
-      }
-    }
-    if (n > 1 && millis() - tick > 140) {
-      tick = millis();
-      f = (uint16_t)((f + 1) % n);
-      homart::draw(f, t, 0, 0);
-    }
-    int x = 0, y = 0;
-    if (ui.touch().read(x, y)) {
-      while (ui.touch().read(x, y)) delay(6);
-      if (y >= 216) continue;
-      // Exact slabs the artwork draws: WiFi / Tools on top, System / Games
-      // below, companion in the middle. Values mirror the reference home().
-      static const int16_t R[4][4] = {
-          {3, 49, 112, 81}, {209, 49, 318, 81},
-          {3, 133, 112, 82}, {209, 133, 318, 82},
-      };
-      for (int i = 0; i < 4; i++) {
-        if (x >= R[i][0] && x <= R[i][2] && y >= R[i][1] && y <= R[i][3]) {
-          homart::close();
-          return i;
-        }
-      }
-    }
-    delay(8);
-  }
-}
-
 void artPick(UI &ui) {
   homart::retry();
   static const char *items[13] = {"NO ART (FLAT UI)"};

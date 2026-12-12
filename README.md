@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.4-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.6-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,24 +35,25 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.2
+## What's new in v0.3.6
 
-- Portal associations are reliable: the capture hotspot keeps a distinct MAC,
-  unicast kicks only target the real AP's clients, and the association list is
-  polled every 120 ms so the page is never deauthenticated mid-join.
-- Deauth flood keeps a live AP registry learned from beacons and probe
-  responses, then sweeps every channel every 12 ms with a settle delay per
-  channel, so networks no longer recover between bursts.
-- Glass panels behind menu rows and home tiles, with a shaded rim and a
-  specular dot; the panel reacts to touch and theme without any image assets.
-- `HOME ART` in SYSTEM lists the HUI1 packs actually present on the card and
-  draws the chosen frame as the home backdrop; no pack selected falls back to
-  the drawn lens.
-- BLE HID keyboard, Pong, Reaction and Memory arrive in TOOLS.
-- The full header strip is a back button on every screen, including floods,
-  sniffers, the portal and games.
-- Every pressed-state wait is now a `waitRelease(400)` helper, so a stuck touch
-  sample can never park the firmware.
+- Portal joins are reliable on iPhone, Android and Windows. The clone uses a
+  distinct MAC with unicast-only kicks, appends `_` when it has no key (iOS
+  trims trailing spaces when matching saved profiles, which caused "failed to
+  join"), and raises a WPA2 clone automatically whenever the target key is
+  already stored.
+- Join protection: six-second radio silence after AP start, a four-second
+  ceasefire on every association/auth frame aimed at the clone, a thirty-second
+  back-off after three rapid join/drop cycles, and a kick blacklist for clients
+  already associated.
+- Captive pages rebuilt: glass card, gradient mesh, password reveal toggle,
+  spinner on submit, shake on error, and a success page with a progress bar.
+  Arabic SSIDs still get the RTL notice.
+- Every menu row flashes an amber press frame on touch and holds until release,
+  so one tap cannot fire two screens.
+- Snake turns the moment the finger travels 16 px instead of reading the swipe
+  on release.
+- Dead home-art stubs removed; the backdrop lives in the UI layer.
 
 ## Feature matrix
 
@@ -97,18 +98,27 @@ firmware.
   beacon environment.
 - **EvilPortal + Deauth** and **Deauth + Clone**: raise a twin AP and serve
   the captive page. Three portal modes:
-  - `EVILPORTAL + DEAUTH` keeps a distinct MAC and adds a trailing space to
-    the SSID, so the phone sees a new profile instead of colliding with the
-    saved WPA2 entry. Clients of the real AP are kicked by unicast.
+  - `EVILPORTAL + DEAUTH` keeps a distinct MAC and, when no key for the
+    target is stored yet, appends `_` to the SSID. iOS trims a trailing space
+    when it compares saved profiles, sees the clone as the old WPA2 network,
+    and answers "failed to join"; a visible suffix survives that comparison.
+    Clients of the real AP are kicked by unicast only.
   - `DEAUTH + CLONE` adopts the target BSSID so the clone and the real AP
-    merge into one scan entry. Broadcast kicks stop the moment a guest joins.
+    merge into one scan entry. Broadcast kicks are disabled in this mode:
+    sharing the BSSID means a broadcast deauth would evict our own guest.
   - `NEW SSID + LOGIN` raises an unrelated SSID with a choice of provider
     login pages.
-  A `CLONE AUTH` prompt appears when the target SSID already has a key in the
-  local log: pick `WPA2` to raise the clone with that key or `OPEN AP`.
+  If the target SSID already has a key in the local log, the clone is raised
+  as WPA2 with that key automatically. That is the only combination iOS,
+  Android and Windows all rejoin without a security-profile collision. Without
+  a stored key the clone is open and suffixed.
   Submitted credentials are recorded for the engagement. The screen shows the
   visitor count, the last submitted password, and the most recent client's
-  IP and OS. Captured keys stay on the operator side: the device keeps a live
+  IP and OS. Join reliability is handled in three layers: six seconds of
+  radio silence after the AP comes up, a four-second ceasefire every time an
+  association or authentication frame aimed at the clone is sniffed, and a
+  thirty-second back-off if a device joins and drops three times in a row.
+  Clients already associated to the clone are excluded from every kick. Captured keys stay on the operator side: the device keeps a live
   four-row rail for the current session only, and the phone dashboard lists
   them under Saved Credentials. Victim-facing portal pages never display
   captured keys.
@@ -190,7 +200,8 @@ firmware.
 
 ### Arcade
 
-- **Snake**: swipe to steer, tap the header to leave.
+- **Snake**: swipe to steer (registered mid-swipe, not on release),
+  tap the header to leave.
 - **Orbit**: a small wireframe solar-system toy.
 - **Matrix**: falling glyph rain.
 
@@ -297,6 +308,11 @@ bootloader and partition table, so back up anything stored on the board first.
 | Tap the header X | Back one level |
 | BOOT button | Back / skip / exit |
 | Hold BOOT at power-on | Force touch calibration |
+| Swipe on a list | Drag-scroll, one row per row travelled |
+| Swipe in Snake | Turn the snake as soon as the finger moves 16 px |
+
+Menus paint an amber frame on touch-down, a second frame on commit, and wait for
+the finger to lift before returning, so a slow tap never opens two screens.
 
 ## Project layout
 

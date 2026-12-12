@@ -1,3 +1,29 @@
+## [0.3.6] - 2026-12-12
+
+### Fixed
+- iOS "failed to join" on the evil twin: the open clone no longer relies on a
+  trailing space (iOS normalises it away and matches the saved WPA2 profile).
+  A `_` suffix is used instead, and the clone is raised as WPA2 with the stored
+  key automatically when one exists.
+- Portal kicks no longer hit clients associated to the clone, and a join grace
+  window is armed from sniffed association/auth frames.
+- Mode `DEAUTH + CLONE` no longer broadcasts deauth (it shares the BSSID and
+  was evicting its own guest).
+- Join flapping triggers a 30 s radio back-off instead of an infinite retry
+  race.
+
+### Changed
+- Captive password and success pages redesigned (glass card, mesh background,
+  password reveal, submit spinner, error shake, success progress bar).
+- Menus draw a press frame on touch-down and hold the touch until release.
+- Snake reads swipe direction continuously instead of on release.
+
+## [0.3.5] - 2026-12-12
+
+### Removed
+- Dead `homeArt()` / `homeArtPack()` leftovers; the home backdrop lives in
+  `UI::home()` now.
+
 ## [0.3.4] - 2026-12-12
 
 ### Fixed
