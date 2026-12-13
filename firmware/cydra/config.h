@@ -5,10 +5,10 @@
 // ---------------------------------------------------------------------------
 // The TFT_eSPI driver/pin setup is injected as compiler flags in
 // platformio.ini. For Arduino IDE builds, copy the matching User_Setup file
-// from firmware/smiley/ into the TFT_eSPI library folder as User_Setup.h.
+// from firmware/cydra/ into the TFT_eSPI library folder as User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.3.6"
+#define CYDRA_VERSION "0.3.7"
 #define CYD_LITE_VERSION CYDRA_VERSION
 
 // --- Touch controller (XPT2046) - bit-banged on its own pins ---------------

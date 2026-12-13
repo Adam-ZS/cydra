@@ -1,3 +1,14 @@
+## [0.3.7] - 2026-12-13
+
+### Fixed
+- Evil portal mode 0 uses a distinct BSSID plus trailing space instead of a
+  MAC clone, restoring reliable joins on Android and iOS.
+- Kicker filters learned clients by target BSSID, polls every 120 ms and keeps
+  a 2.5 s quiet window after a join.
+- iOS captive sheet redirects and post-capture probe replies.
+- SD save appends instead of truncating, mount retries at 10/4/1 MHz.
+- Text-input counter overlap, hidden-SSID badge, BLE double-init.
+
 ## [0.3.6] - 2026-12-12
 
 ### Fixed

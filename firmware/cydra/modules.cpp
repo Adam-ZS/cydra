@@ -159,7 +159,7 @@ void wifiScan(UI &ui) {
 void bleScan(UI &ui) {
   static bool inited = false;
   if (!inited) {
-    NimBLEDevice::init("cyd-lite");
+    if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("cyd-lite");
     inited = true;
   }
 
@@ -760,19 +760,15 @@ void sdFiles(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
 
-  t.fillScreen(C_BG);
-  ui.header("SD CARD", true);
-  ui.footer("TAP = NEXT   BOTTOM LEFT = SAVE LOG   BOOT = BACK");
-  t.setTextDatum(TL_DATUM);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("mounting...", 12, 44, 2);
-
-  // SD lives on VSPI, the display owns HSPI. Hand the card its own SPIClass so
-  // mounting never reconfigures the bus TFT_eSPI is drawing from.
   static SPIClass sdSPI(VSPI);
   sdSPI.begin(18, 19, 23, 5);
-  bool ok = SD.begin(5, sdSPI, 10000000);
-  if (!ok) {
+  bool mounted = false;
+  const uint32_t kSpeeds[] = {10000000, 4000000, 1000000};
+  for (uint8_t i = 0; i < sizeof(kSpeeds) / sizeof(kSpeeds[0]); i++) {
+    if (SD.begin(5, sdSPI, kSpeeds[i])) { mounted = true; break; }
+    SD.end();   // clear a failed init before the next speed
+  }
+  if (!mounted) {
     t.fillScreen(C_BG);
     ui.header("SD CARD", true);
     t.setTextColor(C_BAD, C_BG);
@@ -783,6 +779,10 @@ void sdFiles(UI &ui) {
     ui.footer("BOOT = BACK");
     int x, y;
     ui.waitTap(x, y, true);
+    SD.end();
+    sdSPI.end();
+    pinMode(5, OUTPUT);
+    digitalWrite(5, HIGH);
     return;
   }
 
@@ -792,48 +792,78 @@ void sdFiles(UI &ui) {
   snprintf(cap, sizeof(cap), "%.1f / %.1f MB used", used / 1048576.0,
            total / 1048576.0);
 
-  static char names[64][28];
+  static char names[64][40];
+  static char paths[64][96];
   static uint32_t sizes[64];
   static bool dirs[64];
   int count = 0;
-  File root = SD.open("/");
-  for (;;) {
-    File f = root.openNextFile();
-    if (!f) break;
-    if (count < 64) {
-      snprintf(names[count], sizeof(names[0]), "%s", f.name());
-      sizes[count] = f.size();
-      dirs[count] = f.isDirectory();
+  const int perPage = 7;
+  int page = 0;
+  String path = "/";
+
+  auto load = [&]() {
+    count = 0;
+    page = 0;
+    File dir = SD.open(path);
+    if (!dir) return;
+    if (path != "/") {
+      snprintf(names[count], sizeof(names[0]), "..");
+      snprintf(paths[count], sizeof(paths[0]), "%s", path.c_str());
+      dirs[count] = true;
+      sizes[count] = 0;
       count++;
     }
-    f.close();
-  }
-  root.close();
+    for (;;) {
+      File f = dir.openNextFile();
+      if (!f) break;
+      if (count < 64) {
+        snprintf(names[count], sizeof(names[0]), "%s", f.name());
+        snprintf(paths[count], sizeof(paths[0]), "%s", f.path());
+        sizes[count] = f.size();
+        dirs[count] = f.isDirectory();
+        count++;
+      }
+      f.close();
+    }
+    dir.close();
+  };
+  load();
 
-  int page = 0;
-  const int perPage = 7;
+  auto unmount = [&]() {
+    SD.end();
+    sdSPI.end();
+    pinMode(5, OUTPUT);
+    digitalWrite(5, HIGH);
+  };
 
   auto draw = [&]() {
     t.fillScreen(C_BG);
     ui.header("SD CARD", true);
     t.setTextDatum(TL_DATUM);
-    char b[48];
-    snprintf(b, sizeof(b), "%s  %d files", cap, count);
+    char b[64];
+    const char *shown = path.c_str();
+    char fitPath[44];
+    ui.textFit(shown, fitPath, sizeof(fitPath), W - 24, 1);
+    t.setTextColor(C_GREEN, C_BG);
+    t.drawString(fitPath, 12, 38, 1);
+    snprintf(b, sizeof(b), "%s  %d items", cap, count);
     t.setTextColor(C_MUTED, C_BG);
-    t.drawString(b, 12, 40, 1);
+    t.drawString(b, 12, 52, 1);
 
-    int y = 56;
+    int y = 68;
     for (int i = 0; i < perPage; i++) {
       int n = page * perPage + i;
       if (n >= count) break;
       t.fillRect(6, y - 2, W - 12, 18, C_PANEL);
-      t.setTextColor(dirs[n] ? C_AMBER : C_TEXT, C_PANEL);
-      char line[44];
-      if (dirs[n])
-        snprintf(line, sizeof(line), "/%s", names[n]);
+      const char *nm = names[n];
+      bool up = (strcmp(nm, "..") == 0);
+      t.setTextColor(up ? C_AMBER : (dirs[n] ? C_AMBER : C_TEXT), C_PANEL);
+      char line[48];
+      if (dirs[n] && !up)
+        snprintf(line, sizeof(line), "%s/", nm);
       else
-        snprintf(line, sizeof(line), "%s", names[n]);
-      char fit[44];
+        snprintf(line, sizeof(line), "%s", nm);
+      char fit[48];
       ui.textFit(line, fit, sizeof(fit), W - 96, 1);
       t.drawString(fit, 10, y, 1);
       if (!dirs[n]) {
@@ -846,50 +876,142 @@ void sdFiles(UI &ui) {
 
     t.fillRoundRect(6, H - FOOTER_H - 28, 132, 24, 5, C_AMBER);
     ui.termText("SAVE LOG", 72, H - FOOTER_H - 24, 2, C_BG, C_AMBER, TC_DATUM);
-    ui.footer("TAP = NEXT   BOTTOM LEFT = SAVE LOG   BOOT = BACK");
+    ui.footer("TAP = OPEN   BOTTOM LEFT = SAVE LOG   BOOT = BACK");
   };
-
   draw();
 
-  for (;;) {
-    if (digitalRead(0) == LOW) {
-      while (digitalRead(0) == LOW) delay(10);
-      SD.end();
-      sdSPI.end();
-      pinMode(5, OUTPUT);
-      digitalWrite(5, HIGH);
-      return;
+  auto view = [&](const String &file) {
+    static char buf[3073];
+    File f = SD.open(file);
+    if (!f) return;
+    size_t n = f.read((uint8_t *)buf, sizeof(buf) - 1);
+    f.close();
+    buf[n] = 0;
+    int bad = 0;
+    for (size_t i = 0; i < n; i++) {
+      uint8_t c = (uint8_t)buf[i];
+      if (c < 9 || (c > 13 && c < 32) || c > 126) bad++;
     }
+    bool binary = n && (bad * 8 > (int)n);
+    static uint16_t offs[260];
+    int lines = 0;
+    if (!binary) {
+      for (size_t i = 0; i < n && lines < 260; i++)
+        if (i == 0 || buf[i - 1] == '\n') offs[lines++] = (uint16_t)i;
+    }
+    int vp = 0;
+    for (;;) {
+      t.fillScreen(C_BG);
+      ui.header("VIEW", true);
+      t.setTextDatum(TL_DATUM);
+      char b[64];
+      ui.textFit(file.c_str(), b, sizeof(b), W - 24, 1);
+      t.setTextColor(C_GREEN, C_BG);
+      t.drawString(b, 12, 38, 1);
+      if (binary) {
+        t.setTextColor(C_AMBER, C_BG);
+        t.drawString("BINARY FILE", 12, 64, 2);
+        snprintf(b, sizeof(b), "%u bytes - not shown", (unsigned)n);
+        t.setTextColor(C_MUTED, C_BG);
+        t.drawString(b, 12, 92, 1);
+        ui.footer("BOOT = BACK");
+        int x, y;
+        if (!ui.waitTap(x, y, true)) return;
+        continue;
+      }
+      int y = 58;
+      for (int i = 0; i < 9; i++) {
+        int li = vp * 9 + i;
+        if (li >= lines) break;
+        int start = offs[li];
+        int end = (li + 1 < lines) ? offs[li + 1] : (int)n;
+        char line[42];
+        int len = end - start;
+        if (len > 41) len = 41;
+        memcpy(line, buf + start, len);
+        line[len] = 0;
+        t.setTextColor(C_TEXT, C_BG);
+        t.drawString(line, 10, y, 1);
+        y += 17;
+      }
+      snprintf(b, sizeof(b), "%d/%d lines", vp * 9 + 1, lines);
+      ui.footer("TAP = PAGE   BOOT = BACK");
+      t.setTextColor(C_MUTED, C_BG);
+      t.drawString(b, W - 12, 40, 1);
+      t.setTextDatum(TR_DATUM);
+      t.drawString(b, W - 12, 40, 1);
+      t.setTextDatum(TL_DATUM);
+      int x, y2;
+      if (!ui.waitTap(x, y2, true)) return;
+      vp = (vp + 1) * 9 >= lines ? 0 : vp + 1;
+    }
+  };
+
+  for (;;) {
     int x, y;
     if (!ui.waitTap(x, y, true)) {
-      SD.end();
-      sdSPI.end();
-      pinMode(5, OUTPUT);
-      digitalWrite(5, HIGH);
+      unmount();
       return;
     }
     if (y >= H - FOOTER_H - 28 && y <= H - FOOTER_H - 4 && x >= 6 && x <= 138) {
-      File f = SD.open("/cyd-log.txt", FILE_WRITE);
+      File f = SD.open("/cyd-log.txt", FILE_APPEND);
+      bool wok = false;
       if (f) {
-        f.printf("CYDRA field log\n");
-        f.printf("firmware %s\n\n", CYD_LITE_VERSION);
+        f.printf("\n=== session %lu s ===\n", (unsigned long)(millis() / 1000));
+        f.printf("firmware %s\n", CYD_LITE_VERSION);
+        f.printf("heap %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024));
         f.printf("-- credentials --\n");
         Preferences p;
-        if (p.begin("cydcreds", true)) {
-          f.print(p.getString("log", "(none)\n"));
+        String log = "(none)\n";
+        if (p.begin("cydsavedLogins", true)) {
+          log = p.getString("log", log);
+          p.end();
+        } else if (p.begin("cydcreds", true)) {
+          log = p.getString("log", log);
           p.end();
         }
-        f.printf("\n-- saved --\n");
+        f.print(log);
+        wok = (f.getWriteError() == 0);
         f.close();
-        t.fillRoundRect(6, H - FOOTER_H - 28, 132, 24, 5, C_GOOD);
-        ui.termText("SAVED", 72, H - FOOTER_H - 24, 2, C_BG, C_GOOD, TC_DATUM);
-        delay(700);
-        draw();
       }
+      t.fillRoundRect(6, H - FOOTER_H - 28, 132, 24, 5, wok ? C_GOOD : C_BAD);
+      ui.termText(wok ? "SAVED" : "WRITE FAIL", 72, H - FOOTER_H - 24, 2,
+                  C_BG, wok ? C_GOOD : C_BAD, TC_DATUM);
+      delay(700);
+      draw();
       continue;
     }
-    page = (page + 1) * perPage >= count ? 0 : page + 1;
-    draw();
+    if (x > W - 44) {
+      page = (page + 1) * perPage >= count ? 0 : page + 1;
+      draw();
+      continue;
+    }
+    int row = (y - 68) / 18;
+    if (y >= 66 && row >= 0 && row < perPage) {
+      int n = page * perPage + row;
+      if (n < count) {
+        if (strcmp(names[n], "..") == 0) {
+          String parent = path;
+          if (parent.length() > 1) {
+            int s = parent.lastIndexOf('/');
+            parent = (s <= 0) ? "/" : parent.substring(0, s);
+          }
+          path = parent;
+          load();
+          draw();
+        } else if (dirs[n]) {
+          String next = paths[n];
+          if (next.length() && next.length() < 96) {
+            path = next;
+            load();
+            draw();
+          }
+        } else {
+          view(String(paths[n]));
+          draw();
+        }
+      }
+    }
   }
 }
 

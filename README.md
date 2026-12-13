@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.6-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.7-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,25 +35,25 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.6
+## What's new in v0.3.7
 
-- Portal joins are reliable on iPhone, Android and Windows. The clone uses a
-  distinct MAC with unicast-only kicks, appends `_` when it has no key (iOS
-  trims trailing spaces when matching saved profiles, which caused "failed to
-  join"), and raises a WPA2 clone automatically whenever the target key is
-  already stored.
-- Join protection: six-second radio silence after AP start, a four-second
-  ceasefire on every association/auth frame aimed at the clone, a thirty-second
-  back-off after three rapid join/drop cycles, and a kick blacklist for clients
-  already associated.
-- Captive pages rebuilt: glass card, gradient mesh, password reveal toggle,
-  spinner on submit, shake on error, and a success page with a progress bar.
-  Arabic SSIDs still get the RTL notice.
-- Every menu row flashes an amber press frame on touch and holds until release,
-  so one tap cannot fire two screens.
-- Snake turns the moment the finger travels 16 px instead of reading the swipe
-  on release.
-- Dead home-art stubs removed; the backdrop lives in the UI layer.
+- **Portal join reliability.** Evil-portal mode 0 no longer steals the target
+  BSSID, which was making some phones refuse the join; it raises a distinct
+  access point with the same name and a trailing space. BSSID cloning stays
+  where it belongs, in the dedicated *Deauth + Clone* twin mode.
+- **Targeted kicking.** The kicker now unicasts to learned clients of the
+  selected BSSID only, polls the association list every 120 ms, and goes quiet
+  for 2.5 s after every join. Broadcast frames are a fallback for an empty AP,
+  so the phone that just typed the password is not evicted mid-request.
+- **iOS captive sheet.** The Apple probe gets an immediate redirect back to the
+  login page, and post-capture probes answer with the full success page, so the
+  sheet closes instead of looping.
+- **SD browser rewrite.** Mount retries at 10/4/1 MHz, append-only session logs
+  (`/cyd-log.txt`), a paged text viewer with binary detection, folder
+  navigation and a footer that matches the actual controls.
+- **Input and badge fixes.** The AP-password field no longer overprints the
+  character counter, hidden targets get a `HIDDEN` badge, and BLE init is
+  guarded with `getInitialized()`.
 
 ## Feature matrix
 

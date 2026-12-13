@@ -1889,7 +1889,11 @@ void portalTest(UI &ui) {
   bool hideClone = false;
   bool bssidFail = false;
   if (mode != 2) {
-    size_t n = utf8Trim(apSsid.c_str(), 32);
+    // Reserve one byte when a suffix will be appended: softAP rejects a
+    // 33-byte SSID, and a silent truncation mid-UTF-8 is worse than a short
+    // name. The suffix is added below, so the limit depends on it.
+    bool willSuffix = (mode == 0 && haveTarget && !knownKeyFor(target.ssid).length());
+    size_t n = utf8Trim(apSsid.c_str(), willSuffix ? 31 : 32);
     apSsid = apSsid.substring(0, n);
     // Only the clone mode adopts the target BSSID. A portal sharing the real
     // AP's MAC cannot tell its own deauth frames from the clone's, so each
@@ -1949,6 +1953,7 @@ void portalTest(UI &ui) {
     if (bssidFail) {
       // Could not take the address, so fall back to the trailing-space trick.
       // Same look on screen, a separate profile to the phone, no key fight.
+      if (apSsid.length() > 31) apSsid = apSsid.substring(0, 31);
       apSsid += "_";
       Serial.println("[PORTAL] bssid refused - falling back to suffixed SSID");
     }
@@ -2364,6 +2369,10 @@ void portalTest(UI &ui) {
       t.setTextColor(apPass.length() ? C_GREEN : C_AMBER, C_BG);
       t.drawString("AP", 118, 146, 3);
 
+      if (target.ssid == "(hidden)") {
+        t.setTextColor(C_AMBER, C_BG);
+        t.drawString("HIDDEN", 12, 162, 1);
+      }
       if (bssidFail) {
         char wb[32];
         ui.textFit("BSSID CLONE FAILED", wb, sizeof(wb), 150, 1);
