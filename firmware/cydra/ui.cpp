@@ -643,22 +643,9 @@ int UI::home(const char *title, const char *const *labels,
   const int lGap = 6;
   int lH = (H - lTop - FOOTER_H - 8 - (count - 1) * lGap) / count;
 
-  // Home art pack: one static frame behind the interface. Animating it stole
-  // SPI time from the touch controller, so the pack is a backdrop.
-  int artPack = -1;
-  {
-    Preferences p;
-    p.begin("cydlook", true);
-    artPack = p.getInt("pack", -1);
-    p.end();
-  }
 
   for (;;) {
     _tft.fillScreen(C_BG);
-    if (artPack >= 0 && homart::mount() && homart::open((uint8_t)artPack)) {
-      homart::draw(0, _tft, 0, 0);
-      homart::close();
-    }
     header("", false);
     drawBrand(8, 2, false);
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN);

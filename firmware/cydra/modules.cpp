@@ -159,7 +159,7 @@ void wifiScan(UI &ui) {
 void bleScan(UI &ui) {
   static bool inited = false;
   if (!inited) {
-    if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("cyd-lite");
+    if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("cydra");
     inited = true;
   }
 
@@ -557,6 +557,7 @@ void snake(UI &ui) {
   frame();
 
   uint32_t last = millis();
+  uint32_t lastTurn = 0;
   bool wasDown = false;
   int px = 0, py = 0;
 
@@ -575,11 +576,12 @@ void snake(UI &ui) {
         py = ty;
       }
       int ddx = tx - px, ddy = ty - py;
-      if (abs(ddx) > 16 || abs(ddy) > 16) {
-        if (abs(ddx) >= abs(ddy)) {
-          if (dy != 0) { dx = ddx > 0 ? 1 : -1; dy = 0; }
-        } else {
-          if (dx != 0) { dy = ddy > 0 ? 1 : -1; dx = 0; }
+      int ax = abs(ddx), ay = abs(ddy);
+      if ((ax > 20 || ay > 20) && (uint32_t)(millis() - lastTurn) > 110) {
+        if (ax > ay && ax * 10 > ay * 14) {
+          if (dy != 0) { dx = ddx > 0 ? 1 : -1; dy = 0; lastTurn = millis(); }
+        } else if (ay * 10 > ax * 14) {
+          if (dx != 0) { dy = ddy > 0 ? 1 : -1; dx = 0; lastTurn = millis(); }
         }
         px = tx;
         py = ty;
@@ -934,10 +936,9 @@ void sdFiles(UI &ui) {
         t.drawString(line, 10, y, 1);
         y += 17;
       }
-      snprintf(b, sizeof(b), "%d/%d lines", vp * 9 + 1, lines);
+      snprintf(b, sizeof(b), "%d/%d lines", lines ? vp * 9 + 1 : 0, lines);
       ui.footer("TAP = PAGE   BOOT = BACK");
       t.setTextColor(C_MUTED, C_BG);
-      t.drawString(b, W - 12, 40, 1);
       t.setTextDatum(TR_DATUM);
       t.drawString(b, W - 12, 40, 1);
       t.setTextDatum(TL_DATUM);
@@ -981,7 +982,7 @@ void sdFiles(UI &ui) {
       draw();
       continue;
     }
-    if (x > W - 44) {
+    if (x > W - 44 && y >= 66) {
       page = (page + 1) * perPage >= count ? 0 : page + 1;
       draw();
       continue;
@@ -1110,7 +1111,7 @@ void bleKeyboard(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
 
-  NimBLEDevice::init("CYDRA KEYS");
+  if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("CYDRA KEYS");
   NimBLEDevice::setSecurityAuth(true, false, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   NimBLEServer *srv = NimBLEDevice::createServer();
@@ -1391,12 +1392,12 @@ void pong(UI &ui) {
   };
 
   auto hud = [&]() {
-    t.fillRect(0, 30, W, 12, C_BG);
+    t.fillRect(0, HEADER_H, W, 12, C_BG);
     t.setTextDatum(TC_DATUM);
     t.setTextColor(C_GREEN, C_BG);
     char b[24];
     snprintf(b, sizeof(b), "%d      %d", me, ai);
-    t.drawString(b, W / 2, 30, 2);
+    t.drawString(b, W / 2, HEADER_H, 2);
     t.setTextDatum(TL_DATUM);
   };
 

@@ -1,10 +1,21 @@
+## [0.3.8] - 2026-12-13
+
+### Fixed
+- Portal: probe learning disabled during the portal (kicker had been chasing
+  phones that were only probing), Deauth + Clone kicks, visible `_` suffix
+  applied before `softAP()` and mirrored in `shownSsid`.
+- Portal status screen stops on any tap again.
+- Snake continuous steering with dominant-axis gating and turn cooldown.
+- SD viewer counter/page-flip edge cases, pong HUD overlap.
+- WebUI beacon parser bounds clamp.
+
 ## [0.3.7] - 2026-12-13
 
 ### Fixed
-- Evil portal mode 0 uses a distinct BSSID plus trailing space instead of a
-  MAC clone, restoring reliable joins on Android and iOS.
+- Evil portal mode 0 uses a distinct BSSID plus a visible `_` suffix instead
+  of a MAC clone, restoring reliable joins on Android and iOS.
 - Kicker filters learned clients by target BSSID, polls every 120 ms and keeps
-  a 2.5 s quiet window after a join.
+  a 5 s quiet window after a join.
 - iOS captive sheet redirects and post-capture probe replies.
 - SD save appends instead of truncating, mount retries at 10/4/1 MHz.
 - Text-input counter overlap, hidden-SSID badge, BLE double-init.
@@ -13,7 +24,8 @@
 
 ### Fixed
 - iOS "failed to join" on the evil twin: the open clone no longer relies on a
-  trailing space (iOS normalises it away and matches the saved WPA2 profile).
+  `_` suffix (iOS normalises a trailing space away and matches the saved
+  profile).
   A `_` suffix is used instead, and the clone is raised as WPA2 with the stored
   key automatically when one exists.
 - Portal kicks no longer hit clients associated to the clone, and a join grace

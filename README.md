@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.7-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.8-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,25 +35,23 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.7
+## What's new in v0.3.8
 
-- **Portal join reliability.** Evil-portal mode 0 no longer steals the target
-  BSSID, which was making some phones refuse the join; it raises a distinct
-  access point with the same name and a trailing space. BSSID cloning stays
-  where it belongs, in the dedicated *Deauth + Clone* twin mode.
-- **Targeted kicking.** The kicker now unicasts to learned clients of the
-  selected BSSID only, polls the association list every 120 ms, and goes quiet
-  for 2.5 s after every join. Broadcast frames are a fallback for an empty AP,
-  so the phone that just typed the password is not evicted mid-request.
-- **iOS captive sheet.** The Apple probe gets an immediate redirect back to the
-  login page, and post-capture probes answer with the full success page, so the
-  sheet closes instead of looping.
-- **SD browser rewrite.** Mount retries at 10/4/1 MHz, append-only session logs
-  (`/cyd-log.txt`), a paged text viewer with binary detection, folder
-  navigation and a footer that matches the actual controls.
-- **Input and badge fixes.** The AP-password field no longer overprints the
-  character counter, hidden targets get a `HIDDEN` badge, and BLE init is
-  guarded with `getInitialized()`.
+- **Portal hangs fixed.** Probe-request learning is off while the portal runs,
+  so the kicker only targets clients actually associated with the real AP;
+  Deauth + Clone now kicks as well, and the status screen stops on any tap
+  again instead of only the header.
+- **Honest twin name.** The visible `_` suffix is applied before the AP starts,
+  and the panel/captive page show the exact name the radio is using.
+- **Snake steering.** Continuous drag steering with a 20 px threshold, 1.4×
+  axis dominance and a 110 ms cooldown, so diagonal thumb drift no longer
+  fires phantom turns.
+- **SD browser.** 10/4/1 MHz mount retries, append-only session logs, paged
+  text viewer with binary detection, folder navigation.
+- **Portal pages.** Dark-mode styling, safe-area padding and a keyboard hint
+  on the password field.
+- **Cleanup.** Dead panel HTML and branding header removed, BLE re-init
+  guarded, duplicate line counter and pong HUD overlap fixed.
 
 ## Feature matrix
 
@@ -295,8 +293,9 @@ bootloader and partition table, so back up anything stored on the board first.
 ### Arduino IDE
 
 1. Install **TFT_eSPI** and **NimBLE-Arduino** from the Library Manager.
-2. Copy `firmware/cydra/User_Setup_CYD28.h` (or `User_Setup_CYD35.h`) over the
-   TFT_eSPI library's `User_Setup.h`.
+2. The panel is defined by build flags in `platformio.ini`
+   (`-DUSER_SETUP_LOADED=1` plus the CYD pin map), so TFT_eSPI's own
+   `User_Setup.h` is not used. Pick the matching env or copy the flags.
 3. Open `firmware/cydra/cydra.ino`, select **ESP32 Dev Module**, and upload.
 
 ## Controls
