@@ -1,17 +1,18 @@
-# Cydra v0.3.8
+# Cydra v0.3.9
 
-Portal reliability, steering and storage.
+Clone-first twin, cleaner kicking, personal/public parity.
 
 ## Highlights
-- Probe learning is disabled while the portal runs, so kicks only hit clients
-  associated with the target AP. Deauth + Clone now kicks too.
-- Twin name uses a visible `_` suffix applied before the AP starts; the panel
-  shows the same name the radio broadcasts.
-- Portal screen stops on any tap; header X and BOOT still work.
-- Snake: continuous drag steering, dominant-axis gating, 110 ms cooldown.
-- SD browser: mount retries, append logs, paged text viewer, binary guard.
-- Dark-mode captive pages, safe-area padding, keyboard hint.
-- Dead panel HTML / branding header removed; BLE init guarded.
+- Both portal twin modes adopt the target BSSID; the clone and the real AP
+  collapse into one scan row. `_` suffix only if the MAC write fails.
+- `CAPTIVE CLONE` kicks by unicast with a short broadcast bootstrap.
+  `TWIN BROADCAST` is the blunt 150 ms broadcast option.
+- Join race closed: assoc flag consumed after the live poll, three empty
+  polls required before a broadcast.
+- Kicker now learns clients while the clone wears the target MAC.
+- Public build matches the personal one: sweep cadence, back tap, rawTx auth
+  frames, open-network capability bits, menu intros.
+- Dead `HOME ART` / `artPick()` removed.
 
 ## Flashing
 - `dist/cydra-cyd28-full.bin` -> 0x0 (2.8" CYD)

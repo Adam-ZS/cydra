@@ -1322,51 +1322,6 @@ void themePick(UI &ui) {
     if (!ui.waitTap(x, y, true)) return;
   }
 }
-void artPick(UI &ui) {
-  homart::retry();
-  static const char *items[13] = {"NO ART (FLAT UI)"};
-  uint8_t packs = homart::count();
-  if (packs > 12) packs = 12;
-  for (uint8_t i = 0; i < packs; i++) items[i + 1] = homart::name(i);
-  int sel = ui.menu("HOME ART", items, packs + 1, true);
-  if (sel < 0) return;
-
-  Preferences p;
-  p.begin("cydlook", false);
-  p.putInt("pack", sel);
-  p.end();
-
-  if (sel == 0) {
-    homart::close();
-    return;
-  }
-  TFT_eSPI &t = ui.tft();
-  int W = t.width(), H = t.height();
-  t.fillScreen(C_BG);
-  ui.header("HOME ART", true);
-  t.setTextDatum(TL_DATUM);
-  if (homart::open((uint8_t)sel - 1)) {
-    t.setTextColor(C_GREEN, C_BG);
-    t.drawString("loaded from SD", 12, 44, 2);
-    t.setTextColor(C_MUTED, C_BG);
-    char buf[40];
-    snprintf(buf, sizeof(buf), "%u frames  %s", homart::frames(),
-             homart::name(sel - 1));
-    t.drawString(buf, 12, 68, 1);
-    t.drawString("HOME will use it on the next screen.", 12, 86, 1);
-    homart::close();
-  } else {
-    t.setTextColor(C_BAD, C_BG);
-    t.drawString("NO /ui/theme FILE", 12, 44, 2);
-    t.setTextColor(C_MUTED, C_BG);
-    t.drawString("Copy the sd-card folder to the card root.", 12, 68, 1);
-  }
-  ui.footer("TAP = BACK");
-  int x, y;
-  ui.waitTap(x, y, true);
-}
-
-
 // ---------------------------------------------------------------------------
 // PONG  - drag the right paddle, first to five
 // ---------------------------------------------------------------------------

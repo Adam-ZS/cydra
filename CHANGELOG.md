@@ -1,3 +1,24 @@
+## [0.3.9] - 2026-12-14
+
+### Changed
+- Both twin modes now clone the target BSSID; the `_` suffix is only the
+  fallback when the radio refuses the MAC write, and the panel says
+  `CLONE FAILED - SUFFIXED`.
+- Portal modes renamed: `CAPTIVE CLONE`, `TWIN BROADCAST`, `NEW SSID + PAGE`.
+  Mode 1 has its own 150 ms broadcast cadence instead of duplicating mode 0.
+- The sniffer no longer early-returns on association frames addressed to the
+  clone, so unicast kick learning works while the clone wears the target MAC.
+- The association flag is consumed after the live station-list poll, and a
+  broadcast bootstrap needs three empty polls 400 ms apart.
+- Public build aligned to the personal one: 12 ms sweep + attackAllVictims,
+  header back tap, rawTx for auth frames, open-network beacon capability bits,
+  matching SYSTEM intros.
+- Serial credential prints wrapped in `CYD_DEBUG` (personal).
+
+### Removed
+- Dead `artPick()` and the `HOME ART` menu entry.
+- Mode-2 SSIDs are UTF-8 trimmed to 32 bytes before `softAP()`.
+
 ## [0.3.8] - 2026-12-13
 
 ### Fixed

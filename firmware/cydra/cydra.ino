@@ -158,21 +158,19 @@ static void systemMenu() {
       "WEB PASS",
       "DEEP SLEEP",
       "REBOOT",
-      "HOME ART",
   };
   static const char *sysIntro[] = {
       "Serial and radio summary for this board.\nChip, flash size, heap and MAC.",
       "Version, build and feature summary.",
-      "Panel backlight from dim to full.",
       "Repaint the whole UI.\nEighteen palettes, live preview, saved to NVS.\nHeaders, buttons, rails and text all follow the pick.",
+      "Panel backlight from dim to full.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
       "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
       "Stops the radios and powers down. BOOT wakes it.",
       "Restarts the firmware.",
-      "Pick a HUI1 art pack from the SD card for the home screen.",
   };
   for (;;) {
-    int sel = ui.menu("SYSTEM", items, 9, true);
+    int sel = ui.menu("SYSTEM", items, 8, true);
     if (sel < 0) return;
     if (!ui.intro(items[sel], sysIntro[sel])) continue;
     switch (sel) {
@@ -305,7 +303,7 @@ static void systemMenu() {
         ESP.restart();
         break;
 
-      case 8: modules::artPick(ui); break;      default: break;
+      default: break;
     }
   }
 }

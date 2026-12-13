@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.8-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.9-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,23 +35,22 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.8
+## What's new in v0.3.9
 
-- **Portal hangs fixed.** Probe-request learning is off while the portal runs,
-  so the kicker only targets clients actually associated with the real AP;
-  Deauth + Clone now kicks as well, and the status screen stops on any tap
-  again instead of only the header.
-- **Honest twin name.** The visible `_` suffix is applied before the AP starts,
-  and the panel/captive page show the exact name the radio is using.
-- **Snake steering.** Continuous drag steering with a 20 px threshold, 1.4×
-  axis dominance and a 110 ms cooldown, so diagonal thumb drift no longer
-  fires phantom turns.
-- **SD browser.** 10/4/1 MHz mount retries, append-only session logs, paged
-  text viewer with binary detection, folder navigation.
-- **Portal pages.** Dark-mode styling, safe-area padding and a keyboard hint
-  on the password field.
-- **Cleanup.** Dead panel HTML and branding header removed, BLE re-init
-  guarded, duplicate line counter and pong HUD overlap fixed.
+- **Clone-first twin.** Both twin modes adopt the target's BSSID, so the clone
+  and the real AP collapse into one row in the phone's scan list. If the radio
+  refuses the MAC write, the SSID falls back to the target name plus `_` and the
+  panel says `CLONE FAILED - SUFFIXED`.
+- **Two kick strategies.** `CAPTIVE CLONE` learns the real AP's clients and
+  kicks them by unicast, with broadcast only as a ~1 s bootstrap fallback.
+  `TWIN BROADCAST` fires three broadcast bursts every 150 ms for clients that
+  ignore unicast.
+- **Join race closed.** The association flag is consumed only after the live
+  station-list poll, and a broadcast needs three empty polls 400 ms apart
+  before it is allowed.
+- **Parity.** Personal and public builds share kick cadence, sniffer learning,
+  beacon capability bits, rawTx routing and menu intros; only branding, NVS
+  names and the boot splash differ.
 
 ## Feature matrix
 
@@ -96,20 +95,20 @@ firmware.
   beacon environment.
 - **EvilPortal + Deauth** and **Deauth + Clone**: raise a twin AP and serve
   the captive page. Three portal modes:
-  - `EVILPORTAL + DEAUTH` keeps a distinct MAC and, when no key for the
-    target is stored yet, appends `_` to the SSID. iOS trims a trailing space
-    when it compares saved profiles, sees the clone as the old WPA2 network,
-    and answers "failed to join"; a visible suffix survives that comparison.
-    Clients of the real AP are kicked by unicast only.
-  - `DEAUTH + CLONE` adopts the target BSSID so the clone and the real AP
-    merge into one scan entry. Broadcast kicks are disabled in this mode:
-    sharing the BSSID means a broadcast deauth would evict our own guest.
-  - `NEW SSID + LOGIN` raises an unrelated SSID with a choice of provider
-    login pages.
+  - `CAPTIVE CLONE` adopts the target BSSID so the clone and the real AP
+    merge into one scan entry. It learns the AP's clients and kicks them by
+    unicast; broadcast is only a short bootstrap fallback before the first
+    client is learned, and every MAC already associated to the clone is
+    excluded.
+  - `TWIN BROADCAST` adopts the same BSSID but kicks with three broadcast
+    bursts every 150 ms, for clients that ignore unicast. The quiet windows
+    still protect a guest that has already joined.
+  - `NEW SSID + PAGE` raises an unrelated SSID with a choice of provider
+    login pages and sends no deauth.
   If the target SSID already has a key in the local log, the clone is raised
   as WPA2 with that key automatically. That is the only combination iOS,
   Android and Windows all rejoin without a security-profile collision. Without
-  a stored key the clone is open and suffixed.
+  a stored key the clone is open.
   Submitted credentials are recorded for the engagement. The screen shows the
   visitor count, the last submitted password, and the most recent client's
   IP and OS. Join reliability is handled in three layers: six seconds of

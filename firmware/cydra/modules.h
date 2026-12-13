@@ -18,7 +18,6 @@ void orbit(UI &ui);
 void matrix(UI &ui);
 void sdFiles(UI &ui);
 void bleKeyboard(UI &ui);
-void artPick(UI &ui);
 void pong(UI &ui);
 void reaction(UI &ui);
 void memory(UI &ui);
