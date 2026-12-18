@@ -1,18 +1,16 @@
-# Cydra v0.3.9
+# Cydra v0.3.10
 
-Clone-first twin, cleaner kicking, personal/public parity.
+Clone MAC fixed, auth flood fixed, beacons visible again.
 
 ## Highlights
-- Both portal twin modes adopt the target BSSID; the clone and the real AP
-  collapse into one scan row. `_` suffix only if the MAC write fails.
-- `CAPTIVE CLONE` kicks by unicast with a short broadcast bootstrap.
-  `TWIN BROADCAST` is the blunt 150 ms broadcast option.
-- Join race closed: assoc flag consumed after the live poll, three empty
-  polls required before a broadcast.
-- Kicker now learns clients while the clone wears the target MAC.
-- Public build matches the personal one: sweep cadence, back tap, rawTx auth
-  frames, open-network capability bits, menu intros.
-- Dead `HOME ART` / `artPick()` removed.
+- Twin MAC is set while the radio is off, before the AP starts: no more `_`
+  suffix fallback and deauth actually reaches the real AP's clients.
+- 32-byte SSIDs preserved (suffix trim only on failure).
+- Auth flood uses rawTx (was dead on the AP-only interface).
+- Assoc flag gates transmission directly; no broadcast mid-handshake.
+- Beacon spam dwells 120 ms per channel with a 1 ms loop delay.
+- Mode 1 sends one three-frame burst every 150 ms; unicast budget 8.
+- Docs and parity cleaned.
 
 ## Flashing
 - `dist/cydra-cyd28-full.bin` -> 0x0 (2.8" CYD)

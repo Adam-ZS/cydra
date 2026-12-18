@@ -1,3 +1,26 @@
+## [0.3.10] - 2026-12-18
+
+### Fixed
+- Clone MAC is now written while the radio is OFF, before the AP starts.
+  Previously the write landed on a half-started interface, silently failed,
+  and every twin fell back to the `_` suffix with no deauth.
+- 32-byte SSIDs are kept intact; trimming to 31 happens only in the suffix
+  fallback.
+- Personal auth flood now uses rawTx (was transmitting on a non-existent STA
+  interface and silently counting frames).
+- Association pending flag gates the TX path directly, so a join cannot be
+  broadcast-kicked before the next station-list poll.
+- Quiet window after an association flag shortened to 1.8 s; pending is only
+  consumed after the live poll.
+- Duplicate station-list poll removed.
+- Unicast per-pass budget 12 -> 8.
+- One three-frame broadcast burst per 150 ms in mode 1.
+- Beacon spam: 120 ms dwell per channel, delay(1) per loop so handsets
+  actually see the beacons; channel-set failures fall back to channel 1.
+- Mode-2 SSID trimmed to 32 bytes in public build, dead `lastDisassoc` removed,
+  status word parity (`KICK`), mode label field 156 px.
+- Docs: mode names, burst wording, bootstrap wording, parity claim.
+
 ## [0.3.9] - 2026-12-14
 
 ### Changed
@@ -10,9 +33,8 @@
   clone, so unicast kick learning works while the clone wears the target MAC.
 - The association flag is consumed after the live station-list poll, and a
   broadcast bootstrap needs three empty polls 400 ms apart.
-- Public build aligned to the personal one: 12 ms sweep + attackAllVictims,
-  header back tap, rawTx for auth frames, open-network beacon capability bits,
-  matching SYSTEM intros.
+- Public build aligned: header back tap, rawTx for auth frames, open-network
+  beacon capability bits, matching SYSTEM intros.
 - Serial credential prints wrapped in `CYD_DEBUG` (personal).
 
 ### Removed

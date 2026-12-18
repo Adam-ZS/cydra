@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.9-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.10-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,15 +35,15 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.9
+## What's new in v0.3.10
 
 - **Clone-first twin.** Both twin modes adopt the target's BSSID, so the clone
   and the real AP collapse into one row in the phone's scan list. If the radio
   refuses the MAC write, the SSID falls back to the target name plus `_` and the
   panel says `CLONE FAILED - SUFFIXED`.
 - **Two kick strategies.** `CAPTIVE CLONE` learns the real AP's clients and
-  kicks them by unicast, with broadcast only as a ~1 s bootstrap fallback.
-  `TWIN BROADCAST` fires three broadcast bursts every 150 ms for clients that
+  kicks them by unicast, with broadcast only as a bootstrap fallback allowed after three empty polls 400 ms apart.
+  `TWIN BROADCAST` fires one three-frame broadcast burst every 150 ms for clients that
   ignore unicast.
 - **Join race closed.** The association flag is consumed only after the live
   station-list poll, and a broadcast needs three empty polls 400 ms apart
@@ -57,7 +57,7 @@ firmware.
 | Area | Tools |
 | --- | --- |
 | **2.4 GHz survey** | Wi-Fi scan, probe request survey, channel utilization map, deauthentication monitor |
-| **2.4 GHz assessment** | Target Deauth, Deauth Flood, Beacon Spam, EvilPortal + Deauth, Deauth + Clone, Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
+| **2.4 GHz assessment** | Target Deauth, Deauth Flood, Beacon Spam, Captive Clone, Twin Broadcast, Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
 | **Credential workflow** | Portal capture, Pass Test results, Saved Creds viewer, failed-key cache |
 | **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
 | **Look and feel** | 18 themes, live swatch preview, card and Flipper list layouts, scroll bars |
@@ -93,15 +93,15 @@ firmware.
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **EvilPortal + Deauth** and **Deauth + Clone**: raise a twin AP and serve
+- **Captive Clone** and **Twin Broadcast**: raise a twin AP and serve
   the captive page. Three portal modes:
   - `CAPTIVE CLONE` adopts the target BSSID so the clone and the real AP
     merge into one scan entry. It learns the AP's clients and kicks them by
     unicast; broadcast is only a short bootstrap fallback before the first
     client is learned, and every MAC already associated to the clone is
     excluded.
-  - `TWIN BROADCAST` adopts the same BSSID but kicks with three broadcast
-    bursts every 150 ms, for clients that ignore unicast. The quiet windows
+  - `TWIN BROADCAST` adopts the same BSSID but kicks with one three-frame
+    broadcast burst every 150 ms, for clients that ignore unicast. The quiet windows
     still protect a guest that has already joined.
   - `NEW SSID + PAGE` raises an unrelated SSID with a choice of provider
     login pages and sends no deauth.
@@ -115,7 +115,8 @@ firmware.
   radio silence after the AP comes up, a four-second ceasefire every time an
   association or authentication frame aimed at the clone is sniffed, and a
   thirty-second back-off if a device joins and drops three times in a row.
-  Clients already associated to the clone are excluded from every kick. Captured keys stay on the operator side: the device keeps a live
+  Clients already associated to the clone are excluded from every unicast kick;
+broadcasts are suppressed while a guest is joined. Captured keys stay on the operator side: the device keeps a live
   four-row rail for the current session only, and the phone dashboard lists
   them under Saved Credentials. Victim-facing portal pages never display
   captured keys.
