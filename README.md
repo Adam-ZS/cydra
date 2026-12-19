@@ -163,8 +163,11 @@ broadcasts are suppressed while a guest is joined. Captured keys stay on the ope
 - Dashboard sections: scan, active tests, portal, recon, credentials,
   brightness, password, reboot.
 - Default hotspot password is `cydra123`. Change it from `SYSTEM → WEB PASS`
-  before use around other people. The dashboard is unauthenticated on the local
-  hotspot.
+  before use around other people; the new password must be 8–10 printable
+  characters and takes effect after a reboot.
+- The dashboard asks for the 4-digit **PAIR CODE** shown on the CYD's `WEB CTRL`
+  screen the first time. Every `/api/*` route except `/api/pair` requires it.
+  The code is regenerated each time `WEB CTRL` is opened.
 - The dashboard stays available across the portal's soft-AP switch; rejoin the
   cloned SSID and reopen the panel.
 
