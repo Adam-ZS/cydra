@@ -324,9 +324,10 @@ void systemInfo(UI &ui) {
   t.fillScreen(C_BG);
   ui.header("SYSTEM INFO");
 
-  int y = 40;
-  const int step = 18;
+  int y = 38;
+  const int step = 16;
   infoLine(t, y, "Chip", chip); y += step;
+  infoLine(t, y, "CPU", cores); y += step;
   infoLine(t, y, "Flash", flash); y += step;
   infoLine(t, y, "Sketch", sketch); y += step;
   infoLine(t, y, "Free heap", heap); y += step;
@@ -511,6 +512,7 @@ void snake(UI &ui) {
 
   int sx[96], sy[96];
   int len = 4, dx = 1, dy = 0, fx, fy, score = 0;
+  int qdx = 1, qdy = 0;  // one queued turn per tick, never a reversal
   Preferences gpref;
   gpref.begin("cydgame", false);
   uint16_t best = gpref.getUShort("snake", 0);
@@ -524,6 +526,8 @@ void snake(UI &ui) {
     len = 4;
     dx = 1;
     dy = 0;
+    qdx = 1;
+    qdy = 0;
     score = 0;
     speed = 150;
     for (int i = 0; i < len; i++) {
@@ -579,9 +583,11 @@ void snake(UI &ui) {
       int ax = abs(ddx), ay = abs(ddy);
       if ((ax > 20 || ay > 20) && (uint32_t)(millis() - lastTurn) > 110) {
         if (ax > ay && ax * 10 > ay * 14) {
-          if (dy != 0) { dx = ddx > 0 ? 1 : -1; dy = 0; lastTurn = millis(); }
+          int nd = ddx > 0 ? 1 : -1;
+          if (nd != dx) { qdx = nd; qdy = 0; lastTurn = millis(); }
         } else if (ay * 10 > ax * 14) {
-          if (dx != 0) { dy = ddy > 0 ? 1 : -1; dx = 0; lastTurn = millis(); }
+          int nd = ddy > 0 ? 1 : -1;
+          if (nd != dy) { qdx = 0; qdy = nd; lastTurn = millis(); }
         }
         px = tx;
         py = ty;
@@ -595,13 +601,19 @@ void snake(UI &ui) {
     }
     last = millis();
 
+    // Apply at most one queued turn, and refuse a reversal even if the finger
+    // swiped twice between ticks.
+    if ((qdx || qdy) && !(qdx == -dx && qdy == -dy)) { dx = qdx; dy = qdy; }
+    qdx = 0; qdy = 0;
+
     int nx = sx[0] + dx, ny = sy[0] + dy;
+    bool ate = (nx == fx && ny == fy);
     bool hit = nx < 0 || ny < 0 || nx >= cols || ny >= rows;
-    for (int i = 1; i < len && !hit; i++)
+    // The tail cell vacates this tick unless we are growing, so it is safe.
+    int bodyEnd = ate ? len : len - 1;
+    for (int i = 1; i < bodyEnd && !hit; i++)
       if (sx[i] == nx && sy[i] == ny) hit = true;
     if (hit) break;
-
-    bool ate = (nx == fx && ny == fy);
     if (!ate) put(sx[len - 1], sy[len - 1], C_BG);
     for (int i = len - 1; i > 0; i--) {
       sx[i] = sx[i - 1];
@@ -637,7 +649,7 @@ void snake(UI &ui) {
   t.drawRect(0, y0 + rows * cell / 2 - 28, W, 56, C_BAD);
   t.setTextDatum(TC_DATUM);
   t.setTextColor(C_BAD, C_BG);
-  t.drawString("GAME OVER", W / 2, y0 + rows * cell / 2 - 20, 3);
+  t.drawString("GAME OVER", W / 2, y0 + rows * cell / 2 - 20, 2);
   char b[32];
   snprintf(b, sizeof(b), "score %d", score);
   t.setTextColor(C_AMBER, C_BG);
@@ -662,8 +674,12 @@ void snake(UI &ui) {
 void orbit(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
+  const int areaTop = HEADER_H + 2, areaBot = H - FOOTER_H - 2;
+  const int areaH = areaBot - areaTop;
   int r = (W < H ? W : H) / 3;
-  int cx = W / 2, cy = HEADER_H + (H - HEADER_H - FOOTER_H) / 2;
+  if (r + 26 > areaH / 2) r = areaH / 2 - 26;
+  if (r < 12) r = 12;
+  int cx = W / 2, cy = areaTop + areaH / 2;
 
   t.fillScreen(C_BG);
   ui.header("ORBIT", true);
@@ -675,11 +691,17 @@ void orbit(UI &ui) {
 
   float ang = 0.0f;
   for (;;) {
-    t.fillRect(cx - r - 26, cy - r - 26, (r + 26) * 2, (r + 26) * 2, C_BG);
+    int bx0 = cx - r - 26, by0 = cy - r - 26;
+    int bx1 = bx0 + (r + 26) * 2, by1 = by0 + (r + 26) * 2;
+    if (by0 < areaTop) by0 = areaTop;
+    if (by1 > areaBot) by1 = areaBot;
+    if (bx0 < 0) bx0 = 0;
+    if (bx1 > W) bx1 = W;
+    t.fillRect(bx0, by0, bx1 - bx0, by1 - by0, C_BG);
     for (int i = 0; i < 26; i++) {
       int x = cx - r - 24 + (int)((i * 37 + (int)(ang * 9)) % (r * 2 + 48));
       int y = cy - r - 24 + (int)((i * 53) % (r * 2 + 48));
-      t.drawPixel(x, y, t.color565(0, 40 + (i % 4) * 14, 0));
+      if (y >= areaTop && y < areaBot) t.drawPixel(x, y, t.color565(0, 40 + (i % 4) * 14, 0));
     }
     ui.globe(cx, cy, r, ang, C_GREEN);
     // orbit ring with a moon
@@ -728,14 +750,20 @@ void matrix(UI &ui) {
     for (int i = 0; i < cols; i++) {
       if ((frame % (uint32_t)sp[i]) != 0) continue;
       int x = i * cw;
-      if (y[i] - cw >= top) {
+      // Only paint glyph cells inside the play field; anything clipping the
+      // header or the footer key line is skipped instead of overprinted.
+      auto cell = [&](int yy, uint16_t col) {
+        if (yy >= top + 12 && yy + 14 <= bot + 12) {
+          t.setTextColor(col, C_BG);
+          t.drawChar(glyph[random(0, strlen(glyph))], x, yy, 2);
+        }
+      };
+      if (y[i] - cw >= top + 12) {
         t.setTextColor(C_BG, C_BG);
-        t.drawChar(glyph[random(0, strlen(glyph))], x, y[i] - cw, 2);
+        t.drawChar(' ', x, y[i] - cw, 2);
       }
-      t.setTextColor(t.color565(0, 80, 0), C_BG);
-      t.drawChar(glyph[random(0, strlen(glyph))], x, y[i] - cw / 2, 2);
-      t.setTextColor(C_GREEN, C_BG);
-      t.drawChar(glyph[random(0, strlen(glyph))], x, y[i], 2);
+      cell(y[i] - cw / 2, t.color565(0, 80, 0));
+      cell(y[i], C_GREEN);
       y[i] += cw;
       if (y[i] > bot + random(0, 80)) {
         y[i] = top;
@@ -794,14 +822,29 @@ void sdFiles(UI &ui) {
   snprintf(cap, sizeof(cap), "%.1f / %.1f MB used", used / 1048576.0,
            total / 1048576.0);
 
-  static char names[64][40];
-  static char paths[64][96];
-  static uint32_t sizes[64];
-  static bool dirs[64];
+  static char names[100][48];
+  static char paths[100][112];
+  static uint32_t sizes[100];
+  static bool dirs[100];
   int count = 0;
   const int perPage = 7;
   int page = 0;
   String path = "/";
+
+  auto savedCredCount = [&]() -> int {
+    Preferences p;
+    String log;
+    if (p.begin("cydsavedLogins", true)) {
+      log = p.getString("log", "");
+      p.end();
+    } else if (p.begin("cydcreds", true)) {
+      log = p.getString("log", "");
+      p.end();
+    }
+    int c = 0;
+    for (int i = 0; i < (int)log.length(); i++) if (log[i] == '\n') c++;
+    return c;
+  };
 
   auto load = [&]() {
     count = 0;
@@ -818,7 +861,7 @@ void sdFiles(UI &ui) {
     for (;;) {
       File f = dir.openNextFile();
       if (!f) break;
-      if (count < 64) {
+      if (count < 100) {
         snprintf(names[count], sizeof(names[0]), "%s", f.name());
         snprintf(paths[count], sizeof(paths[0]), "%s", f.path());
         sizes[count] = f.size();
@@ -883,9 +926,17 @@ void sdFiles(UI &ui) {
   draw();
 
   auto view = [&](const String &file) {
-    static char buf[3073];
+    static char buf[6145];
     File f = SD.open(file);
     if (!f) return;
+    // Show the tail of large logs (the newest lines), not the first block.
+    size_t sz = f.size();
+    if (sz > sizeof(buf) - 1) {
+      f.seek(sz - (sizeof(buf) - 1));
+      // drop a partial first line so the view does not start mid-word
+      char c0 = 0;
+      while (f.available() && (c0 = (char)f.read()) != '\n') {}
+    }
     size_t n = f.read((uint8_t *)buf, sizeof(buf) - 1);
     f.close();
     buf[n] = 0;
@@ -895,11 +946,21 @@ void sdFiles(UI &ui) {
       if (c < 9 || (c > 13 && c < 32) || c > 126) bad++;
     }
     bool binary = n && (bad * 8 > (int)n);
-    static uint16_t offs[260];
+    static uint16_t offs[700];
     int lines = 0;
     if (!binary) {
-      for (size_t i = 0; i < n && lines < 260; i++)
+      for (size_t i = 0; i < n && lines < 700; i++)
         if (i == 0 || buf[i - 1] == '\n') offs[lines++] = (uint16_t)i;
+    }
+    // keep the newest 260 lines
+    int drop = lines > 260 ? lines - 260 : 0;
+    if (drop > 0) {
+      memmove(offs, offs + drop, 260 * sizeof(uint16_t));
+      lines = 260;
+      n -= offs[0];
+      memmove(buf, buf + offs[0], n);
+      for (int i = 0; i < lines; i++) offs[i] -= offs[0];
+      buf[n] = 0;
     }
     int vp = 0;
     for (;;) {
@@ -961,17 +1022,8 @@ void sdFiles(UI &ui) {
         f.printf("\n=== session %lu s ===\n", (unsigned long)(millis() / 1000));
         f.printf("firmware %s\n", CYD_LITE_VERSION);
         f.printf("heap %u KB\n", (unsigned)(ESP.getFreeHeap() / 1024));
-        f.printf("-- credentials --\n");
-        Preferences p;
-        String log = "(none)\n";
-        if (p.begin("cydsavedLogins", true)) {
-          log = p.getString("log", log);
-          p.end();
-        } else if (p.begin("cydcreds", true)) {
-          log = p.getString("log", log);
-          p.end();
-        }
-        f.print(log);
+        f.printf("credentials on file: %s\n",
+                 savedCredCount() ? "present (not written to SD)" : "none");
         wok = (f.getWriteError() == 0);
         f.close();
       }
@@ -988,7 +1040,7 @@ void sdFiles(UI &ui) {
       continue;
     }
     int row = (y - 68) / 18;
-    if (y >= 66 && row >= 0 && row < perPage) {
+    if (y >= 68 && row >= 0 && row < perPage) {
       int n = page * perPage + row;
       if (n < count) {
         if (strcmp(names[n], "..") == 0) {
@@ -1229,12 +1281,14 @@ void bleKeyboard(UI &ui) {
       lastY = y;
     } else if (wasDown) {
       if (lastY < HEADER_H) break;
-      if (x >= W - 70 && x < W - 8 && y >= 34 && y < 64) {
+      if (lastX >= W - 66 && lastX < W - 10 && lastY >= 38 && lastY < 60) {
         static const char *probe = "test";
         for (int i = 0; probe[i]; i++) {
           uint8_t k = keyFor(probe[i]);
           if (k) sendKey(out, k);
         }
+        status();
+        wasDown = down;
         continue;
       }
       int cch = -1;
@@ -1287,10 +1341,15 @@ void themePick(UI &ui) {
   const char *ptrs[24];
   for (uint8_t i = 0; i < n && i < 24; i++) ptrs[i] = names[i];
 
+  uint8_t orig = themeCurrent();
   for (;;) {
+    for (uint8_t i = 0; i < n && i < 24; i++) {
+      snprintf(names[i], sizeof(names[i]), "%c%s", i == themeCurrent() ? '*' : ' ',
+               themeName(i));
+    }
     int sel = ui.menu("THEME", ptrs, n, true);
     if (sel < 0) return;
-    themeApply((uint8_t)sel, true);
+    themeApply((uint8_t)sel, false);
 
     uint16_t c[11];
     themeColors((uint8_t)sel, c);
@@ -1317,9 +1376,15 @@ void themePick(UI &ui) {
       t.drawString(b, W - 60, y + 5, 1);
     }
 
-    ui.footer("TAP = NEXT    BOOT = BACK");
+    ui.footer("TAP = KEEP    BOOT = CANCEL");
     int x, y;
-    if (!ui.waitTap(x, y, true)) return;
+    if (!ui.waitTap(x, y, true)) {
+      // Cancelled: put the original look back and return to the list.
+      themeApply(orig, false);
+      continue;
+    }
+    themeApply((uint8_t)sel, true);
+    return;
   }
 }
 // ---------------------------------------------------------------------------
@@ -1329,7 +1394,7 @@ void pong(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
   const int H = t.height();
-  const int top = 40, bot = H - 26;
+  const int top = 52, bot = H - 26;
   const int pw = 6, ph = 36;
 
   int myY = (top + bot) / 2, aiY = (top + bot) / 2;
@@ -1347,7 +1412,7 @@ void pong(UI &ui) {
   };
 
   auto hud = [&]() {
-    t.fillRect(0, HEADER_H, W, 12, C_BG);
+    t.fillRect(0, HEADER_H, W, 18, C_BG);
     t.setTextDatum(TC_DATUM);
     t.setTextColor(C_GREEN, C_BG);
     char b[24];
@@ -1362,6 +1427,8 @@ void pong(UI &ui) {
   t.drawString("TAP TO SERVE   BOOT = BACK", 12, bot + 6, 1);
 
   uint32_t last = millis();
+  int prevAiY = aiY, prevMy = myY, prevBx = bx, prevBy = by;
+  int prevMe = me, prevAiScore = ai;
   for (;;) {
     if (digitalRead(0) == LOW) {
       while (digitalRead(0) == LOW) delay(10);
@@ -1384,6 +1451,7 @@ void pong(UI &ui) {
     if (millis() - last < 16) { delay(2); continue; }
     last = millis();
     if (!run) continue;
+    prevAiScore = ai; prevMe = me; prevAiY = aiY; prevMy = myY; prevBx = bx; prevBy = by;
 
     bx += vx;
     by += vy;
@@ -1410,14 +1478,26 @@ void pong(UI &ui) {
       if (vy < -4) vy = -4;
     }
 
-    if (bx < 0) { ai++; run = false; }
-    if (bx > W) { me++; run = false; }
+    // Player is the right paddle: ball off the left edge is a player point.
+    if (bx < 0) { me++; run = false; }
+    if (bx > W) { ai++; run = false; }
 
-    field();
-    hud();
+    // Erase only the old paddles and ball, then repaint them and the centre
+    // dashes behind the ball: no full-screen flash per frame.
+    auto eraseObj = [&](int x0, int y0, int w0, int h0) {
+      t.fillRect(x0, y0, w0, h0, C_BG);
+      int cy0 = (y0 / 10) * 10;
+      for (int yy = cy0; yy <= y0 + h0; yy += 10) {
+        if (yy >= top && yy + 5 <= bot) t.drawFastVLine(W / 2, yy, 5, C_PANEL2);
+      }
+    };
+    eraseObj(4 - 1, prevAiY - ph / 2 - 1, pw + 2, ph + 2);
+    eraseObj(W - 4 - pw - 1, prevMy - ph / 2 - 1, pw + 2, ph + 2);
+    eraseObj(prevBx - 4, prevBy - 4, 8, 8);
     t.fillRoundRect(4, aiY - ph / 2, pw, ph, 3, C_AMBER);
     t.fillRoundRect(W - 4 - pw, myY - ph / 2, pw, ph, 3, C_GREEN);
     t.fillRect(bx - 3, by - 3, 6, 6, C_TEXT);
+    if (me != prevMe || ai != prevAiScore) hud();
 
     if (!run) {
       t.setTextDatum(TC_DATUM);
@@ -1486,6 +1566,7 @@ void reaction(UI &ui) {
       t.setTextDatum(TC_DATUM);
       t.setTextColor(C_BG, C_GOOD);
       t.drawString("TAP", W / 2, 90, 4);
+      at = millis();   // start timing once the prompt is actually on screen
       while (!ui.touch().pressed()) {
         if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
         delay(1);
@@ -1500,7 +1581,7 @@ void reaction(UI &ui) {
     char b[40];
     if (early) {
       t.setTextColor(C_BAD, C_BG);
-      t.drawString("TOO EARLY", W / 2, 80, 3);
+      t.drawString("TOO EARLY", W / 2, 80, 2);
       t.setTextColor(C_MUTED, C_BG);
       t.drawString("tap to retry", W / 2, 116, 1);
     } else {
@@ -1532,7 +1613,7 @@ void memory(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
   const int H = t.height();
-  const uint16_t padCol[4] = {C_GREEN, C_AMBER, C_BAD, C_ACCENT2};
+  const uint16_t padCol[4] = {0x07E0, 0xFD20, 0xF800, 0x4D5F};
   const char *padName[4] = {"1", "2", "3", "4"};
   const int top = 44;
   const int px[4] = {10, W / 2 + 4, 10, W / 2 + 4};
@@ -1553,6 +1634,7 @@ void memory(UI &ui) {
     len = 3;
     for (uint8_t i = 0; i < len; i++) seq[i] = esp_random() % 4;
     bool dead = false;
+    bool won = false;
 
     while (!dead) {
       t.fillScreen(C_BG);
@@ -1567,13 +1649,18 @@ void memory(UI &ui) {
         t.drawRoundRect(px[i], py[i], pw, ph, 8, padCol[i]);
         t.setTextDatum(TC_DATUM);
         t.setTextColor(padCol[i], C_PANEL);
-        t.drawString(padName[i], px[i] + pw / 2, py[i] + 28, 3);
+        t.drawString(padName[i], px[i] + pw / 2, py[i] + 28, 2);
       }
       t.setTextDatum(TL_DATUM);
       ui.footer("WATCH   BOOT = BACK");
 
       delay(420);
       for (uint8_t i = 0; i < len && !dead; i++) {
+        int bx, by;
+        if (ui.touch().read(bx, by)) {
+          if (ui.isBack(bx, by)) return;
+          if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
+        }
         int k = seq[i];
         t.fillRoundRect(px[k], py[k], pw, ph, 8, padCol[k]);
         delay(len > 8 ? 190 : 300);
@@ -1581,7 +1668,7 @@ void memory(UI &ui) {
         t.drawRoundRect(px[k], py[k], pw, ph, 8, padCol[k]);
         t.setTextDatum(TC_DATUM);
         t.setTextColor(padCol[k], C_PANEL);
-        t.drawString(padName[k], px[k] + pw / 2, py[k] + 28, 3);
+        t.drawString(padName[k], px[k] + pw / 2, py[k] + 28, 2);
         t.setTextDatum(TL_DATUM);
         if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
         delay(110);
@@ -1603,7 +1690,7 @@ void memory(UI &ui) {
         t.drawRoundRect(px[hit], py[hit], pw, ph, 8, padCol[hit]);
         t.setTextDatum(TC_DATUM);
         t.setTextColor(padCol[hit], C_PANEL);
-        t.drawString(padName[hit], px[hit] + pw / 2, py[hit] + 28, 3);
+        t.drawString(padName[hit], px[hit] + pw / 2, py[hit] + 28, 2);
         t.setTextDatum(TL_DATUM);
       }
 
@@ -1614,15 +1701,15 @@ void memory(UI &ui) {
           if (q.begin("cydgame", false)) { q.putUChar("mem", best); q.end(); }
         }
         if (len < 32) seq[len++] = esp_random() % 4;
-        else dead = true;
+        else { dead = true; won = true; }
       }
     }
 
     t.fillScreen(C_BG);
     ui.header("MEMORY", true);
     t.setTextDatum(TC_DATUM);
-    t.setTextColor(C_BAD, C_BG);
-    t.drawString("WRONG PAD", W / 2, 76, 3);
+    t.setTextColor(won ? C_GOOD : C_BAD, C_BG);
+    t.drawString(won ? "PERFECT" : "WRONG PAD", W / 2, 76, 2);
     t.setTextColor(C_TEXT, C_BG);
     char b[32];
     snprintf(b, sizeof(b), "reached round %u", len - 2);

@@ -17,6 +17,9 @@ bool UI::begin() {
   Preferences prefs;
   prefs.begin("cydset", true);
   _brightness = prefs.getUChar("bright", _brightness);
+  // A stored 0 or near-black level used to come back as a dead panel after a
+  // reboot. Keep the floor visible; sleep still drives the pin to 0 at runtime.
+  if (_brightness < 24) _brightness = 24;
   prefs.end();
 
   ledcSetup(7, 5000, 8);
@@ -386,12 +389,16 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
       "zxcvbnm._/"
   };
 
-  const int keyW = 29;
   const int keyH = 27;
   const int gap = 2;
   const int x0 = 6;
+  const int keyW = (W - 2 * x0 - 9 * gap) / 10;
   const int y0 = 72;
   const int bottomY = 190;
+  const int spX = 72;
+  const int spW = W - spX - 94;
+  const int delX = W - 94;
+  const int okX = W - 46;
 
   auto draw = [&]() {
     _tft.fillScreen(C_BG);
@@ -446,20 +453,20 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
     _tft.setTextColor(caps ? C_BG : C_TEXT, caps ? C_GREEN : C_PANEL2);
     _tft.drawString("CAPS", 37, bottomY + 15, 1);
 
-    _tft.fillRoundRect(72, bottomY, 150, 30, 4, C_PANEL2);
-    _tft.drawRoundRect(72, bottomY, 150, 30, 4, C_GREEN);
+    _tft.fillRoundRect(spX, bottomY, spW, 30, 4, C_PANEL2);
+    _tft.drawRoundRect(spX, bottomY, spW, 30, 4, C_GREEN);
     _tft.setTextColor(C_TEXT, C_PANEL2);
-    _tft.drawString("SPACE", 147, bottomY + 15, 1);
+    _tft.drawString("SPACE", spX + spW / 2, bottomY + 15, 1);
 
-    _tft.fillRoundRect(226, bottomY, 42, 30, 4, C_PANEL2);
-    _tft.drawRoundRect(226, bottomY, 42, 30, 4, C_GREEN);
+    _tft.fillRoundRect(delX, bottomY, 42, 30, 4, C_PANEL2);
+    _tft.drawRoundRect(delX, bottomY, 42, 30, 4, C_GREEN);
     _tft.setTextColor(C_TEXT, C_PANEL2);
-    _tft.drawString("DEL", 247, bottomY + 15, 1);
+    _tft.drawString("DEL", delX + 21, bottomY + 15, 1);
 
-    _tft.fillRoundRect(272, bottomY, 42, 30, 4, C_GREEN);
-    _tft.drawRoundRect(272, bottomY, 42, 30, 4, C_GREEN);
+    _tft.fillRoundRect(okX, bottomY, 42, 30, 4, C_GREEN);
+    _tft.drawRoundRect(okX, bottomY, 42, 30, 4, C_GREEN);
     _tft.setTextColor(C_BG, C_GREEN);
-    _tft.drawString("OK", 293, bottomY + 15, 2);
+    _tft.drawString("OK", okX + 21, bottomY + 15, 2);
   };
 
   for (;;) {
@@ -473,7 +480,7 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
         caps = !caps;
         continue;
       }
-      if (x >= 72 && x < 222) {
+      if (x >= spX && x < spX + spW) {
         size_t n = strlen(buf);
         if (n < maxLen - 1) {
           buf[n] = ' ';
@@ -481,12 +488,12 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
         }
         continue;
       }
-      if (x >= 226 && x < 268) {
+      if (x >= delX && x < delX + 42) {
         size_t n = strlen(buf);
         if (n > 0) buf[n - 1] = 0;
         continue;
       }
-      if (x >= 272 && x < 314) {
+      if (x >= okX && x < okX + 42) {
         strncpy(out, buf, maxLen - 1);
         out[maxLen - 1] = 0;
         return true;
@@ -499,7 +506,8 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
       int c = (x - x0) / (keyW + gap);
       if (r >= 0 && r < 4 && c >= 0 && c < 10) {
         int kx = x0 + c * (keyW + gap);
-        if (x >= kx && x < kx + keyW) {
+        int ky = y0 + r * (keyH + gap);
+        if (x >= kx && x < kx + keyW && y >= ky && y < ky + keyH) {
           char ch = rows[r][c];
           if (caps) ch = (char)toupper((unsigned char)ch);
           size_t n = strlen(buf);
@@ -776,15 +784,15 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
         _tft.fillRect(0, y, W, bh, C_PANEL);
         _tft.drawFastHLine(0, y + bh - 1, W, C_GREEN_DIM);
         _tft.fillRect(0, y, 4, bh, C_GREEN);
-        int iw = W - 86;
+        int iw = W - 112;
         uint8_t isz = 3;
         if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
         char fitItem[48];
         textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
         termText(fitItem, 16, isz == 3 ? y + 7 : (isz == 2 ? y + 12 : y + 15),
                  isz, C_TEXT, C_PANEL, TL_DATUM);
-        termText(idx, W - 56, y + 12, 2, C_GREEN_DIM, C_PANEL, TR_DATUM);
-        drawChevron(W - 34, y + 16, C_GREEN);
+        termText(idx, W - 82, y + 12, 2, C_GREEN_DIM, C_PANEL, TR_DATUM);
+        drawChevron(W - 60, y + 16, C_GREEN);
       } else {
         glassPanel(4, y, W - 44, bh, 6, C_PANEL);
         _tft.drawRoundRect(4, y, W - 44, bh, 6, C_GREEN_DIM);
@@ -864,7 +872,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
           // it keeps the eye moving down a screen that would otherwise sit dead.
           for (int i = 0; i < visible && first + i < count; i++) {
             int ry = MENU_TOP + i * MENU_ROW_H;
-            _tft.fillRect(W - 46, ry + 6, 14, 28, C_BG);
+            _tft.fillRect(W - 66, ry + 6, 18, 28, C_PANEL);
             int off = phase == 0 ? 0 : (phase == 1 ? 3 : 5);
             drawChevron(W - 64 + off, ry + 16,
                         phase == 2 ? C_AMBER : C_GREEN);
@@ -897,10 +905,13 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     // Hold and drag to scroll: every row of travel pages the list by one, so
     // a swipe moves the menu instead of being swallowed as a dead press.
     int dragY = y;
+    int startX = x, startY = y;
     bool dragged = false;
+    bool moved = false;
     for (int i = 0; i < 200; i++) {
       int cx, cy;
       if (!_touch.read(cx, cy)) break;
+      if (abs(cy - startY) > 14 || abs(cx - startX) > 14) moved = true;
       int dy = cy - dragY;
       if (dy >= MENU_ROW_H) {
         if (first > 0) { first--; dragged = true; }
@@ -911,7 +922,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       }
       delay(6);
     }
-    if (dragged) continue;
+    if (dragged || moved) continue;
 
     if (x > W - 44) {
       // A gutter tap pages through long menus. One row per tap made the
@@ -953,7 +964,9 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
 }
 
 bool UI::waitRawPress(int &rx, int &ry) {
+  uint32_t _t0 = millis();
   for (;;) {
+    if (millis() - _t0 > 30000) return false;
     if (digitalRead(0) == LOW) {
       // Require a deliberate one-second hold. A floating/low BOOT pin at
       // power-on used to skip the wizard instantly and leave fallback mapping.
@@ -1137,14 +1150,21 @@ void UI::calibrateTouch() {
     }
 
     _touch.saveCalibration();
+    Preferences _pv;
+    _pv.begin("cydcal", true);
+    bool saved = _pv.getUShort("magic", 0) == CAL_MAGIC;
+    _pv.end();
 
     _tft.fillScreen(C_BG);
     _tft.setTextDatum(TC_DATUM);
-    _tft.setTextColor(C_GOOD, C_BG);
-    _tft.drawString("TOUCH CALIBRATED", W / 2, H / 2 - 10, 3);
+    _tft.setTextColor(saved ? C_GOOD : C_BAD, C_BG);
+    _tft.drawString(saved ? "TOUCH CALIBRATED" : "SAVE FAILED", W / 2,
+                    H / 2 - 10, 2);
     _tft.setTextColor(C_MUTED, C_BG);
-    _tft.drawString("stored in NVS", W / 2, H / 2 + 24, 1);
+    _tft.drawString(saved ? "stored in NVS" : "calibration not stored",
+                    W / 2, H / 2 + 24, 1);
     delay(1100);
+    if (!saved) continue;
     return;
   }
 
@@ -1192,18 +1212,20 @@ void UI::splash() {
   };
 
   line("> boot / self test .. OK", C_TEXT);
-  char pb[40];
+  char pb[44];
   snprintf(pb, sizeof(pb), "> panel %dx%d ....... OK",
            _tft.width(), _tft.height());
   line(pb, C_TEXT);
-  line("> xpt2046 touch .... OK", C_TEXT);
-  line("> nvs / config ..... OK", C_TEXT);
-  line("> radios ........... OK", C_TEXT);
+  snprintf(pb, sizeof(pb), "> touch cal .... %s",
+           _touch.cal.valid ? "stored" : "fallback");
+  line(pb, C_TEXT);
+  line("> storage .......... unchecked", C_TEXT);
+  line("> radios ........... unchecked", C_TEXT);
 
   termText("> READY", 12, y + 2, 2, C_AMBER, C_BG, TL_DATUM);
 
   _tft.setTextColor(C_MUTED, C_BG);
-  _tft.drawString("hold BOOT at power-on: touch cal", 12, H - 11, 1);
+  _tft.drawString("hold BOOT 3s after boot: touch cal", 12, H - 11, 1);
   _tft.setTextColor(C_GREEN_DIM, C_BG);
   _tft.drawRightString("v" CYDRA_VERSION, _tft.width() - 10, H - 11, 1);
 

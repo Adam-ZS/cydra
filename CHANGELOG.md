@@ -1,3 +1,19 @@
+## [0.3.11] - 2026-12-19
+
+### Security
+- Dashboard requires the 4-digit pair code shown on the WEB CTRL screen;
+  all `/api/*` routes except `/api/pair` return 403 without it.
+- Hotspot password endpoint validates 8-10 printable characters on GET and POST.
+
+### Data
+- Credential clear resets visitors/hits and removes `/cyd-log.txt`.
+- SD save appends a session header and reports only credential counts.
+- SD free/total reported with 64-bit sizes; >100 files flagged as truncated.
+
+### UI
+- Menu chevron trail erase fixed; brightness restored with a 24 floor.
+- Pink and Dark Gray themes re-tuned for contrast; dashboard narrow-screen wrap.
+
 ## [0.3.10] - 2026-12-18
 
 ### Fixed

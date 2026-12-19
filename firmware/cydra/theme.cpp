@@ -39,7 +39,7 @@ static const ThemeDef THEMES[] = {
     {"Penguin", RGB565(190, 235, 255), RGB565(120, 190, 230), RGB565(4, 8, 14), 0, 1},
     {"Default", 0xA80F, 0xCB76, 0x0000, 0, 0},
     {"White", 0xFFFF, 0xCE79, 0x0000, 0, 0},
-    {"Dark Gray", 0x8430, 0x4228, 0x18A3, 0, 0},
+    {"Dark Gray", 0x8C71, 0x632C, 0x18A3, 0, 0},
     {"Red", 0xF800, 0xC8E4, 0x0000, 0, 0},
     {"Orange", 0xFC40, 0xFE30, 0x0000, 0, 0},
     {"Yellow", 0xFFE0, 0xCE6A, 0x0000, 0, 0},
@@ -51,7 +51,7 @@ static const ThemeDef THEMES[] = {
     {"Midnight", 0x1917, 0x52B4, 0x0007, 0, 0},
     {"Purple", 0x7819, 0x93B9, 0x0000, 0, 0},
     {"Magenta", 0xF81F, 0xE5FC, 0x0000, 0, 0},
-    {"Pink", 0xEF7C, 0xFE39, 0xE015, 0, 0},
+    {"Pink", 0xF81F, 0xFCB2, 0x3008, 0, 0},
 };
 
 static const uint8_t kThemeCount = sizeof(THEMES) / sizeof(THEMES[0]);

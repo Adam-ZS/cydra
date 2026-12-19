@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.10-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.11-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,22 +35,24 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.10
+## What's new in v0.3.11
 
-- **Clone-first twin.** Both twin modes adopt the target's BSSID, so the clone
-  and the real AP collapse into one row in the phone's scan list. If the radio
-  refuses the MAC write, the SSID falls back to the target name plus `_` and the
-  panel says `CLONE FAILED - SUFFIXED`.
-- **Two kick strategies.** `CAPTIVE CLONE` learns the real AP's clients and
-  kicks them by unicast, with broadcast only as a bootstrap fallback allowed after three empty polls 400 ms apart.
-  `TWIN BROADCAST` fires one three-frame broadcast burst every 150 ms for clients that
-  ignore unicast.
-- **Join race closed.** The association flag is consumed only after the live
-  station-list poll, and a broadcast needs three empty polls 400 ms apart
-  before it is allowed.
-- **Parity.** Personal and public builds share kick cadence, sniffer learning,
-  beacon capability bits, rawTx routing and menu intros; only branding, NVS
-  names and the boot splash differ.
+- **Dashboard pairing.** The web dashboard now requires the 4-digit code
+  shown on the CYD (`PAIR CODE` on the WEB CTRL screen). Every `/api/*`
+  control and data route is gated; the page asks once and remembers it.
+- **Stricter hotspot password.** 8–10 printable characters, checked on both
+  GET and POST; the dashboard rejects invalid input with a clear message.
+- **Clear actually clears.** Clearing credentials also resets the visitor
+  list and hit counter and removes `cyd-log.txt` from the SD card.
+- **Save never overwrites.** `/api/save` appends a session header to
+  `cyd-log.txt` and writes only a credential count, never the passwords.
+- **Honest SD report.** Free/total sizes are 64-bit (`%llu`), and cards with
+  more than 100 files report truncation instead of silently hiding entries.
+- **Touch and layout polish.** Menu chevrons erase cleanly on panel rows, the
+  stored brightness has a visible floor, Pink and Dark Gray themes have higher
+  text contrast, and the dashboard wraps on narrow screens.
+- **Parity.** Personal and public builds carry the same portal, sniffer,
+  capture and flood code; branding, NVS names and the boot reel differ.
 
 ## Feature matrix
 

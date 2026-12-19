@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Arduino.h>
+
+constexpr uint16_t CAL_MAGIC = 0xC1D8;   // calibration record magic
 #include <Preferences.h>
 #include "config.h"
 

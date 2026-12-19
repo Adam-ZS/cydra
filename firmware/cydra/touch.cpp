@@ -1,7 +1,6 @@
 #include "touch.h"
 
 namespace {
-constexpr uint16_t CAL_MAGIC = 0xC1D8;   // bumped: 36px targets + exact mapping
 }
 
 bool TouchXPT::begin(int screenW, int screenH) {
@@ -165,6 +164,14 @@ void TouchXPT::loadCalibration() {
   prefs.begin("cydcal", true);
   uint16_t magic = prefs.getUShort("magic", 0);
   if (magic == CAL_MAGIC) {
+    int xmn = prefs.getShort("xMin", TOUCH_FALLBACK_MIN);
+    int xmx = prefs.getShort("xMax", TOUCH_FALLBACK_MAX);
+    int ymn = prefs.getShort("yMin", TOUCH_FALLBACK_MIN);
+    int ymx = prefs.getShort("yMax", TOUCH_FALLBACK_MAX);
+    bool sane = (xmx - xmn > 300) && (ymx - ymn > 300) &&
+                (xmn >= -2048) && (xmx <= 4096) &&
+                (ymn >= -2048) && (ymx <= 4096);
+    if (!sane) { prefs.end(); return; }
     cal.valid   = true;
     cal.xFromY  = prefs.getBool("xFromY", false);
     cal.xInv    = prefs.getBool("xInv", false);
@@ -180,8 +187,10 @@ void TouchXPT::loadCalibration() {
 
 void TouchXPT::saveCalibration() {
   Preferences prefs;
-  prefs.begin("cydcal", false);
-  prefs.putUShort("magic", CAL_MAGIC);
+  if (!prefs.begin("cydcal", false)) return;
+  // Write the fields first and the magic marker LAST, so an interrupted write
+  // cannot leave a half-record that loads as valid.
+  prefs.remove("magic");
   prefs.putBool("xFromY", cal.xFromY);
   prefs.putBool("xInv", cal.xInv);
   prefs.putBool("yFromX", cal.yFromX);
@@ -190,5 +199,6 @@ void TouchXPT::saveCalibration() {
   prefs.putShort("xMax", cal.xMax);
   prefs.putShort("yMin", cal.yMin);
   prefs.putShort("yMax", cal.yMax);
+  prefs.putUShort("magic", CAL_MAGIC);
   prefs.end();
 }

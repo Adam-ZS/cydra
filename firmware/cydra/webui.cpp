@@ -105,13 +105,20 @@ float gFxAng = 0.0f;
 int gFxStep = 0;
 bool gSdOk = false;
 bool gSdTried = false;
+uint32_t gSdTriedAt = 0;
+uint32_t gStopAt = 0;
+String gPairCode;   // 4-digit code printed on the panel; the dashboard needs it
 
 bool sdMount() {
-  if (!gSdTried) {
-    gSdTried = true;
-    SPI.begin(18, 19, 23, 5);
-    gSdOk = SD.begin(5, SPI, 4000);
-  }
+  if (gSdOk) return true;
+  // Do not cache a failed mount forever: the user may insert the card after
+  // the panel was opened. Retry at most every 1.5 s.
+  if (gSdTried && millis() - gSdTriedAt < 1500) return false;
+  gSdTried = true;
+  gSdTriedAt = millis();
+  SPI.begin(18, 19, 23, 5);
+  gSdOk = SD.begin(5, SPI, 4000);
+  if (!gSdOk) SD.end();
   return gSdOk;
 }
 
@@ -167,8 +174,11 @@ void fxFrame(UI &ui) {
     gFxAng += 0.10f;
   } else if (gFx == 3) {
     int band = H / 12;
-    for (int i = 0; i < 12; i++)
-      t.fillRect(0, top + i * band, W, band, hsv((uint8_t)(gFxStep * 3 + i * 12), 255));
+    for (int i = 0; i < 12; i++) {
+      int y0 = top + i * band;
+      int y1 = (i == 11) ? bot : top + (i + 1) * band;
+      t.fillRect(0, y0, W, y1 - y0, hsv((uint8_t)(gFxStep * 3 + i * 12), 255));
+    }
     for (int i = 0; i < 5; i++) {
       int x = (gFxStep * (3 + i) * 7) % W;
       int y = top + (gFxStep * (2 + i) * 5) % H;
@@ -432,8 +442,20 @@ void sendProbeLoadFrame() {
 
 uint8_t gHop = 1;
 
+void ptReset();
+void wpsPixieStop();
 void stopAll() {
   gMode = M_IDLE;
+  gStopAt = millis();
+  if (gPt != PT_OFF) ptReset();
+  if (gWpsState == WPS_RUN) wpsPixieStop();
+  if (gWpsState == WPS_SCAN) {
+    esp_wifi_set_promiscuous(false);
+    esp_wifi_set_promiscuous_rx_cb(nullptr);
+    gWpsState = WPS_DONE;
+  }
+  gFx = 0;
+  gFxRestore = true;
   wifi_tests::sniffStop();
   esp_wifi_set_promiscuous(false);
   esp_wifi_set_promiscuous_rx_cb(nullptr);
@@ -961,6 +983,7 @@ void portalStop() {
 // engines tick
 // --------------------------------------------------------------------------
 void tick() {
+  if (gStopAt && millis() - gStopAt < 250) return;
   ptStep();
 
   if (gScanPending) {
@@ -1104,6 +1127,7 @@ const char DASH[] PROGMEM = R"HTML(<!doctype html><html><head>
 <title>CYDRA // CONTROL</title><style>
 *{box-sizing:border-box}body{margin:0;background:#0a0d0b;color:#cfe9d4;font:15px/1.4 ui-monospace,Menlo,monospace;padding:12px 12px 40px}
 h1{font-size:16px;letter-spacing:1px;margin:0;color:#57ff7d}h1 b{color:#ffb020}
+@media(max-width:420px){body{padding:8px 8px 40px}.row{flex-wrap:wrap}.b button{margin:2px 0}}
 .sub{color:#6f9a78;font-size:11px;margin:3px 0 12px}
 details{background:#0f1512;border:1px solid #1c3524;border-radius:8px;margin:8px 0}
 summary{padding:12px;color:#9dffb6;cursor:pointer;font-size:14px;letter-spacing:.5px}
@@ -1206,34 +1230,40 @@ pre{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#9dffb6;margi
 
 <details><summary>SAVED CREDENTIALS</summary><div class=body>
 <p class=note>Everything the portal captured, newest last.</p>
-<div id=savedLogins class=m>loading</div>
-<button class=bad onclick=go('/api/savedLogins?clear=1')>CLEAR LOG</button></div></details>
+<button onclick=savedLogins()>LOAD LOG</button>
+<button class=bad onclick="if(confirm('Delete every saved capture and the SD export?'))go('/api/savedLogins?clear=1')">CLEAR LOG</button>
+<div id=savedLogins class=m>not loaded</div></div></details>
 
 <details><summary>SYSTEM</summary><div class=body>
 <button onclick=go('/api/bright?v=255')>BRIGHT MAX</button>
 <button onclick=go('/api/bright?v=40')>BRIGHT LOW</button>
 <div class=row><span class=k>HOTSPOT PASSWORD</span><span class=v id=pw>8 chars</span></div>
 <button onclick=setPass()>CHANGE PASSWORD</button>
-<button class=bad onclick=go('/api/reboot')>REBOOT ESP</button>
-<div class=row><span class=k>FLASH</span><span class=m>v0.3.2</span></div>
+<button class=bad onclick="if(confirm('Restart the ESP now?'))go('/api/reboot')">REBOOT ESP</button>
+<p class=note>8-10 printable characters. The hotspot restarts with the new password after REBOOT.</p>
+<div class=row><span class=k>FLASH</span><span class=m id=ver>-</span></div>
 </div></details>
 
 <button onclick=go('/api/stop')>STOP EVERYTHING</button>
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function j(u){const r=await fetch(u);return await r.json()}
-function go(u){fetch(u).then(poll);}
+let K=localStorage.getItem('cydk')||'';
+function askK(){K=prompt('Pair code on the CYD screen (4 digits)')||'';localStorage.setItem('cydk',K);return K;}
+if(!K)askK();
+function ku(u){return u+(u.indexOf('?')>=0?'&':'?')+'k='+encodeURIComponent(K);}
+async function j(u){const r=await fetch(ku(u),{cache:'no-store'});if(r.status===403){if(!askK())return {};return j(u);}return await r.json();}
+function go(u,_ok){if(!_ok&&/deauth|beacon|portal|auth|probe|wps|passtest|fun|fx/.test(u)&&!confirm('Start this active test on the radio?'))return;fetch(ku(u),{cache:'no-store'}).then(r=>{if(r.status===403){if(askK())go(u,true);return;}poll();});}
 let sel=-1;
-async function scan(){$('#nets').textContent='scanning...';await j('/api/scan?start=1');let a=[];for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,900));a=await j('/api/scan');if(a.length)break;}let h='';a.forEach((n,i)=>{h+=`<div class=row><div class=ss>${esc(n.s)}<div class=m>ch${n.c} ${n.r}dBm ${n.o?'open':'wpa'}</div></div><div class=b><button onclick="pick(${i})">SEL</button><button onclick="go('/api/deauth?i=${i}')">DISASSOC</button></div></div>`});$('#nets').innerHTML=h||'<div class=m>none</div>';}
+async function scan(){$('#nets').textContent='scanning...';sel=-1;$('#psid').textContent='#';await j('/api/scan?start=1');let a=[];for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,900));a=await j('/api/scan');if(a.length)break;}let h='';a.forEach((n,i)=>{h+=`<div class=row><div class=ss>${esc(n.s)}<div class=m>ch${n.c} ${n.r}dBm ${n.o?'open':'wpa'}</div></div><div class=b><button onclick="pick(${i})">SEL</button><button onclick="go('/api/deauth?i=${i}')">DISASSOC</button></div></div>`});$('#nets').innerHTML=h||'<div class=m>none</div>';}
 function pick(i){sel=i;const r=document.querySelectorAll('#nets .row');r.forEach(x=>x.style.background='');if(r[i])r[i].style.background='#16301f';$('#psid').textContent='#'+i;}
 function portalStart(){if(sel<0)return alert('tap SEL on a network first');go(`/api/portal?on=1&i=${sel}&t=${$('#twin').value}`);}
-async function setPass(){const p=prompt('Hotspot password, 8 characters');if(p)go('/api/pass?v='+encodeURIComponent(p));}
+async function setPass(){const p=prompt('Hotspot password (8-10 printable characters)');if(p===null)return;const r=await fetch(ku('/api/pass'),{method:'POST',headers:{'Content-Type':'text/plain'},body:p});if(r.status===403){if(askK())return setPass();return;}const a=await r.json();if(!a.ok)alert(a.err||'password rejected');}
 function bars(n){let h='';for(let i=0;i<13;i++){const v=n&&n[i]?n[i]:0;h+=`<span style="display:inline-block;width:6px;margin-right:2px;background:${v>12?'#57ff7d':'#1f4a2b'};height:${Math.max(4,Math.min(40,4+v*3))}px;vertical-align:bottom"></span>`}$('#bars').innerHTML=h;}
 async function poll(){try{const s=await j('/api/status');$('#link').textContent='online';$('#mode').textContent=s.msg;$('#frames').textContent=s.sent;$('#ch').textContent=s.ch;$('#probes').textContent=s.probes;$('#dfr').textContent=s.deauth;$('#dsc').textContent=s.disassoc;bars(s.chan);
 $('#hits').textContent=s.hits;$('#psid').textContent=s.portal||$('#psid').textContent;$('#devs').innerHTML=(s.dev||[]).map(d=>`<div class=row><span>${esc(d.ip)}</span><span class=m>${esc(d.os)}</span></div>`).join('');
 $('#pt').textContent=s.pt;$('#ptlog').textContent=s.ptlog||'';$('#wpsst').textContent=s.wps;$('#wpslog').textContent=s.wpslog||'';
-$('#pw').textContent=s.pwlen+' chars';$('#fxst').textContent=['off','globe','radar','colour'][s.fx||0];
+$('#pw').textContent=s.pwlen+' chars';$('#fxst').textContent=['off','globe','radar','colour'][s.fx||0];$('#ver').textContent='v'+(s.ver||'?');
 }catch(e){$('#link').textContent='offline'}}
 async function savedLogins(){const c=await j('/api/savedLogins');$('#savedLogins').innerHTML=c.length?c.map(x=>`<div class=row><div class=ss>${esc(x)}</div></div>`).join(''):'<div class=m>none</div>';}
 function wpsList(a){$('#wps').innerHTML=a.length?a.map((w,i)=>`<div class=row><div class=ss>${esc(w.s)}<div class=m>ch${w.c} ${w.r}dBm flags ${w.f}</div></div><div class=b><button onclick="go('/api/wps?start=${i}')">PIXIE</button></div></div>`).join(''):'<div class=m>no wps ap found</div>';}
@@ -1243,24 +1273,35 @@ function snakeDraw(){cg.fillStyle='#050806';cg.fillRect(0,0,300,180);if(!snk){cg
  snk.forEach((p,i)=>{cg.fillStyle=i?'#3ddc6a':'#9dffb6';cg.fillRect(p[0]*15+1,p[1]*15+1,13,13)});
  cg.fillStyle='#ffb020';cg.fillRect(sfood[0]*15+2,sfood[1]*15+2,11,11);}
 function dir(d){if(!snk)return;if(d===0&&sdir===1)return;if(d===1&&sdir===0)return;if(d===2&&sdir===3)return;if(d===3&&sdir===2)return;sdir=d;}
-function snakeStart(){clearInterval(stimer);snk=[[6,6],[5,6],[4,6]];sdir=0;sscore=0;$('#snks').textContent=0;snakeDraw();
- stimer=setInterval(()=>{const d=[[1,0],[-1,0],[0,1],[0,-1]][sdir];const h=[snk[0][0]+d[0],snk[0][1]+d[1]];
-  if(h[0]<0||h[0]>19||h[1]<0||h[1]>11||snk.some(p=>p[0]===h[0]&&p[1]===h[1])){clearInterval(stimer);stimer=null;cg.fillStyle='#ff7272';cg.font='16px monospace';cg.fillText('GAME OVER '+sscore,84,94);return;}
-  snk.unshift(h);if(h[0]===sfood[0]&&h[1]===sfood[1]){sscore+=10;$('#snks').textContent=sscore;sfood=[Math.floor(Math.random()*20),Math.floor(Math.random()*12)];}else snk.pop();snakeDraw();},110);}
+function freeFood(){let x,y,ok=false;for(let k=0;k<200&&!ok;k++){x=Math.floor(Math.random()*20);y=Math.floor(Math.random()*12);ok=!snk.some(p=>p[0]===x&&p[1]===y);}sfood=[x,y];}
+function snakeStart(){clearInterval(stimer);snk=[[6,6],[5,6],[4,6]];sdir=0;sscore=0;$('#snks').textContent=0;freeFood();snakeDraw();
+ stimer=setInterval(()=>{if(!snk)return;const d=[[1,0],[-1,0],[0,1],[0,-1]][sdir];const h=[snk[0][0]+d[0],snk[0][1]+d[1]];const willEat=h[0]===sfood[0]&&h[1]===sfood[1];
+  const body=willEat?snk:snk.slice(0,-1);
+  if(h[0]<0||h[0]>19||h[1]<0||h[1]>11||body.some(p=>p[0]===h[0]&&p[1]===h[1])){clearInterval(stimer);stimer=null;snk=null;cg.fillStyle='#050806';cg.fillRect(0,0,300,180);cg.fillStyle='#ff7272';cg.font='16px monospace';cg.fillText('GAME OVER '+sscore,84,94);return;}
+  snk.unshift(h);if(willEat){sscore+=10;$('#snks').textContent=sscore;freeFood();}else snk.pop();snakeDraw();},110);}
 snakeDraw();
 let stx=0,sty=0;
 cv.addEventListener('touchstart',e=>{stx=e.touches[0].clientX;sty=e.touches[0].clientY},{passive:true});
-cv.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-stx,dy=e.changedTouches[0].clientY-sty;if(Math.abs(dx)>Math.abs(dy))dir(dx>0?0:1);else dir(dy>0?2:3)},{passive:true});
-document.addEventListener('keydown',e=>{if(e.key==='ArrowRight')dir(0);if(e.key==='ArrowLeft')dir(1);if(e.key==='ArrowDown')dir(2);if(e.key==='ArrowUp')dir(3);});
+cv.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-stx,dy=e.changedTouches[0].clientY-sty;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;if(Math.abs(dx)>Math.abs(dy))dir(dx>0?0:1);else dir(dy>0?2:3)},{passive:true});
+document.addEventListener('keydown',e=>{if(!cv.offsetParent)return;if(e.key==='ArrowRight')dir(0);if(e.key==='ArrowLeft')dir(1);if(e.key==='ArrowDown')dir(2);if(e.key==='ArrowUp')dir(3);});
 async function sdList(){const a=await j('/api/sd');if(!a.ok){$('#sdf').innerHTML='<div class=m>no card mounted</div>';return;}
- $('#sdf').innerHTML=`<div class=row><span class=k>CARD</span><span class=v>${(a.free/1048576).toFixed(1)} MB free of ${(a.total/1048576).toFixed(1)} MB</span></div>`+(a.files.length?a.files.map(f=>`<div class=row><div class=ss>${esc(f.n)}</div><span class=m>${f.d?'dir':(f.s>1024?Math.round(f.s/1024)+' KB':f.s+' B')}</span></div>`).join(''):'<div class=m>empty</div>');}
+ $('#sdf').innerHTML=`<div class=row><span class=k>CARD</span><span class=v>${(a.free/1048576).toFixed(1)} MB free of ${(a.total/1048576).toFixed(1)} MB</span></div>`+((a.files&&a.files.length)?a.files.map(f=>`<div class=row><div class=ss>${esc(f.n)}</div><span class=m>${f.d?'dir':(f.s>1024?Math.round(f.s/1024)+' KB':f.s+' B')}</span></div>`).join('')+(a.more?'<div class=m>first 100 shown - more on card</div>':''):'<div class=m>empty</div>');}
 async function saveLogs(){const a=await j('/api/save');$('#sdf').innerHTML=a.ok?'<div class=row><span class=k>SAVED</span><span class=v>/cyd-log.txt</span></div>':'<div class=m>no card mounted</div>';}
-setInterval(poll,1200);setInterval(savedLogins,5000);poll();savedLogins();(async()=>{const a=await j('/api/wps?list=1');wpsList(a)})();
+setInterval(poll,1200);poll();(async()=>{const a=await j('/api/wps?list=1');wpsList(a)})();
 </script></body></html>)HTML";
 
 // --------------------------------------------------------------------------
 // dashboard endpoints
 // --------------------------------------------------------------------------
+// The AP being up is not authorisation: anyone in radio range can reach the
+// dashboard, so control and private data need the code shown on the panel.
+bool pairOk() {
+  if (gPairCode.length() == 0) return false;
+  String k = server.arg("k");
+  if (k.length() == 0) k = server.header("X-Pair");
+  return k == gPairCode;
+}
+
 void beginApi() {
   // WebServer::on() appends handlers and stop() never clears them; a second
   // beginApi() would double-register every route.
@@ -1272,7 +1313,13 @@ void beginApi() {
     server.send_P(200, "text/html", DASH);
   });
 
+  server.on("/api/pair", HTTP_GET, []() {
+    server.send(pairOk() ? 200 : 403, "application/json",
+                pairOk() ? "{\"ok\":true}" : "{\"ok\":false}");
+  });
+
   server.on("/api/status", HTTP_GET, []() {
+    if (!pairOk()) return;
     String j = "{";
     const char *mode = gPortalOn ? "portal"
                        : gMode == M_DEAUTH_ALL ? "deauth-all"
@@ -1318,12 +1365,14 @@ void beginApi() {
     j += "\"wps\":\"" + String(gWpsState == WPS_SCAN ? "scanning" : gWpsState == WPS_RUN ? "capturing" : gWpsState == WPS_DONE ? "done " + String(gWpsCount) : "off") + "\",";
     j += "\"wpslog\":\"" + jsonEscape(String("M:") + String(gWpsMsg, BIN) + "\n" + "PKE:" + String(gPkeHex).substring(0, 64) + "\nPKR:" + String(gPkrHex).substring(0, 64) + "\nEN:" + String(gEnHex) + "\nRN:" + String(gRnHex)) + "\",";
     j += "\"pwlen\":" + String(readWebPass().length());
+    j += ",\"ver\":\"" CYDRA_VERSION "\"";
     j += ",\"fx\":" + String(gFx);
     j += "}";
     server.send(200, "application/json", j);
   });
 
   server.on("/api/scan", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (server.hasArg("start")) {
       if (gMode != M_IDLE) stopAll();
       if (!gScanPending) {
@@ -1345,6 +1394,7 @@ void beginApi() {
   });
 
   server.on("/api/deauth", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (server.hasArg("all")) {
       gMode = M_DEAUTH_ALL;
       gTargetSsid[0] = 0;
@@ -1367,6 +1417,7 @@ void beginApi() {
   });
 
   server.on("/api/beacon", HTTP_GET, []() {
+    if (!pairOk()) return;
     bool on = server.arg("on") == "1";
     if (on) {
       stopAll();
@@ -1382,6 +1433,7 @@ void beginApi() {
   });
 
   server.on("/api/auth", HTTP_GET, []() {
+    if (!pairOk()) return;
     stopAll();
     WiFi.mode(WIFI_AP);
     gMode = M_AUTH;
@@ -1390,6 +1442,7 @@ void beginApi() {
   });
 
   server.on("/api/probeload", HTTP_GET, []() {
+    if (!pairOk()) return;
     stopAll();
     WiFi.mode(WIFI_AP);
     gMode = M_PROBE_LOAD;
@@ -1398,6 +1451,7 @@ void beginApi() {
   });
 
   server.on("/api/recon", HTTP_GET, []() {
+    if (!pairOk()) return;
     String m = server.arg("m");
     if (m == "probe") reconStart(M_RECON_PROBE);
     else if (m == "chan") reconStart(M_RECON_CHAN);
@@ -1407,6 +1461,7 @@ void beginApi() {
   });
 
   server.on("/api/stop", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (gPortalOn) portalStop();
     stopAll();
     gMsg = "stopped";
@@ -1414,6 +1469,7 @@ void beginApi() {
   });
 
   server.on("/api/portal", HTTP_GET, []() {
+    if (!pairOk()) return;
     bool on = server.arg("on") == "1";
     bool ok = true;
     if (on) {
@@ -1427,12 +1483,14 @@ void beginApi() {
   });
 
   server.on("/api/passtest", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (server.arg("clear") == "1") ptReset();
     else ptStart();
     server.send(200, "application/json", "{\"ok\":true}");
   });
 
   server.on("/api/wps", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (server.hasArg("scan")) {
       wpsScanBegin();
       server.send(200, "application/json", "{\"ok\":true}");
@@ -1456,13 +1514,20 @@ void beginApi() {
   });
 
   server.on("/api/savedLogins", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (server.arg("clear") == "1") {
       Preferences p;
+      bool cleared = false;
       if (p.begin("cydsavedLogins", false)) {
-        p.remove("log");
+        cleared = p.remove("log");
         p.end();
       }
-      server.send(200, "application/json", "[]");
+      gVisitorCount = 0;
+      gPortalHits = 0;
+      if (sdMount()) SD.remove("/cyd-log.txt");
+      server.send(200, "application/json",
+                  cleared ? "{\"ok\":true,\"cleared\":true}"
+                          : "{\"ok\":true,\"cleared\":false}");
       return;
     }
     String j = "[";
@@ -1489,6 +1554,7 @@ void beginApi() {
   });
 
   server.on("/api/bright", HTTP_GET, []() {
+    if (!pairOk()) return;
     int v = server.arg("v").toInt();
     if (v < 0) v = 0;
     if (v > 255) v = 255;
@@ -1501,10 +1567,19 @@ void beginApi() {
     server.send(200, "application/json", "{\"ok\":true}");
   });
 
-  server.on("/api/pass", HTTP_GET, []() {
-    String v = server.arg("v");
-    while (v.length() < 8) v += '0';
-    if (v.length() > 8) v = v.substring(0, 8);
+  auto setHotspotPass = []() {
+    String v = server.hasArg("plain") ? server.arg("plain") : server.arg("v");
+    v.trim();
+    bool good = v.length() >= 8 && v.length() <= 10;
+    for (size_t i = 0; good && i < v.length(); i++) {
+      char c = v[i];
+      if (c < 32 || c > 126) good = false;
+    }
+    if (!good) {
+      server.send(200, "application/json",
+                  "{\"ok\":false,\"err\":\"8-10 printable characters\"}");
+      return;
+    }
     Preferences p;
     bool ok = false;
     if (p.begin("cydweb", false)) {
@@ -1513,15 +1588,19 @@ void beginApi() {
       ok = true;
     }
     server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
-  });
+  };
+  server.on("/api/pass", HTTP_GET, setHotspotPass);
+  server.on("/api/pass", HTTP_POST, setHotspotPass);
 
   server.on("/api/reboot", HTTP_GET, []() {
+    if (!pairOk()) return;
     server.send(200, "application/json", "{\"ok\":true}");
     delay(250);
     ESP.restart();
   });
 
   server.on("/api/fun", HTTP_GET, []() {
+    if (!pairOk()) return;
     String m = server.arg("m");
     if (m == "globe") gFx = 1;
     else if (m == "radar") gFx = 2;
@@ -1532,16 +1611,21 @@ void beginApi() {
   });
 
   server.on("/api/sd", HTTP_GET, []() {
+    if (!pairOk()) return;
     if (!sdMount()) {
       server.send(200, "application/json", "{\"ok\":false,\"free\":0,\"total\":0,\"files\":[]}");
       return;
     }
-    String j = "{\"ok\":true,\"free\":" + String((uint32_t)(SD.totalBytes() - SD.usedBytes())) +
-               ",\"total\":" + String((uint32_t)SD.totalBytes()) + ",\"files\":[";
+    uint64_t tot = (uint64_t)SD.totalBytes(), used = (uint64_t)SD.usedBytes();
+    uint64_t fre = tot > used ? tot - used : 0;
+    char head[96];
+    snprintf(head, sizeof(head), "{\"ok\":true,\"free\":%llu,\"total\":%llu,\"files\":[",
+             (unsigned long long)fre, (unsigned long long)tot);
+    String j = head;
     File root = SD.open("/");
     File f = root.openNextFile();
     int n = 0;
-    while (f && n < 40) {
+    while (f && n < 100) {
       if (n) j += ",";
       j += "{\"n\":\"" + jsonEscape(String(f.name())) + "\",\"s\":" +
            String((uint32_t)f.size()) + ",\"d\":" +
@@ -1550,24 +1634,30 @@ void beginApi() {
       f = root.openNextFile();
       n++;
     }
+    // The loop stops at 100: report truncation instead of pretending it is all.
     if (f) f.close();
     root.close();
-    j += "]}";
+    j += "],\"more\":" + String(n >= 100 ? "true" : "false") + "}";
     server.send(200, "application/json", j);
   });
 
   server.on("/api/save", HTTP_GET, []() {
+    if (!pairOk()) return;
     bool ok = false;
     if (sdMount()) {
-      File f = SD.open("/cyd-log.txt", FILE_WRITE);
+      File f = SD.open("/cyd-log.txt", FILE_APPEND);
       if (f) {
-        f.printf("CYDRA field log\nfirmware %s\n\n-- credentials --\n",
-                 CYDRA_VERSION);
+        int count = 0;
         Preferences p;
         if (p.begin("cydsavedLogins", true)) {
-          f.print(p.getString("log", "(none)\n"));
+          String log = p.getString("log", "");
           p.end();
+          for (size_t i = 0; i < log.length(); i++)
+            if (log[i] == '\n') count++;
         }
+        f.printf("\n=== append %lu s ===\nfirmware %s\n"
+                 "credentials on file: %d entries (not written to SD)\n",
+                 (unsigned long)(millis() / 1000), CYDRA_VERSION, count);
         f.close();
         ok = true;
       }
@@ -1577,7 +1667,6 @@ void beginApi() {
 
 
   server.onNotFound([]() { server.send(404, "text/plain", "no"); });
-  server.begin();
 }
 
 }  // namespace
@@ -1615,7 +1704,9 @@ void control(UI &ui) {
   }
 
   gApOn = true;
+  gPairCode = String(1000 + (esp_random() % 9000));
   beginApi();
+  server.begin();   // every control() visit reopens the listener
 
   auto drawInfo = [&]() {
     t.fillScreen(C_BG);
@@ -1637,6 +1728,11 @@ void control(UI &ui) {
     t.drawString("http://192.168.4.1:8080", 12, 128, 2);
 
     t.setTextColor(C_MUTED, C_BG);
+    t.drawString("PAIR CODE", 12, 176, 1);
+    t.setTextColor(C_AMBER, C_BG);
+    t.drawString(gPairCode.c_str(), 12, 188, 3);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("dashboard asks once", 100, 194, 1);
     char lastS[40], lastP[40];
     if (wifi_tests::railNewest(lastS, sizeof(lastS), lastP, sizeof(lastP)) > 0) {
       char line[96], fit[96];

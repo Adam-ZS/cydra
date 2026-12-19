@@ -1,16 +1,18 @@
-# Cydra v0.3.10
+# Cydra v0.3.11
 
-Clone MAC fixed, auth flood fixed, beacons visible again.
+Audit hardening for the dashboard, SD logging and themes.
 
 ## Highlights
-- Twin MAC is set while the radio is off, before the AP starts: no more `_`
-  suffix fallback and deauth actually reaches the real AP's clients.
-- 32-byte SSIDs preserved (suffix trim only on failure).
-- Auth flood uses rawTx (was dead on the AP-only interface).
-- Assoc flag gates transmission directly; no broadcast mid-handshake.
-- Beacon spam dwells 120 ms per channel with a 1 ms loop delay.
-- Mode 1 sends one three-frame burst every 150 ms; unicast budget 8.
-- Docs and parity cleaned.
+- **PAIR CODE**: the WEB CTRL screen shows a 4-digit code; the dashboard asks
+  for it once and sends it as `?k=` (or `X-Pair`). All `/api/*` routes need it.
+- **Password check**: hotspot password must be 8-10 printable characters; the
+  endpoint accepts GET and POST and returns a clear error otherwise.
+- **Clear**: wipes saved credentials, visitors, hits and `/cyd-log.txt`.
+- **Save**: appends to `cyd-log.txt`, never overwrites, never writes passwords.
+- **SD info**: 64-bit free/total, first 100 files with a truncation flag.
+- **Themes/UI**: Pink (#3008 bg) and Dark Gray contrast raised, menu chevron
+  trail fixed, stored brightness floor 24, dashboard wraps on small screens.
+- **Parity**: personal and public builds share all portal/sniffer/flood code.
 
 ## Flashing
 - `dist/cydra-cyd28-full.bin` -> 0x0 (2.8" CYD)
