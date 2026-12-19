@@ -1,3 +1,12 @@
+## [0.3.13] - 2026-12-19
+
+### Fixed
+- Dashboard evil portal: `portalBegin()` no longer wraps `portal.begin()` in
+  the one-shot registration guard, so STOP then START listens again (C1).
+- WEB CTRL honours the header X (`ui.backTapped()`); Reaction exits via header
+  X on idle and result screens; Memory playback accepts BOOT while idle.
+- Removed stray header underline artifact; public tree parity re-verified.
+
 ## [0.3.12] - 2026-12-19
 
 ### Fixed

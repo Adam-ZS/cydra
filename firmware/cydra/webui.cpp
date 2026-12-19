@@ -848,9 +848,10 @@ void portalPage(bool bad, const char *err) {
 }
 
 void portalBegin() {
-  // WebServer::stop() does not drop handlers; register once per boot.
+  // WebServer::stop() does not drop handlers; register once per boot but
+  // always re-open the listening socket when the portal is started again.
   static bool begun = false;
-  if (begun) return;
+  if (!begun) {
   begun = true;
   portal.on("/", HTTP_GET, []() {
     noteVisitor();
@@ -919,6 +920,7 @@ void portalBegin() {
     noteVisitor();
     portalPage(false, "");
   });
+  }
   portal.begin();
 }
 
@@ -1784,6 +1786,7 @@ void control(UI &ui) {
 
   uint32_t lastDraw = 0;
   while (digitalRead(0) == HIGH) {
+    if (ui.backTapped()) break;
     server.handleClient();
     if (gPortalOn) portal.handleClient();
     tick();

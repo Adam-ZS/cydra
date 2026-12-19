@@ -8,7 +8,7 @@
 // from firmware/cydra/ into the TFT_eSPI library folder as User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.3.12"
+#define CYDRA_VERSION "0.3.13"
 #define CYD_LITE_VERSION CYDRA_VERSION
 
 // --- Touch controller (XPT2046) - bit-banged on its own pins ---------------

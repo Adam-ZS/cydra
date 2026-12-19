@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.12-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.13-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,12 +35,19 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.12
+## What's new in v0.3.13
 
-- **Portal reliability restored.** `EVIL TWIN` brings back the `TWIN SSID`
-  picker (SAME NAME / INVISIBLE / GUEST SUFFIX / CLONE BSSID) and the
-  `CLONE AUTH` choice when a key is known, defaulting to OPEN. The forced
-  same-BSSID clone and forced WPA2 clone from v0.3.6–v0.3.11 are gone.
+- **Portal listener re-arms after STOP.** The dashboard evil-portal server now
+  calls `begin()` again on every START, so a stopped portal can be started any
+  number of times without a reboot.
+- **Every header X exits.** The WEB CTRL screen now honours the header back
+  tap, and Reaction exits from its idle and result screens. Memory playback
+  also exits on BOOT while idle, not only while touched.
+- **Public tree parity and polish.** Public WEB CTRL, Reaction and Memory
+  match the personal build; the stray header underline artifact is gone.
+- **v0.3.12 recap**: `EVIL PORTAL` restores the `TWIN SSID` picker
+  (SAME NAME / INVISIBLE / GUEST SUFFIX / CLONE BSSID) and the `CLONE AUTH`
+  choice when a key is known, defaulting to OPEN.
 - **Dashboard auth hardened.** `/api/pass` is POST-only and requires the pair
   code; every failed gated request now answers `403 {"ok":false}` instead of
   hanging. Eight wrong codes lock pairing for 30 seconds.
@@ -65,7 +72,7 @@ firmware.
 | Area | Tools |
 | --- | --- |
 | **2.4 GHz survey** | Wi-Fi scan, probe request survey, channel utilization map, deauthentication monitor |
-| **2.4 GHz assessment** | Target Deauth, Deauth Flood, Beacon Spam, Captive Clone, Twin Broadcast, Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
+| **2.4 GHz assessment** | Deauth Flood (target unicast), Beacon Spam, Evil Portal (twin / broadcast / new SSID), Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
 | **Credential workflow** | Portal capture, Pass Test results, Saved Creds viewer, failed-key cache |
 | **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
 | **Look and feel** | 18 themes, live swatch preview, card and Flipper list layouts, scroll bars |
@@ -91,7 +98,7 @@ firmware.
 
 ### 2.4 GHz assessment
 
-- **Target Deauth**: selects an authorized AP, sniffs its channel, and
+- **Deauth Flood**: selects an authorized AP, sniffs its channel, and
   sends unicast deauthentication frames to associated clients. Use it to verify
   whether the AP enforces management-frame protection (802.11w) and whether
   clients reconnect as expected. The screen reports frames sent and clients
@@ -100,8 +107,8 @@ firmware.
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **Captive Clone** and **Twin Broadcast**: raise a twin AP and serve
-  the captive page. Three portal modes:
+- **Evil Portal** raises a twin AP (or a fresh SSID) and serves the captive
+  page. Three portal modes, followed by the `TWIN SSID` picker on twin modes:
   - `CAPTIVE CLONE` raises the twin AP and kicks clients of the real AP by
     unicast, falling back to a short broadcast burst only while nobody is
     joined.
@@ -115,7 +122,8 @@ firmware.
   - `INVISIBLE` hides the clone SSID while keeping the exact target name.
   - `GUEST SUFFIX` appends `_Guest` to the name.
   - `CLONE BSSID` tries to copy the target BSSID so the scan entry merges;
-    if the radio refuses the MAC write it falls back to a spaced SSID.
+    if the radio refuses the MAC write it falls back to its own BSSID with a
+    trailing `_` suffix.
   When a key for the target SSID is already stored (`SAVED CREDS` or
   `PASS TEST`), `CLONE AUTH` offers `OPEN AP` (default) or `WPA2 (key)`.
   The AP holds a short quiet window after opening and pauses kicks while a

@@ -1556,6 +1556,7 @@ void reaction(UI &ui) {
 
     int x = 0, y = 0;
     if (!ui.waitTap(x, y, true)) return;
+    if (ui.isBack(x, y)) return;
 
     uint32_t wait = 900 + (esp_random() % 2400);
     t.fillScreen(C_BG);
@@ -1621,6 +1622,7 @@ void reaction(UI &ui) {
     t.setTextDatum(TL_DATUM);
     ui.footer("TAP = AGAIN   BOOT = BACK");
     if (!ui.waitTap(x, y, true)) return;
+    if (ui.isBack(x, y)) return;
   }
 }
 
@@ -1677,8 +1679,8 @@ void memory(UI &ui) {
         int bx, by;
         if (ui.touch().read(bx, by)) {
           if (ui.isBack(bx, by)) return;
-          if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
         }
+        if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
         int k = seq[i];
         t.fillRoundRect(px[k], py[k], pw, ph, 8, padCol[k]);
         delay(len > 8 ? 190 : 300);

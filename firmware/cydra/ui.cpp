@@ -96,7 +96,6 @@ void UI::header(const char *title, bool back) {
       _tft.fillRoundRect(7, 4, 32, 24, 5, C_PANEL);
       _tft.drawRoundRect(7, 4, 32, 24, 5, C_GREEN_DIM);
     }
-    _tft.drawFastHLine(14, 27, 18, C_PANEL2);
     int cx = 23, cy = 16;
     for (int d = 0; d < 2; d++) {
       _tft.drawLine(cx - 7 + d, cy - 7, cx + 7 + d, cy + 7, C_AMBER);
