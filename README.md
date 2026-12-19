@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.11-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.12-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,24 +35,30 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.11
+## What's new in v0.3.12
 
-- **Dashboard pairing.** The web dashboard now requires the 4-digit code
-  shown on the CYD (`PAIR CODE` on the WEB CTRL screen). Every `/api/*`
-  control and data route is gated; the page asks once and remembers it.
-- **Stricter hotspot password.** 8–10 printable characters, checked on both
-  GET and POST; the dashboard rejects invalid input with a clear message.
-- **Clear actually clears.** Clearing credentials also resets the visitor
-  list and hit counter and removes `cyd-log.txt` from the SD card.
-- **Save never overwrites.** `/api/save` appends a session header to
-  `cyd-log.txt` and writes only a credential count, never the passwords.
-- **Honest SD report.** Free/total sizes are 64-bit (`%llu`), and cards with
-  more than 100 files report truncation instead of silently hiding entries.
-- **Touch and layout polish.** Menu chevrons erase cleanly on panel rows, the
-  stored brightness has a visible floor, Pink and Dark Gray themes have higher
-  text contrast, and the dashboard wraps on narrow screens.
-- **Parity.** Personal and public builds carry the same portal, sniffer,
-  capture and flood code; branding, NVS names and the boot reel differ.
+- **Portal reliability restored.** `EVIL TWIN` brings back the `TWIN SSID`
+  picker (SAME NAME / INVISIBLE / GUEST SUFFIX / CLONE BSSID) and the
+  `CLONE AUTH` choice when a key is known, defaulting to OPEN. The forced
+  same-BSSID clone and forced WPA2 clone from v0.3.6–v0.3.11 are gone.
+- **Dashboard auth hardened.** `/api/pass` is POST-only and requires the pair
+  code; every failed gated request now answers `403 {"ok":false}` instead of
+  hanging. Eight wrong codes lock pairing for 30 seconds.
+- **Device WEB PASS fixed.** The on-device password screen accepts only 8–10
+  printable characters, does not pad short keys, and masks the password on
+  screen.
+- **Independent audit fixes.** Snake no longer duplicates its tail cell on
+  growth, Reaction times out after 5 seconds, Memory lets BOOT exit during
+  input, the BLE keyboard TEST button redraws with link status, the SD text
+  viewer trims lines from the correct offset, and clearing credentials also
+  wipes the in-RAM capture rail.
+- **Portal routing.** Captive handler set is registered once per boot; WPS
+  SSID extraction is bounds-checked; SSID trimming is UTF-8 safe; HTML
+  escaping covers single quotes; public and personal parity restored for
+  failed scans, SD SPI and scan tap text.
+- **Docs corrected.** Removed the dead Home Art row and files, matched the
+  20 px snake swipe threshold and the boot-splash calibration hold, and
+  documented only what the code actually does.
 
 ## Feature matrix
 
@@ -68,7 +74,6 @@ firmware.
 | **Storage** | SD browser, field log |
 | **Arcade** | Snake, Orbit, Matrix, Pong, Reaction, Memory |
 | **Keyboard** | BLE HID keyboard with an on-screen QWERTY; pairs as `CYDRA KEYS` |
-| **Home screen** | HUI1 art packs from SD, animated, 24 frames |
 
 ## Tools in detail
 
@@ -97,31 +102,27 @@ firmware.
   beacon environment.
 - **Captive Clone** and **Twin Broadcast**: raise a twin AP and serve
   the captive page. Three portal modes:
-  - `CAPTIVE CLONE` adopts the target BSSID so the clone and the real AP
-    merge into one scan entry. It learns the AP's clients and kicks them by
-    unicast; broadcast is only a short bootstrap fallback before the first
-    client is learned, and every MAC already associated to the clone is
-    excluded.
-  - `TWIN BROADCAST` adopts the same BSSID but kicks with one three-frame
-    broadcast burst every 150 ms, for clients that ignore unicast. The quiet windows
-    still protect a guest that has already joined.
+  - `CAPTIVE CLONE` raises the twin AP and kicks clients of the real AP by
+    unicast, falling back to a short broadcast burst only while nobody is
+    joined.
+  - `TWIN BROADCAST` uses the same twin AP with a three-frame broadcast kick
+    every 150 ms while no guest is joined.
   - `NEW SSID + PAGE` raises an unrelated SSID with a choice of provider
     login pages and sends no deauth.
-  If the target SSID already has a key in the local log, the clone is raised
-  as WPA2 with that key automatically. That is the only combination iOS,
-  Android and Windows all rejoin without a security-profile collision. Without
-  a stored key the clone is open.
-  Submitted credentials are recorded for the engagement. The screen shows the
-  visitor count, the last submitted password, and the most recent client's
-  IP and OS. Join reliability is handled in three layers: six seconds of
-  radio silence after the AP comes up, a four-second ceasefire every time an
-  association or authentication frame aimed at the clone is sniffed, and a
-  thirty-second back-off if a device joins and drops three times in a row.
-  Clients already associated to the clone are excluded from every unicast kick;
-broadcasts are suppressed while a guest is joined. Captured keys stay on the operator side: the device keeps a live
-  four-row rail for the current session only, and the phone dashboard lists
-  them under Saved Credentials. Victim-facing portal pages never display
-  captured keys.
+  Both twin modes then offer `TWIN SSID`:
+  - `SAME NAME` (default) uses its own BSSID and adds a trailing space to
+    the SSID, so phones holding the real profile can still join the clone.
+  - `INVISIBLE` hides the clone SSID while keeping the exact target name.
+  - `GUEST SUFFIX` appends `_Guest` to the name.
+  - `CLONE BSSID` tries to copy the target BSSID so the scan entry merges;
+    if the radio refuses the MAC write it falls back to a spaced SSID.
+  When a key for the target SSID is already stored (`SAVED CREDS` or
+  `PASS TEST`), `CLONE AUTH` offers `OPEN AP` (default) or `WPA2 (key)`.
+  The AP holds a short quiet window after opening and pauses kicks while a
+  guest is connected. Captured keys stay on the operator side: the device
+  keeps a live four-row rail for the current session only, and the phone
+  dashboard lists them under Saved Credentials. Victim-facing portal pages
+  never display captured keys.
 - **Pass Test**: tries five common keys
   against every visible AP:
   - `12345678`
@@ -164,17 +165,20 @@ broadcasts are suppressed while a guest is joined. Captured keys stay on the ope
   brightness, password, reboot.
 - Default hotspot password is `cydra123`. Change it from `SYSTEM → WEB PASS`
   before use around other people; the new password must be 8–10 printable
-  characters and takes effect after a reboot.
+  characters and takes effect after a reboot. The on-device `SYSTEM → WEB PASS`
+  screen enforces the same rule and masks the saved password.
 - The dashboard asks for the 4-digit **PAIR CODE** shown on the CYD's `WEB CTRL`
-  screen the first time. Every `/api/*` route except `/api/pair` requires it.
-  The code is regenerated each time `WEB CTRL` is opened.
+  screen the first time. Every `/api/*` route except `/api/pair` requires it;
+  missing or wrong codes return `403 {"ok":false}`, and repeated wrong codes
+  lock pairing for 30 seconds. The code is regenerated each time `WEB CTRL`
+  is opened.
 - The dashboard stays available across the portal's soft-AP switch; rejoin the
   cloned SSID and reopen the panel.
 
 ### Touch and display
 
 - **Calibration wizard**: corner targets plus a fast tap battery. The result is
-  stored in NVS and survives a reflash. Hold BOOT at power-on to force it.
+  stored in NVS and survives a reflash. Hold BOOT through the boot splash to force it.
 - **Live touch read**: raw and mapped coordinates for validating the panel,
   finding dead zones, or checking edge drift.
 - **Smoothed drag**: reads are bridged through the panel's IRQ line for 80 ms
@@ -311,9 +315,9 @@ bootloader and partition table, so back up anything stored on the board first.
 | Tap a menu row | Open a tool |
 | Tap the header X | Back one level |
 | BOOT button | Back / skip / exit |
-| Hold BOOT at power-on | Force touch calibration |
+| Hold BOOT through the boot splash | Force touch calibration |
 | Swipe on a list | Drag-scroll, one row per row travelled |
-| Swipe in Snake | Turn the snake as soon as the finger moves 16 px |
+| Swipe in Snake | Turn the snake as soon as the finger moves 20 px |
 
 Menus paint an amber frame on touch-down, a second frame on commit, and wait for
 the finger to lift before returning, so a slow tap never opens two screens.

@@ -1,3 +1,22 @@
+## [0.3.12] - 2026-12-19
+
+### Fixed
+- Evil twin portal: TWIN SSID picker restored (SAME NAME, INVISIBLE, GUEST
+  SUFFIX, CLONE BSSID) and CLONE AUTH open-first prompt; removed forced
+  same-BSSID and forced WPA2 clone regressions.
+- `/api/pass` requires pairing and is POST-only; gated API routes return
+  403 JSON; pairing throttles after 8 wrong codes.
+- Device WEB PASS validates 8-10 printable chars, no padding, masked output.
+- Snake growth keeps the old tail cell; Reaction times out after 5 s; Memory
+  accepts BOOT during input; BLE TEST redraws with status and link refresh;
+  SD viewer trims lines from the correct offset; credential clear wipes rail.
+- Portal handler set registered once per boot; WPS SSID bounds in public;
+  UTF-8-safe SSID trimming; single-quote HTML escape; failed scan resets
+  pending flag; dedicated SD SPI; brightness clamped on save/runtime; chevron
+  erase width covers full chevron travel; Pong score labels; scan intro text.
+- Removed dead homart files; README/RELEASE_NOTES corrected (20 px snake
+  swipe, boot splash calibration hold, no Home Art claim, pairing 403).
+
 ## [0.3.11] - 2026-12-19
 
 ### Security

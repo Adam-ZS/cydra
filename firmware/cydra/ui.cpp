@@ -1,6 +1,5 @@
 #include "ui.h"
 #include "theme.h"
-#include "homart.h"
 #include <ctype.h>
 #include <Preferences.h>
 
@@ -188,6 +187,8 @@ bool UI::intro(const char *title, const char *body) {
 }
 
 void UI::setBrightness(uint8_t level) {
+  // A live write of 0 blanks the panel instantly and used to persist.
+  if (level < 24) level = 24;
   _brightness = level;
 #ifdef TFT_BL
   ledcWrite(7, level);
@@ -195,7 +196,10 @@ void UI::setBrightness(uint8_t level) {
 }
 
 void UI::backlightOff() {
-  setBrightness(0);
+  _brightness = 0;
+#ifdef TFT_BL
+  ledcWrite(7, 0);
+#endif
 }
 
 void UI::drawPenguin(int x, int y, int s) {
@@ -872,7 +876,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
           // it keeps the eye moving down a screen that would otherwise sit dead.
           for (int i = 0; i < visible && first + i < count; i++) {
             int ry = MENU_TOP + i * MENU_ROW_H;
-            _tft.fillRect(W - 66, ry + 6, 18, 28, C_PANEL);
+            _tft.fillRect(W - 66, ry + 6, 20, 28, C_PANEL);
             int off = phase == 0 ? 0 : (phase == 1 ? 3 : 5);
             drawChevron(W - 64 + off, ry + 16,
                         phase == 2 ? C_AMBER : C_GREEN);
@@ -1225,7 +1229,7 @@ void UI::splash() {
   termText("> READY", 12, y + 2, 2, C_AMBER, C_BG, TL_DATUM);
 
   _tft.setTextColor(C_MUTED, C_BG);
-  _tft.drawString("hold BOOT 3s after boot: touch cal", 12, H - 11, 1);
+  _tft.drawString("hold BOOT through splash: touch cal", 12, H - 11, 1);
   _tft.setTextColor(C_GREEN_DIM, C_BG);
   _tft.drawRightString("v" CYDRA_VERSION, _tft.width() - 10, H - 11, 1);
 

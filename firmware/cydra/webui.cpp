@@ -116,8 +116,9 @@ bool sdMount() {
   if (gSdTried && millis() - gSdTriedAt < 1500) return false;
   gSdTried = true;
   gSdTriedAt = millis();
-  SPI.begin(18, 19, 23, 5);
-  gSdOk = SD.begin(5, SPI, 4000);
+  static SPIClass sdSPI(VSPI);
+  sdSPI.begin(18, 19, 23, 5);
+  gSdOk = SD.begin(5, sdSPI, 4000);
   if (!gSdOk) SD.end();
   return gSdOk;
 }
@@ -583,7 +584,8 @@ void wpsStore(const uint8_t *f, int len, int8_t rssi, uint8_t ch) {
       if (len > 38 && f[36] == 0) {
         nl = f[37];
         if (nl > 32) nl = 32;
-        memcpy(w.ssid, f + 38, nl);
+        if (38 + nl > len) nl = 0;
+        if (nl > 0) memcpy(w.ssid, f + 38, nl);
       }
       w.ssid[nl] = 0;
       if (nl == 0) snprintf(w.ssid, sizeof(w.ssid), "(hidden)");
@@ -846,6 +848,10 @@ void portalPage(bool bad, const char *err) {
 }
 
 void portalBegin() {
+  // WebServer::stop() does not drop handlers; register once per boot.
+  static bool begun = false;
+  if (begun) return;
+  begun = true;
   portal.on("/", HTTP_GET, []() {
     noteVisitor();
     portalPage(false, "");
@@ -916,16 +922,24 @@ void portalBegin() {
   portal.begin();
 }
 
+static void utf8Pop(String &s) {
+  int n = s.length();
+  if (n <= 0) return;
+  int k = n - 1;
+  while (k > 0 && (((uint8_t)s[k]) & 0xC0) == 0x80) k--;
+  s.remove(k);
+}
+
 bool portalStart(int idx, int twin) {
   if (gPortalOn) return true;
   if (idx < 0 || idx >= gScanCount) return false;
   String ssid = gScan[idx].ssid;
   if (ssid == "(hidden)") return false;
   if (twin == 1) {
-    if (ssid.length() > 29) ssid = ssid.substring(0, 29);
+    while (ssid.length() > 29) utf8Pop(ssid);
     ssid += "\u200B";
   } else if (twin == 2) {
-    if (ssid.length() > 26) ssid = ssid.substring(0, 26);
+    while (ssid.length() > 26) utf8Pop(ssid);
     ssid += "_Guest";
   }
   // softAP truncates at 32 bytes; keep the suffix intact.
@@ -1296,10 +1310,24 @@ setInterval(poll,1200);poll();(async()=>{const a=await j('/api/wps?list=1');wpsL
 // The AP being up is not authorisation: anyone in radio range can reach the
 // dashboard, so control and private data need the code shown on the panel.
 bool pairOk() {
+  static uint8_t fails = 0;
+  static uint32_t lockedUntil = 0;
   if (gPairCode.length() == 0) return false;
+  if (millis() < lockedUntil) return false;
   String k = server.arg("k");
   if (k.length() == 0) k = server.header("X-Pair");
-  return k == gPairCode;
+  if (k.length() && k == gPairCode) {
+    fails = 0;
+    return true;
+  }
+  if (k.length()) {
+    // Slow down guessing: a 4-digit code is only 9000 values.
+    if (++fails >= 8) {
+      fails = 0;
+      lockedUntil = millis() + 30000;
+    }
+  }
+  return false;
 }
 
 void beginApi() {
@@ -1314,12 +1342,13 @@ void beginApi() {
   });
 
   server.on("/api/pair", HTTP_GET, []() {
-    server.send(pairOk() ? 200 : 403, "application/json",
-                pairOk() ? "{\"ok\":true}" : "{\"ok\":false}");
+    bool ok = pairOk();
+    server.send(ok ? 200 : 403, "application/json",
+                ok ? "{\"ok\":true}" : "{\"ok\":false}");
   });
 
   server.on("/api/status", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     String j = "{";
     const char *mode = gPortalOn ? "portal"
                        : gMode == M_DEAUTH_ALL ? "deauth-all"
@@ -1372,7 +1401,7 @@ void beginApi() {
   });
 
   server.on("/api/scan", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (server.hasArg("start")) {
       if (gMode != M_IDLE) stopAll();
       if (!gScanPending) {
@@ -1394,7 +1423,7 @@ void beginApi() {
   });
 
   server.on("/api/deauth", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (server.hasArg("all")) {
       gMode = M_DEAUTH_ALL;
       gTargetSsid[0] = 0;
@@ -1417,7 +1446,7 @@ void beginApi() {
   });
 
   server.on("/api/beacon", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     bool on = server.arg("on") == "1";
     if (on) {
       stopAll();
@@ -1433,7 +1462,7 @@ void beginApi() {
   });
 
   server.on("/api/auth", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     stopAll();
     WiFi.mode(WIFI_AP);
     gMode = M_AUTH;
@@ -1442,7 +1471,7 @@ void beginApi() {
   });
 
   server.on("/api/probeload", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     stopAll();
     WiFi.mode(WIFI_AP);
     gMode = M_PROBE_LOAD;
@@ -1451,7 +1480,7 @@ void beginApi() {
   });
 
   server.on("/api/recon", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     String m = server.arg("m");
     if (m == "probe") reconStart(M_RECON_PROBE);
     else if (m == "chan") reconStart(M_RECON_CHAN);
@@ -1461,7 +1490,7 @@ void beginApi() {
   });
 
   server.on("/api/stop", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (gPortalOn) portalStop();
     stopAll();
     gMsg = "stopped";
@@ -1469,7 +1498,7 @@ void beginApi() {
   });
 
   server.on("/api/portal", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     bool on = server.arg("on") == "1";
     bool ok = true;
     if (on) {
@@ -1483,14 +1512,14 @@ void beginApi() {
   });
 
   server.on("/api/passtest", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (server.arg("clear") == "1") ptReset();
     else ptStart();
     server.send(200, "application/json", "{\"ok\":true}");
   });
 
   server.on("/api/wps", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (server.hasArg("scan")) {
       wpsScanBegin();
       server.send(200, "application/json", "{\"ok\":true}");
@@ -1514,7 +1543,7 @@ void beginApi() {
   });
 
   server.on("/api/savedLogins", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (server.arg("clear") == "1") {
       Preferences p;
       bool cleared = false;
@@ -1524,6 +1553,7 @@ void beginApi() {
       }
       gVisitorCount = 0;
       gPortalHits = 0;
+      wifi_tests::railClear();
       if (sdMount()) SD.remove("/cyd-log.txt");
       server.send(200, "application/json",
                   cleared ? "{\"ok\":true,\"cleared\":true}"
@@ -1554,13 +1584,14 @@ void beginApi() {
   });
 
   server.on("/api/bright", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     int v = server.arg("v").toInt();
     if (v < 0) v = 0;
     if (v > 255) v = 255;
     if (gUi) gUi->setBrightness((uint8_t)v);
     Preferences p;
     if (p.begin("cydset", false)) {
+      if (v < 24) v = 24;
       p.putUChar("bright", (uint8_t)v);
       p.end();
     }
@@ -1568,6 +1599,10 @@ void beginApi() {
   });
 
   auto setHotspotPass = []() {
+    if (!pairOk()) {
+      server.send(403, "application/json", "{\"ok\":false}");
+      return;
+    }
     String v = server.hasArg("plain") ? server.arg("plain") : server.arg("v");
     v.trim();
     bool good = v.length() >= 8 && v.length() <= 10;
@@ -1589,18 +1624,17 @@ void beginApi() {
     }
     server.send(200, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
   };
-  server.on("/api/pass", HTTP_GET, setHotspotPass);
   server.on("/api/pass", HTTP_POST, setHotspotPass);
 
   server.on("/api/reboot", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     server.send(200, "application/json", "{\"ok\":true}");
     delay(250);
     ESP.restart();
   });
 
   server.on("/api/fun", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     String m = server.arg("m");
     if (m == "globe") gFx = 1;
     else if (m == "radar") gFx = 2;
@@ -1611,7 +1645,7 @@ void beginApi() {
   });
 
   server.on("/api/sd", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     if (!sdMount()) {
       server.send(200, "application/json", "{\"ok\":false,\"free\":0,\"total\":0,\"files\":[]}");
       return;
@@ -1642,7 +1676,7 @@ void beginApi() {
   });
 
   server.on("/api/save", HTTP_GET, []() {
-    if (!pairOk()) return;
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     bool ok = false;
     if (sdMount()) {
       File f = SD.open("/cyd-log.txt", FILE_APPEND);

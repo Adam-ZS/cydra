@@ -1755,6 +1755,14 @@ int railNewest(char *ssid, size_t sl, char *pass, size_t pl) {
   return gRailCount;
 }
 
+void railClear() {
+  for (int i = 0; i < 4; i++) {
+    gRailSsid[i] = "";
+    gRailPass[i] = "";
+  }
+  gRailCount = 0;
+}
+
 void railPush(const char *ssid, const char *pass) {
   for (int i = 3; i > 0; --i) {
     gRailSsid[i] = gRailSsid[i - 1];
@@ -1867,23 +1875,55 @@ void portalTest(UI &ui) {
   bool hideClone = false;
   bool bssidFail = false;
   if (mode != 2) {
-    // Reserve one byte when a suffix will be appended: softAP rejects a
-    // 33-byte SSID, and a silent truncation mid-UTF-8 is worse than a short
-    // name. The suffix is added below, so the limit depends on it.
-    size_t n = utf8Trim(apSsid.c_str(), 32);
-    apSsid = apSsid.substring(0, n);
-    // Both twin modes adopt the target BSSID so the original entry collapses
-    // into one row in the phone's scan list. Broadcast kicks fire only while
-    // the clone has no guests, and unicast skips every MAC in our own
-    // association list, so a shared BSSID no longer evicts our own phone.
-    cloneBssid = (mode <= 1 && haveTarget);
-    shownSsid = apSsid;
+    static const char *twinNames[] = {"SAME NAME", "INVISIBLE", "GUEST SUFFIX",
+                                      "CLONE BSSID"};
+    int twin = ui.menu("TWIN SSID", twinNames, 4, true);
+    if (twin < 0) {
+      WiFi.mode(WIFI_OFF);
+      return;
+    }
+    if (twin == 3) {
+      size_t n = utf8Trim(apSsid.c_str(), 32);
+      apSsid = apSsid.substring(0, n);
+      shownSsid = apSsid;
+      cloneBssid = true;
+    } else if (twin == 1) {
+      // Hidden AP: the name is not broadcast, yet a phone with the profile
+      // still joins it. The name must stay exact - a hidden network with a
+      // suffix is a different profile and never matches.
+      size_t n = utf8Trim(apSsid.c_str(), 32);
+      apSsid = apSsid.substring(0, n);
+      shownSsid = apSsid;
+      hideClone = true;
+    } else if (twin == 0) {
+      // Separate BSSID plus a trailing space: a distinct profile for phones
+      // that have the real WPA2 network saved, so the open clone can actually
+      // be joined instead of fighting the saved key. Same visible name.
+      size_t n = utf8Trim(apSsid.c_str(), 30);
+      apSsid = apSsid.substring(0, n);
+      shownSsid = apSsid;
+      apSsid += " ";
+    } else {
+      size_t n = utf8Trim(apSsid.c_str(), 26);
+      apSsid = apSsid.substring(0, n);
+      apSsid += "_Guest";
+      shownSsid = apSsid;
+    }
   }
-
   String apPass;
   if (mode != 2 && haveTarget) {
     String known = knownKeyFor(target.ssid);
-    if (known.length() >= 8) apPass = known;
+    if (known.length() >= 8) {
+      // A stored key may be stale or mistyped; open is the safe default.
+      String opts[2] = {String("OPEN AP"), String("WPA2 (") + known + ")"};
+      const char *lbl[2] = {opts[0].c_str(), opts[1].c_str()};
+      int sec = ui.menu("CLONE AUTH", lbl, 2, true);
+      if (sec < 0) {
+        WiFi.mode(WIFI_OFF);
+        return;
+      }
+      if (sec == 1) apPass = known;
+    }
   }
 
   static const char *provNames[] = {

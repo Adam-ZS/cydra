@@ -40,7 +40,7 @@ static void wifiMenu() {
       "Touchscreen calibration.\nTap each cross exactly at its centre, then complete the fast tap battery.\nThe result is stored in NVS and survives a reflash.",
       "Live raw and mapped touch values.\nUse it to validate the panel and find dead zones or edge drift.\nBACK and QUIT return to this menu, BOOT always exits.",
       "Join an ordinary 2.4 GHz access point for connectivity checks.\nOpen or WPA2, then show the DHCP lease.",
-      "Passive 2.4 GHz survey.\nLists SSID, channel, RSSI, encryption and hidden networks.\nTap a row for details, BOOT exits.",
+      "Passive 2.4 GHz survey.\nLists SSID, channel, RSSI, encryption and hidden networks.\nTap = rescan, BOOT exits.",
       "Target deauth.\nSniffs the target channel, then sends unicast deauthentication frames to associated clients.\nUse it to verify management-frame protection on an authorized AP.",
       "Beacon spam.\nGenerates beacon frames with randomized BSSIDs and common SSIDs, hopping channels 1 to 13.\nUse it to assess scanner and client behavior under load.",
       "Evil portal assessment.\nPresents a twin SSID, optionally disassociates clients from the authorized AP, and serves a local captive page.\nSubmitted credentials are recorded for the engagement.\nEVILPORTAL + DEAUTH = portal with target disassociation, DEAUTH + CLONE = clone and disassociate, NEW SSID = branded page.",
@@ -165,7 +165,7 @@ static void systemMenu() {
       "Repaint the whole UI.\nEighteen palettes, live preview, saved to NVS.\nHeaders, buttons, rails and text all follow the pick.",
       "Panel backlight from dim to full.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
-      "Changes the dashboard hotspot password.\nType 1 to 8 characters; shorter ones are padded to the WPA2 minimum of 8.",
+      "Changes the dashboard hotspot password.\n8 to 10 printable characters, no spaces.",
       "Stops the radios and powers down. BOOT wakes it.",
       "Restarts the firmware.",
   };
@@ -237,7 +237,7 @@ static void systemMenu() {
             ui.setBrightness(level);
             Preferences p;
             p.begin("cydset", false);
-            p.putUChar("bright", level);
+            p.putUChar("bright", level < 24 ? 24 : level);
             p.end();
           }
         }
@@ -247,22 +247,37 @@ static void systemMenu() {
         webui::control(ui);
         break;
       case 5: {
-        char np[9] = "";
-        if (ui.textInput("AP PASSWORD", np, sizeof(np)) && strlen(np)) {
-          for (size_t i = strlen(np); i < 8; i++) np[i] = '0';
-          np[8] = 0;
-          Preferences pw;
-          if (pw.begin("cydweb", false)) {
-            pw.putString("pass", np);
-            pw.end();
+        char np[13] = "";
+        if (ui.textInput("AP PASSWORD", np, sizeof(np))) {
+          size_t n = strlen(np);
+          bool ok = (n >= 8 && n <= 10);
+          for (size_t i = 0; i < n; i++)
+            if (np[i] < 0x21 || np[i] > 0x7e) ok = false;
+          if (ok) {
+            Preferences pw;
+            if (pw.begin("cydweb", false)) {
+              pw.putString("pass", np);
+              pw.end();
+            }
           }
           ui.tft().fillScreen(C_BG);
           ui.header("WEB PASS", true);
           ui.tft().setTextDatum(TL_DATUM);
-          ui.tft().setTextColor(C_GOOD, C_BG);
-          ui.tft().drawString("password saved", 12, 60, 2);
-          ui.tft().setTextColor(C_TEXT, C_BG);
-          ui.tft().drawString(np, 12, 88, 3);
+          if (ok) {
+            ui.tft().setTextColor(C_GOOD, C_BG);
+            ui.tft().drawString("password saved", 12, 60, 2);
+            ui.tft().setTextColor(C_TEXT, C_BG);
+            char mask[14];
+            memset(mask, '*', 11);
+            mask[11] = 0;
+            ui.tft().drawString(mask, 12, 88, 3);
+          } else {
+            ui.tft().setTextColor(C_BAD, C_BG);
+            ui.tft().drawString("rejected", 12, 60, 2);
+            ui.tft().setTextColor(C_TEXT, C_BG);
+            ui.tft().drawString("need 8-10 chars", 12, 88, 2);
+            ui.tft().drawString("no spaces", 12, 112, 2);
+          }
           ui.footer("TAP = BACK");
           int px, py;
           ui.waitTap(px, py, true);

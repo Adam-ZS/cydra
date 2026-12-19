@@ -30,5 +30,6 @@ void deauthIds(UI &ui);
 void savedLogins(UI &ui);
 // Push one recorded pair onto the live four-row rail (shared with webui).
 void railPush(const char *ssid, const char *pass);
+void railClear();
 int railNewest(char *ssid, size_t sl, char *pass, size_t pl);
 }

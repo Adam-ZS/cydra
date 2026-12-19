@@ -6,7 +6,6 @@
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <SD.h>
-#include "homart.h"
 #include <SPI.h>
 #include <esp_chip_info.h>
 #include <esp_system.h>
@@ -615,6 +614,7 @@ void snake(UI &ui) {
       if (sx[i] == nx && sy[i] == ny) hit = true;
     if (hit) break;
     if (!ate) put(sx[len - 1], sy[len - 1], C_BG);
+    uint8_t tailX = sx[len - 1], tailY = sy[len - 1];
     for (int i = len - 1; i > 0; i--) {
       sx[i] = sx[i - 1];
       sy[i] = sy[i - 1];
@@ -627,8 +627,8 @@ void snake(UI &ui) {
 
     if (ate) {
       if (len < 95) {
-        sx[len] = sx[len - 1];
-        sy[len] = sy[len - 1];
+        sx[len] = tailX;
+        sy[len] = tailY;
         len++;
       }
       score += 10;
@@ -957,9 +957,10 @@ void sdFiles(UI &ui) {
     if (drop > 0) {
       memmove(offs, offs + drop, 260 * sizeof(uint16_t));
       lines = 260;
-      n -= offs[0];
-      memmove(buf, buf + offs[0], n);
-      for (int i = 0; i < lines; i++) offs[i] -= offs[0];
+      uint16_t base = offs[0];
+      n -= base;
+      memmove(buf, buf + base, n);
+      for (int i = 0; i < lines; i++) offs[i] -= base;
       buf[n] = 0;
     }
     int vp = 0;
@@ -1202,6 +1203,13 @@ void bleKeyboard(UI &ui) {
   t.fillScreen(C_BG);
   ui.header("BLE KEYS", true);
 
+  auto testBtn = [&]() {
+    t.drawRect(W - 66, 38, 56, 22, C_AMBER);
+    t.setTextDatum(MC_DATUM);
+    t.setTextColor(C_AMBER, C_BG);
+    t.drawString("TEST", W - 38, 49, 1);
+    t.setTextDatum(TL_DATUM);
+  };
   auto status = [&]() {
     t.fillRect(0, 36, W, 26, C_BG);
     t.setTextDatum(TL_DATUM);
@@ -1227,6 +1235,7 @@ void bleKeyboard(UI &ui) {
       t.setTextColor(C_MUTED, C_BG);
       t.drawString("add it in phone bluetooth", 10, 58, 1);
     }
+    testBtn();
   };
 
   auto keys = [&]() {
@@ -1260,11 +1269,6 @@ void bleKeyboard(UI &ui) {
   keys();
   // One-tap sanity check: types "test" so a host can be verified without
   // hunting for letters.
-  t.drawRect(W - 66, 38, 56, 22, C_AMBER);
-  t.setTextDatum(MC_DATUM);
-  t.setTextColor(C_AMBER, C_BG);
-  t.drawString("TEST", W - 38, 49, 1);
-  t.setTextDatum(TL_DATUM);
   ui.footer("TAP = TYPE    BOOT = EXIT");
 
   int lastX = -1, lastY = -1;
@@ -1273,6 +1277,13 @@ void bleKeyboard(UI &ui) {
     if (digitalRead(0) == LOW) {
       while (digitalRead(0) == LOW) delay(10);
       break;
+    }
+    {
+      static bool ls = false, lc = false;
+      if (ls != gBleLinked || lc != gBleConn) {
+        ls = gBleLinked; lc = gBleConn;
+        status();
+      }
     }
     int x = 0, y = 0;
     bool down = ui.touch().read(x, y);
@@ -1416,8 +1427,13 @@ void pong(UI &ui) {
     t.setTextDatum(TC_DATUM);
     t.setTextColor(C_GREEN, C_BG);
     char b[24];
-    snprintf(b, sizeof(b), "%d      %d", me, ai);
+    snprintf(b, sizeof(b), "%d  :  %d", me, ai);
     t.drawString(b, W / 2, HEADER_H, 2);
+    t.setTextColor(C_MUTED, C_BG);
+    t.setTextDatum(TL_DATUM);
+    t.drawString("YOU", 8, HEADER_H, 1);
+    t.setTextDatum(TR_DATUM);
+    t.drawString("CPU", W - 8, HEADER_H, 1);
     t.setTextDatum(TL_DATUM);
   };
 
@@ -1561,6 +1577,7 @@ void reaction(UI &ui) {
     }
 
     uint32_t at = millis();
+    bool slow = false;
     if (!early) {
       t.fillScreen(C_GOOD);
       t.setTextDatum(TC_DATUM);
@@ -1569,19 +1586,20 @@ void reaction(UI &ui) {
       at = millis();   // start timing once the prompt is actually on screen
       while (!ui.touch().pressed()) {
         if (digitalRead(0) == LOW) { while (digitalRead(0) == LOW) delay(10); return; }
+        if (millis() - at > 5000) { slow = true; break; }
         delay(1);
       }
-      at = millis() - at;
-      ui.waitRelease(400);
+      if (!slow) { at = millis() - at; ui.waitRelease(400); }
+      if (slow && ui.touch().pressed()) ui.waitRelease(200);
     }
 
     t.fillScreen(C_BG);
     ui.header("REACTION", true);
     t.setTextDatum(TC_DATUM);
     char b[40];
-    if (early) {
+    if (early || slow) {
       t.setTextColor(C_BAD, C_BG);
-      t.drawString("TOO EARLY", W / 2, 80, 2);
+      t.drawString(early ? "TOO EARLY" : "TOO SLOW", W / 2, 80, 2);
       t.setTextColor(C_MUTED, C_BG);
       t.drawString("tap to retry", W / 2, 116, 1);
     } else {
@@ -1676,7 +1694,7 @@ void memory(UI &ui) {
 
       for (uint8_t step = 0; step < len && !dead; step++) {
         int x = 0, y = 0;
-        if (!ui.waitTap(x, y, false)) return;
+        if (!ui.waitTap(x, y, true)) return;
         if (x < 48 && y < HEADER_H) return;
         int hit = -1;
         for (int i = 0; i < 4; i++) {
