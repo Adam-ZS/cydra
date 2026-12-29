@@ -561,7 +561,8 @@ void snake(UI &ui) {
 
   uint32_t last = millis();
   uint32_t lastTurn = 0;
-  bool wasDown = false;
+  int upFrames = 0;
+  bool haveBase = false;
   int px = 0, py = 0;
 
   for (;;) {
@@ -573,26 +574,32 @@ void snake(UI &ui) {
     int tx = 0, ty = 0;
     bool down = ui.touch().readSmooth(tx, ty);
     if (down) {
+      upFrames = 0;
       if (ui.isBack(tx, ty)) return;
-      if (!wasDown) {
+      if (!haveBase) {
+        haveBase = true;
         px = tx;
         py = ty;
       }
       int ddx = tx - px, ddy = ty - py;
       int ax = abs(ddx), ay = abs(ddy);
-      if ((ax > 20 || ay > 20) && (uint32_t)(millis() - lastTurn) > 110) {
-        if (ax > ay && ax * 10 > ay * 14) {
+      // Flick-friendly steering: 14 px travel with a 1.15x dominant axis
+      // turns short swipes immediately, a 90 ms cooldown stops one long drag
+      // turning twice, and the baseline only resets after 3 empty samples.
+      if ((ax >= 14 || ay >= 14) && (uint32_t)(millis() - lastTurn) > 90) {
+        if (ax >= ay && ax * 100 >= ay * 115) {
           int nd = ddx > 0 ? 1 : -1;
           if (nd != dx) { qdx = nd; qdy = 0; lastTurn = millis(); }
-        } else if (ay * 10 > ax * 14) {
+          px = tx; py = ty;
+        } else if (ay > ax && ay * 100 >= ax * 115) {
           int nd = ddy > 0 ? 1 : -1;
           if (nd != dy) { qdx = 0; qdy = nd; lastTurn = millis(); }
+          px = tx; py = ty;
         }
-        px = tx;
-        py = ty;
       }
+    } else if (++upFrames > 3) {
+      haveBase = false;
     }
-    wasDown = down;
 
     if (millis() - last < speed) {
       delay(6);

@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.13-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.14-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,16 +35,22 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.13
+## What's new in v0.3.14
 
-- **Portal listener re-arms after STOP.** The dashboard evil-portal server now
-  calls `begin()` again on every START, so a stopped portal can be started any
-  number of times without a reboot.
-- **Every header X exits.** The WEB CTRL screen now honours the header back
-  tap, and Reaction exits from its idle and result screens. Memory playback
-  also exits on BOOT while idle, not only while touched.
-- **Public tree parity and polish.** Public WEB CTRL, Reaction and Memory
-  match the personal build; the stray header underline artifact is gone.
+- **Beacon Spam works again.** Beacons now transmit from the station
+  interface; an AP-mode carrier silently dropped injected frames.
+- **Evil portal join reliability.** HTTP and DNS start immediately after the
+  clone AP (3 s dead-air delay removed), unicast kicks slow to 450 ms, and
+  every kick burst re-reads the station list to hold a quiet window for a
+  joining phone. Calm start extended to 8 s.
+- **PAIR CODE stays on screen.** WEB CTRL's 400 ms live refresh no longer
+  wipes the pairing code.
+- **Pass Test is thorough.** 1.2 s grace before trusting a failure status,
+  3.8 s per key, cached failed BSSIDs are no longer skipped, and tap stops
+  the sweep.
+- **Snake steering.** 14 px swipes, 90 ms cooldown, touch-dropout tolerance.
+- **v0.3.13**: header X exits everywhere, portal listener re-arms after STOP,
+  WEB CTRL / Reaction / Memory parity.
 - **v0.3.12 recap**: `EVIL PORTAL` restores the `TWIN SSID` picker
   (SAME NAME / INVISIBLE / GUEST SUFFIX / CLONE BSSID) and the `CLONE AUTH`
   choice when a key is known, defaulting to OPEN.

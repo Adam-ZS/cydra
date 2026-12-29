@@ -2000,8 +2000,9 @@ void portalTest(UI &ui) {
   if (ok) {
     esp_wifi_get_mac(WIFI_IF_AP, gCloneMac);
     gAssocPending = false;
-    delay(3000);
-    yield();
+    // No dead air before HTTP/DNS start: a phone that just joined used to
+    // probe a socket nobody was listening on yet.
+    delay(80);
     uint8_t prim = 0;
     wifi_second_chan_t sec = WIFI_SECOND_CHAN_NONE;
     esp_wifi_get_channel(&prim, &sec);
@@ -2279,7 +2280,7 @@ void portalTest(UI &ui) {
     setProbeLearning(false);
   }
   uint16_t seq = 0;
-  uint32_t pauseUntil = millis() + 6000;
+  uint32_t pauseUntil = millis() + 8000;
   uint32_t lastJoinMs = 0;
   int joinFlaps = 0;
   int prevJoined = 0;
@@ -2359,9 +2360,21 @@ void portalTest(UI &ui) {
           burst(3);
         }
       } else if (joined == 0 && zeroPolls >= 3 &&
-                 millis() - lastBcast >= 220) {
+                 millis() - lastBcast >= 450) {
         lastBcast = millis();
         if (kickLearned(seq, target.bssid, 8) == 0) burst(2);
+      }
+      if (gAssocPending || joined > 0) {
+        pauseUntil = millis() + (gAssocPending ? 2500 : 5000);
+        gAssocPending = false;
+      } else {
+        wifi_sta_list_t now;
+        memset(&now, 0, sizeof(now));
+        if (esp_wifi_ap_get_sta_list(&now) == ESP_OK && now.num > 0) {
+          joined = now.num;
+          cacheJoined(now);
+          pauseUntil = millis() + 5000;
+        }
       }
     }
 
@@ -2568,10 +2581,13 @@ void credTest(UI &ui) {
   auto waitConnect = [&](uint32_t ms) {
     uint32_t start = millis();
     while (millis() - start < ms) {
+      uint32_t elapsed = millis() - start;
       wl_status_t st = WiFi.status();
       if (st == WL_CONNECTED) return true;
-      if (st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL) return false;
+      if (elapsed > 1200 && (st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL))
+        return false;
       if (digitalRead(0) == LOW) { stop = true; return false; }
+      if (ui.touch().pressed()) { ui.waitRelease(400); stop = true; return false; }
       delay(25);
     }
     return false;
@@ -2584,10 +2600,6 @@ void credTest(UI &ui) {
     snprintf(bkey, sizeof(bkey), "%02X%02X%02X%02X%02X%02X", net.bssid[0],
              net.bssid[1], net.bssid[2], net.bssid[3], net.bssid[4],
              net.bssid[5]);
-    if (failed.indexOf(bkey) >= 0) {
-      skipped++;
-      continue;
-    }
     checked++;
 
     t.fillRect(0, 56, W, H - 56 - FOOTER_H, C_BG);
@@ -2608,8 +2620,10 @@ void credTest(UI &ui) {
     if (net.open) {
       t.setTextColor(C_AMBER, C_BG);
       t.drawString("open ap - trying", 12, 108, 1);
+      WiFi.disconnect(false, true);
+      delay(30);
       WiFi.begin(net.ssid.c_str(), nullptr, net.ch, net.bssid);
-      if (waitConnect(1500)) {
+      if (waitConnect(3000)) {
         got = true;
         gotPass = "(open)";
       }
@@ -2625,8 +2639,10 @@ void credTest(UI &ui) {
         t.setTextColor(C_AMBER, C_BG);
         t.drawString(quickKeys[pi], 12, 114, 4);
 
+        WiFi.disconnect(false, true);
+        delay(30);
         WiFi.begin(net.ssid.c_str(), quickKeys[pi], net.ch, net.bssid);
-        if (waitConnect(1800)) {
+        if (waitConnect(3800)) {
           got = true;
           gotPass = quickKeys[pi];
         }
@@ -2669,15 +2685,7 @@ void credTest(UI &ui) {
       delay(650);
     } else if (!stop) {
       t.setTextColor(C_MUTED, C_BG);
-      t.drawString("no match - marked failed", 12, 160, 1);
-      if (failed.length() < 4000) {
-        if (failed.length()) failed += ",";
-        failed += bkey;
-        if (failPrefs.begin("cydpasstest", false)) {
-          failPrefs.putString("fail", failed);
-          failPrefs.end();
-        }
-      }
+      t.drawString("no match", 12, 160, 1);
     }
 
     char fbuf[24];
@@ -2710,7 +2718,7 @@ void credTest(UI &ui) {
 
   t.setTextColor(C_MUTED, C_BG);
   char kbuf[28];
-  snprintf(kbuf, sizeof(kbuf), "skipped failed: %d", skipped);
+  snprintf(kbuf, sizeof(kbuf), "tested %d  skipped %d", checked, skipped);
   t.drawString(kbuf, 12, 138, 1);
   t.drawString("matches are in SAVED CREDS", 12, 152, 1);
   ui.footer("TAP = BACK");

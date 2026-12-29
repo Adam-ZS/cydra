@@ -1,3 +1,16 @@
+## [0.3.14] - 2026-12-30
+
+### Fixed
+- Beacon Spam transmits from the station interface again; injected beacons no
+  longer vanish behind an AP-mode carrier.
+- Evil portal: HTTP/DNS start right after the clone AP (3 s dead air removed),
+  unicast kicks slowed to 450 ms, each kick burst re-checks the station list,
+  calm start extended to 8 s.
+- WEB CTRL: PAIR CODE stays visible during the live refresh.
+- Pass Test: 1.2 s failure grace, 3.8 s per key, cached failed BSSIDs no
+  longer skipped, tap stops the sweep.
+- Snake: 14 px swipe threshold with 90 ms cooldown and touch dropout tolerance.
+
 ## [0.3.13] - 2026-12-19
 
 ### Fixed

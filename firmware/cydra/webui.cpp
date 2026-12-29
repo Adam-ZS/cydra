@@ -1803,7 +1803,7 @@ void control(UI &ui) {
       t.fillRect(0, 172, W, 50, C_BG);
       t.setTextDatum(TL_DATUM);
       t.setTextColor(C_MUTED, C_BG);
-      t.drawString("MODE", 12, 176, 1);
+      t.drawString("MODE", 12, 173, 1);
       t.setTextColor(gMode == M_IDLE ? C_MUTED : C_BAD, C_BG);
       const char *mode = gPortalOn ? "PORTAL"
                          : gMode == M_DEAUTH_ALL ? "DEAUTH FLOOD"
@@ -1814,22 +1814,24 @@ void control(UI &ui) {
                          : gMode == M_RECON_PROBE ? "PROBE SNIFF"
                          : gMode == M_RECON_CHAN ? "CHANNEL MAP"
                          : gMode == M_RECON_IDS ? "DEAUTH IDS" : "IDLE";
-      t.drawString(mode, 12, 188, 2);
+      t.drawString(mode, 12, 181, 2);
+
+      // Pair code stays on screen: the 400 ms refresh used to wipe it.
+      t.setTextColor(C_MUTED, C_BG);
+      t.drawString("PAIR", 12, 199, 1);
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString(gPairCode.c_str(), 48, 197, 2);
 
       t.setTextColor(C_MUTED, C_BG);
-      t.drawString("FRAMES", 190, 176, 1);
+      t.drawString("FRAMES", 190, 173, 1);
       t.setTextColor(C_AMBER, C_BG);
       char b[20];
       snprintf(b, sizeof(b), "%lu", (unsigned long)gSent);
-      t.drawString(b, 190, 188, 2);
+      t.drawString(b, 190, 181, 2);
 
-      if (gPortalOn) {
-        t.setTextColor(C_MUTED, C_BG);
-        t.drawString("HITS", 190, 200, 1);
-        t.setTextColor(C_GOOD, C_BG);
-        snprintf(b, sizeof(b), "%u", gPortalHits);
-        t.drawString(b, 190, 210, 2);
-      }
+      t.setTextColor(C_MUTED, C_BG);
+      snprintf(b, sizeof(b), "HITS %u", gPortalHits);
+      t.drawString(b, 190, 199, 1);
     }
 
     if (ui.touch().pressed()) {
