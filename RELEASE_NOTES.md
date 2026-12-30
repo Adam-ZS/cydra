@@ -1,7 +1,7 @@
-# Cydra v0.3.15
+# Cydra v0.3.16
 
-Full-clone evil portal with working deauth, a rebuilt theme picker, and a
-small menu polish pass.
+Full-clone evil portal with working deauth, a rebuilt theme picker, a small
+menu polish pass, and the independent-review fixes.
 
 ## Highlights
 - **Evil Portal full clone**: `CAPTIVE CLONE` and `DEAUTH CLONE` always use
@@ -17,6 +17,9 @@ small menu polish pass.
   paging, live preview with hex swatches, real `KEEP` / `CANCEL` buttons with
   pressed feedback, header X / BOOT cancel.
 - **Raw 802.11 sends** use driver sequence numbers (`en_sys_seq = true`).
+- **Review fixes**: learned clients expire after 15 s with oldest-entry
+  eviction and round-robin kicks; fresh joins always get 3 s quiet; theme
+  preview no longer overlaps buttons on the 2.8" screen.
 - **Recap**: v0.3.14 beacon STA tx, portal HTTP/DNS start, PAIR CODE redraw,
   Pass Test grace, Snake steering; v0.3.13 header X exits and listener re-arm.
 

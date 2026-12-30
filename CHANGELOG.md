@@ -1,3 +1,17 @@
+## [0.3.16] - 2026-12-30
+
+### Fixed
+- Learned client/AP tables: `seen` timestamp, 15 s expiry in copy functions,
+  oldest-entry eviction when full, round-robin `kickLearned` cursor so stale
+  MACs cannot starve fresh clients.
+- Portal join always gets the full 3 s quiet window (was only applied if the
+  previous window had already expired).
+- Theme picker on the 2.8" screen: swatch pitch/height and button row adapt
+  to height, fixing `BAD` swatch overlapping `KEEP` / `CANCEL`; list view
+  reserves arrow space so paging arrows never cover the last row.
+- Removed unused portal locals; updated mode intros and comments to
+  `CAPTIVE CLONE` / `DEAUTH CLONE`.
+
 ## [0.3.15] - 2026-12-30
 
 ### Fixed

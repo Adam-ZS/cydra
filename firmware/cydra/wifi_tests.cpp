@@ -259,6 +259,7 @@ struct ClientInfo {
   uint8_t mac[6];
   uint8_t ap[6];
   uint8_t ch;
+  uint32_t seen;
 };
 
 ClientInfo gClients[80];
@@ -373,23 +374,31 @@ void IRAM_ATTR clientSniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
 
   uint8_t ch = gSniffCh;
   portENTER_CRITICAL_ISR(&gSniffMux);
+  uint32_t now = millis();
   for (int i = 0; i < gClientCount; i++) {
     if (memcmp(gClients[i].mac, cl, 6) == 0) {
       if (memcmp(gClients[i].ap, ap, 6) != 0) {
         memcpy(gClients[i].ap, ap, 6);
         gClients[i].ch = ch;
       }
+      gClients[i].seen = now;
       portEXIT_CRITICAL_ISR(&gSniffMux);
       return;
     }
   }
+  int slot = -1;
   if (gClientCount < 80) {
-    ClientInfo &v = gClients[gClientCount];
-    memcpy(v.mac, cl, 6);
-    memcpy(v.ap, ap, 6);
-    v.ch = ch;
-    gClientCount++;
+    slot = gClientCount++;
+  } else {
+    slot = 0;
+    for (int i = 1; i < 80; i++)
+      if (gClients[i].seen < gClients[slot].seen) slot = i;
   }
+  ClientInfo &v = gClients[slot];
+  memcpy(v.mac, cl, 6);
+  memcpy(v.ap, ap, 6);
+  v.ch = ch;
+  v.seen = now;
   portEXIT_CRITICAL_ISR(&gSniffMux);
 }
 
@@ -419,9 +428,12 @@ void stopClientSniff() {
 
 int copyClients(ClientInfo *out, int maxN) {
   portENTER_CRITICAL(&gSniffMux);
-  int n = gClientCount;
-  if (n > maxN) n = maxN;
-  memcpy(out, gClients, sizeof(ClientInfo) * n);
+  uint32_t now = millis();
+  int n = 0;
+  for (int i = 0; i < gClientCount && n < maxN; i++) {
+    if (now - gClients[i].seen > 15000) continue;   // stale: client gone or roamed
+    out[n++] = gClients[i];
+  }
   portEXIT_CRITICAL(&gSniffMux);
   return n;
 }
@@ -555,11 +567,18 @@ uint32_t kickLearned(uint16_t &seq, const uint8_t *ap, int budget) {
   ClientInfo snap[80];
   int n = copyClients(snap, 80);
   uint32_t sent = 0;
-  for (int i = 0; i < n && sent < (uint32_t)budget; i++) {
+  static int cursor = 0;
+  if (n <= 0) { cursor = 0; return 0; }
+  if (cursor >= n) cursor = 0;
+  int scanned = 0;
+  while (scanned < n && sent < (uint32_t)budget) {
+    int i = (cursor + scanned) % n;
+    scanned++;
     if (ap && memcmp(snap[i].ap, ap, 6) != 0) continue;
     if (isJoined(snap[i].mac)) continue;
     sendDeauthBurst(snap[i].mac, snap[i].ap, 0, seq);
     sent++;
+    cursor = (i + 1) % n;
   }
   return sent;
 }
@@ -2244,8 +2263,6 @@ void portalTest(UI &ui) {
   }
   uint16_t seq = 0;
   uint32_t pauseUntil = millis() + 1500;
-  uint32_t lastJoinMs = 0;
-  int joinFlaps = 0;
   int prevJoined = 0;
   int joined = 0;
   int zeroPolls = 0;
@@ -2288,8 +2305,7 @@ void portalTest(UI &ui) {
         }
         if (joined > 0) {
           zeroPolls = 0;
-          if (prevJoined == 0 && (int32_t)(millis() - pauseUntil) >= 0)
-            pauseUntil = millis() + 3000;
+          if (prevJoined == 0) pauseUntil = millis() + 3000;
         } else if (millis() - lastZero >= 400) {
           lastZero = millis();
           if (zeroPolls < 4) zeroPolls++;

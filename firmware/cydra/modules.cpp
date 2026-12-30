@@ -1351,7 +1351,7 @@ void themePick(UI &ui) {
   const int H = t.height();
   const uint8_t n = themeCount();
   const uint8_t orig = themeCurrent();
-  const int TOP = 40, ROW = 28, VIS = (H - TOP - 26) / ROW;
+  const int TOP = 40, ROW = 28, VIS = (H - TOP - 40) / ROW;
   int first = 0;
 
   for (;;) {
@@ -1418,21 +1418,23 @@ void themePick(UI &ui) {
     themeColors((uint8_t)idx, c);
     static const char *lab[6] = {"BG", "PANEL", "TEXT", "ACCENT", "AMBER", "BAD"};
     static const uint8_t slot[6] = {0, 1, 7, 3, 5, 10};
+    const int sp = (H >= 280) ? 22 : 19;
+    const int sh = (H >= 280) ? 16 : 13;
     for (int i = 0; i < 6; i++) {
-      int yy = 66 + i * 22;
-      t.fillRect(12, yy, 42, 16, c[slot[i]]);
-      t.drawRect(12, yy, 42, 16, C_MUTED);
+      int yy = 62 + i * sp;
+      t.fillRect(12, yy, 42, sh, c[slot[i]]);
+      t.drawRect(12, yy, 42, sh, C_MUTED);
       t.setTextColor(C_TEXT, C_BG);
-      t.drawString(lab[i], 64, yy + 4, 1);
+      t.drawString(lab[i], 64, yy + 2, 1);
       t.setTextColor(C_MUTED, C_BG);
       snprintf(b, sizeof(b), "#%04X", c[slot[i]]);
-      t.drawString(b, W - 60, yy + 4, 1);
+      t.drawString(b, W - 60, yy + 2, 1);
     }
-    const int bw = 118, bh = 30, by = H - 62;
+    const int bw = 118, bh = 26, by = H - 50;
     const int lx = 16, rx = W - 16 - bw;
     auto drawBtn = [&](int bx, const char *label, bool hot) {
       ui.glassPanel(bx, by, bw, bh, 7, hot ? C_GREEN : C_PANEL);
-      ui.termText(label, bx + bw / 2, by + 8, 2, hot ? C_BG : C_TEXT,
+      ui.termText(label, bx + bw / 2, by + 5, 2, hot ? C_BG : C_TEXT,
                   hot ? C_GREEN : C_PANEL, TC_DATUM);
     };
     drawBtn(lx, "KEEP", false);

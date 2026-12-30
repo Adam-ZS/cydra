@@ -43,7 +43,7 @@ static void wifiMenu() {
       "Passive 2.4 GHz survey.\nLists SSID, channel, RSSI, encryption and hidden networks.\nTap = rescan, BOOT exits.",
       "Target deauth.\nSniffs the target channel, then sends unicast deauthentication frames to associated clients.\nUse it to verify management-frame protection on an authorized AP.",
       "Beacon spam.\nGenerates beacon frames with randomized BSSIDs and common SSIDs, hopping channels 1 to 13.\nUse it to assess scanner and client behavior under load.",
-      "Evil portal assessment.\nPresents a twin SSID, optionally disassociates clients from the authorized AP, and serves a local captive page.\nSubmitted credentials are recorded for the engagement.\nEVILPORTAL + DEAUTH = portal with target disassociation, DEAUTH + CLONE = clone and disassociate, NEW SSID = branded page.",
+      "Evil portal assessment.\nRaises a full clone of the target AP (exact SSID and BSSID) with portal-safe deauthentication and a captive page, or a fresh branded SSID.\nCAPTIVE CLONE = unicast-first kicks, DEAUTH CLONE = faster kick cadence, NEW SSID + PAGE = provider login pages.",
       "Common-key validation.\nTries 12345678, 123456789, 1234567890, password and 11111111 against every visible AP, one attempt per key.\nOpen APs are tested without a key. Failed BSSIDs are cached and skipped on the next sweep.",
       "WPS survey.\nFinds access points advertising the WPS vendor information element and reports model, manufacturer and flags.",
       "WPS handshake collection.\nCaptures the WPS EAPOL exchange, including M1-M8, nonces and the registrar key, and dumps it to serial for offline analysis.",

@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.15-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.16-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,7 +35,7 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.15
+## What's new in v0.3.16
 
 - **Evil Portal full clone.** `CAPTIVE CLONE` and `DEAUTH CLONE`
   (formerly `TWIN BROADCAST`) always clone the target with the exact SSID and
@@ -61,6 +61,14 @@ firmware.
   Header X or BOOT cancels and restores the previous look; `KEEP` persists
   to NVS. Menu taps also hold the highlight a little longer so clicks read
   clearly.
+- **Review fixes (v0.3.16).** Learned clients now carry a last-seen stamp
+  and expire after 15 s (the table evicts the oldest entry when full), and
+  `kickLearned` round-robins across fresh clients instead of always starting
+  at index 0. A fresh join always gets the full 3 s quiet window. The theme
+  preview swatch pitch and button row now adapt to the 240 px-tall 2.8" screen
+  so swatches never paint over `KEEP` / `CANCEL`, list paging no longer draws
+  the bottom arrow over the last row, and the portal mode intros/comments match
+  the new `CAPTIVE CLONE` / `DEAUTH CLONE` names.
 - **Deauth frame fix (v0.3.15).** All raw 802.11 transmissions now request
   driver sequence-number assignment (`en_sys_seq = true`) after hardware tests
   confirmed injected frames were previously rejected without the
