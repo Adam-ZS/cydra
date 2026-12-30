@@ -1348,63 +1348,122 @@ void bleKeyboard(UI &ui) {
 void themePick(UI &ui) {
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
+  const int H = t.height();
   const uint8_t n = themeCount();
-  char names[24][28];
+  const uint8_t orig = themeCurrent();
+  const int TOP = 40, ROW = 28, VIS = (H - TOP - 26) / ROW;
+  int first = 0;
 
-  for (uint8_t i = 0; i < n && i < 24; i++) {
-    // Mark the look that is actually in use instead of making the user guess.
-    snprintf(names[i], sizeof(names[i]), "%c%s", i == themeCurrent() ? '*' : ' ',
-             themeName(i));
-  }
-  const char *ptrs[24];
-  for (uint8_t i = 0; i < n && i < 24; i++) ptrs[i] = names[i];
-
-  uint8_t orig = themeCurrent();
   for (;;) {
-    for (uint8_t i = 0; i < n && i < 24; i++) {
-      snprintf(names[i], sizeof(names[i]), "%c%s", i == themeCurrent() ? '*' : ' ',
-               themeName(i));
+    t.fillScreen(C_BG);
+    ui.header("THEMES", true);
+    t.setTextDatum(TL_DATUM);
+    for (int i = 0; i < VIS && first + i < n; i++) {
+      int idx = first + i;
+      int y = TOP + i * ROW;
+      int bh = ROW - 4;
+      uint16_t p[11];
+      themeColors((uint8_t)idx, p);
+      t.fillRoundRect(4, y, W - 10, bh, 5, p[1]);
+      t.drawRoundRect(4, y, W - 10, bh, 5, idx == orig ? p[3] : C_GREEN_DIM);
+      t.fillRoundRect(9, y + 4, 18, bh - 8, 3, p[0]);       // bg chip
+      t.drawRoundRect(9, y + 4, 18, bh - 8, 3, p[8]);
+      t.fillRoundRect(30, y + 4, 18, bh - 8, 3, p[3]);      // accent chip
+      t.fillRoundRect(51, y + 4, 18, bh - 8, 3, p[5]);      // secondary chip
+      char nm[40], fit[40];
+      snprintf(nm, sizeof(nm), "%s%s", idx == orig ? "* " : "  ",
+               themeName((uint8_t)idx));
+      ui.textFit(nm, fit, sizeof(fit), W - 126, 2);
+      t.setTextColor(p[7], p[1]);
+      t.drawString(fit, 78, y + 5, 2);
+      if (idx == orig) {
+        t.setTextColor(p[5], p[1]);
+        t.drawString("NOW", W - 46, y + 9, 1);
+      }
     }
-    int sel = ui.menu("THEME", ptrs, n, true);
-    if (sel < 0) return;
-    themeApply((uint8_t)sel, false);
+    if (first > 0)
+      t.fillTriangle(W - 12, TOP + 8, W - 2, TOP + 8, W - 7, TOP, C_AMBER);
+    if (first + VIS < n)
+      t.fillTriangle(W - 12, H - 40, W - 2, H - 40, W - 7, H - 30, C_AMBER);
+    char foot[56];
+    int last = first + VIS;
+    if (last > n) last = n;
+    snprintf(foot, sizeof(foot), "%d-%d/%d  EDGE = PAGE  X = EXIT", first + 1,
+             last, (int)n);
+    ui.footer(foot);
 
-    uint16_t c[11];
-    themeColors((uint8_t)sel, c);
+    int x = 0, y = 0;
+    if (!ui.waitTap(x, y, true)) return;  // header X or BOOT
+    if (x > W - 26) {                     // gutter: page the list
+      if (y < H / 2) first -= VIS; else first += VIS;
+      if (first > (int)n - VIS) first = (int)n - VIS;
+      if (first < 0) first = 0;
+      continue;
+    }
+    if (y < TOP || y >= TOP + VIS * ROW) continue;
+    int idx = first + (y - TOP) / ROW;
+    if (idx < 0 || idx >= (int)n) continue;
 
+    // Live preview: the tapped palette takes over the whole UI at once.
+    themeApply((uint8_t)idx, false);
     t.fillScreen(C_BG);
     ui.header("PREVIEW", true);
     t.setTextDatum(TL_DATUM);
-    char b[44];
-    snprintf(b, sizeof(b), "%u/%u  %s", (unsigned)(sel + 1), (unsigned)n,
-             themeName(sel));
+    char b[48];
+    snprintf(b, sizeof(b), "%u/%u  %s", (unsigned)(idx + 1), (unsigned)n,
+             themeName((uint8_t)idx));
     t.setTextColor(C_GREEN, C_BG);
     t.drawString(b, 12, 40, 2);
-
+    uint16_t c[11];
+    themeColors((uint8_t)idx, c);
     static const char *lab[6] = {"BG", "PANEL", "TEXT", "ACCENT", "AMBER", "BAD"};
     static const uint8_t slot[6] = {0, 1, 7, 3, 5, 10};
     for (int i = 0; i < 6; i++) {
-      int y = 66 + i * 24;
-      t.fillRect(12, y, 42, 18, c[slot[i]]);
-      t.drawRect(12, y, 42, 18, C_MUTED);
+      int yy = 66 + i * 22;
+      t.fillRect(12, yy, 42, 16, c[slot[i]]);
+      t.drawRect(12, yy, 42, 16, C_MUTED);
       t.setTextColor(C_TEXT, C_BG);
-      t.drawString(lab[i], 64, y + 5, 1);
+      t.drawString(lab[i], 64, yy + 4, 1);
       t.setTextColor(C_MUTED, C_BG);
       snprintf(b, sizeof(b), "#%04X", c[slot[i]]);
-      t.drawString(b, W - 60, y + 5, 1);
+      t.drawString(b, W - 60, yy + 4, 1);
     }
+    const int bw = 118, bh = 30, by = H - 62;
+    const int lx = 16, rx = W - 16 - bw;
+    auto drawBtn = [&](int bx, const char *label, bool hot) {
+      ui.glassPanel(bx, by, bw, bh, 7, hot ? C_GREEN : C_PANEL);
+      ui.termText(label, bx + bw / 2, by + 8, 2, hot ? C_BG : C_TEXT,
+                  hot ? C_GREEN : C_PANEL, TC_DATUM);
+    };
+    drawBtn(lx, "KEEP", false);
+    drawBtn(rx, "CANCEL", false);
+    ui.footer("TAP A BUTTON   X = BACK");
 
-    ui.footer("TAP = KEEP    BOOT = CANCEL");
-    int x, y;
-    if (!ui.waitTap(x, y, true)) {
-      // Cancelled: put the original look back and return to the list.
-      themeApply(orig, false);
-      continue;
+    bool backToList = false;
+    while (!backToList) {
+      int cx = 0, cy = 0;
+      if (!ui.waitTap(cx, cy, true)) {  // header X or BOOT = cancel
+        themeApply(orig, false);
+        backToList = true;
+        break;
+      }
+      if (cy < by || cy >= by + bh) continue;
+      if (cx >= lx && cx < lx + bw) {  // KEEP: flash the button, persist
+        drawBtn(lx, "KEEP", true);
+        delay(160);
+        themeApply((uint8_t)idx, true);
+        return;
+      }
+      if (cx >= rx && cx < rx + bw) {  // CANCEL: flash, restore original
+        drawBtn(rx, "CANCEL", true);
+        delay(160);
+        themeApply(orig, false);
+        backToList = true;
+      }
     }
-    themeApply((uint8_t)sel, true);
-    return;
   }
 }
+
 // ---------------------------------------------------------------------------
 // PONG  - drag the right paddle, first to five
 // ---------------------------------------------------------------------------

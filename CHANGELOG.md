@@ -1,3 +1,21 @@
+## [0.3.15] - 2026-12-30
+
+### Fixed
+- Evil Portal: every twin mode is a full clone (exact SSID + exact target
+  BSSID, no TWIN SSID picker, no trailing-space/`_Guest`/`_` fallbacks).
+  BSSID clone uses the hardware-verified stop -> set_mac -> start -> verify
+  sequence; AP keeps the cloned MAC.
+- Deauth now actually reaches clients while the portal is up: broadcast kick
+  only while the clone has zero clients, unicast-only once a guest joined,
+  removed the 5 s join lockout, 3 s quiet after a join, 6 s after a capture,
+  2.5 s on auth/assoc.
+- `DEAUTH CLONE` replaces `TWIN BROADCAST` in the portal mode menu.
+- Raw 802.11 sends use driver sequence numbers (`en_sys_seq = true`).
+- Theme picker: palette chips on every row, `NOW` marker, gutter paging, live
+  preview, real `KEEP` / `CANCEL` buttons with pressed feedback, header
+  X / BOOT cancel, KEEP persists to NVS.
+- Menu selection highlight held 55 ms so clicks are visible.
+
 ## [0.3.14] - 2026-12-30
 
 ### Fixed

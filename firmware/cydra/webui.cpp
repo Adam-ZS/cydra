@@ -320,7 +320,7 @@ void sendAuthFrame() {
   f[27] = 0x00;
   f[28] = 0x00;
   f[29] = 0x00;
-  esp_wifi_80211_tx(WIFI_IF_AP, f, sizeof(f), false);
+  esp_wifi_80211_tx(WIFI_IF_AP, f, sizeof(f), true);
 }
 
 const char *kBait[] = {
@@ -394,7 +394,7 @@ void sendBeacon(const char *ssid, uint8_t ch) {
   *p++ = 0x03;
   *p++ = 0x04;
   *p++ = 0x05;
-  esp_wifi_80211_tx(WIFI_IF_AP, f, p - f, false);
+  esp_wifi_80211_tx(WIFI_IF_AP, f, p - f, true);
   gSent++;
 }
 
@@ -437,7 +437,7 @@ void sendProbeLoadFrame() {
   *p++ = 0x01;
   *p++ = (uint8_t)((gSeq % 13) + 1);
   gSeq += 0x10;
-  esp_wifi_80211_tx(WIFI_IF_AP, f, p - f, false);
+  esp_wifi_80211_tx(WIFI_IF_AP, f, p - f, true);
   gSent++;
 }
 

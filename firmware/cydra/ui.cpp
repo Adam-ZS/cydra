@@ -901,7 +901,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
           _tft.drawRoundRect(4, ry, W - 44, MENU_ROW_H - 4, 6, C_AMBER);
           _tft.drawRoundRect(5, ry + 1, W - 46, MENU_ROW_H - 6, 5, C_GREEN_DIM);
         }
-        delay(10);
+        delay(55);
       }
     }
 

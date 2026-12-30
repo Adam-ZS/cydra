@@ -11,7 +11,7 @@ the quiet moments.
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-ESP32-35E07A?style=flat-square)](https://platformio.org/)
 [![Board](https://img.shields.io/badge/board-ESP32--2432S028R%20%2F%20ESP32--3248S035-F5A623?style=flat-square)](#hardware)
 [![License](https://img.shields.io/badge/license-MIT-35E07A?style=flat-square)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.3.14-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
+[![Release](https://img.shields.io/badge/release-v0.3.15-F5A623?style=flat-square)](https://github.com/Adam-ZS/cydra/releases)
 
 ![Cydra banner](docs/banner.png)
 
@@ -35,50 +35,48 @@ firmware.
 
 ![Cydra screens](docs/device-trio.png)
 
-## What's new in v0.3.14
+## What's new in v0.3.15
 
-- **Beacon Spam works again.** Beacons now transmit from the station
-  interface; an AP-mode carrier silently dropped injected frames.
-- **Evil portal join reliability.** HTTP and DNS start immediately after the
-  clone AP (3 s dead-air delay removed), unicast kicks slow to 450 ms, and
-  every kick burst re-reads the station list to hold a quiet window for a
-  joining phone. Calm start extended to 8 s.
-- **PAIR CODE stays on screen.** WEB CTRL's 400 ms live refresh no longer
-  wipes the pairing code.
-- **Pass Test is thorough.** 1.2 s grace before trusting a failure status,
-  3.8 s per key, cached failed BSSIDs are no longer skipped, and tap stops
-  the sweep.
-- **Snake steering.** 14 px swipes, 90 ms cooldown, touch-dropout tolerance.
-- **v0.3.13**: header X exits everywhere, portal listener re-arms after STOP,
-  WEB CTRL / Reaction / Memory parity.
-- **v0.3.12 recap**: `EVIL PORTAL` restores the `TWIN SSID` picker
-  (SAME NAME / INVISIBLE / GUEST SUFFIX / CLONE BSSID) and the `CLONE AUTH`
-  choice when a key is known, defaulting to OPEN.
-- **Dashboard auth hardened.** `/api/pass` is POST-only and requires the pair
-  code; every failed gated request now answers `403 {"ok":false}` instead of
-  hanging. Eight wrong codes lock pairing for 30 seconds.
-- **Device WEB PASS fixed.** The on-device password screen accepts only 8–10
-  printable characters, does not pad short keys, and masks the password on
-  screen.
-- **Independent audit fixes.** Snake no longer duplicates its tail cell on
-  growth, Reaction times out after 5 seconds, Memory lets BOOT exit during
-  input, the BLE keyboard TEST button redraws with link status, the SD text
-  viewer trims lines from the correct offset, and clearing credentials also
-  wipes the in-RAM capture rail.
-- **Portal routing.** Captive handler set is registered once per boot; WPS
-  SSID extraction is bounds-checked; SSID trimming is UTF-8 safe; HTML
-  escaping covers single quotes; public and personal parity restored for
-  failed scans, SD SPI and scan tap text.
-- **Docs corrected.** Removed the dead Home Art row and files, matched the
-  20 px snake swipe threshold and the boot-splash calibration hold, and
-  documented only what the code actually does.
+- **Evil Portal full clone.** `CAPTIVE CLONE` and `DEAUTH CLONE`
+  (formerly `TWIN BROADCAST`) always clone the target with the exact SSID and
+  the exact target BSSID. The TWIN SSID picker is gone: no trailing spaces or
+  `_Guest` suffixes, so the clone and the real AP collapse into one scan
+  entry. The MAC write runs in the hardware-verified order (`WiFi.mode(AP)`,
+  stop, `esp_wifi_set_mac`, start, verify, then `softAP`) and the captured
+  portal now shows `CLONE FAILED - MAC` only when the radio refuses.
+- **Portal-safe deauthentication.** While the clone has zero clients it kicks
+  phones off the real AP (unicast to learned clients every 160 ms, broadcast
+  only as fallback when nobody has been learned yet, 4 frames). Once a guest
+  joins the clone it never broadcasts again — the same BSSID would kick our
+  own guest — and only unicasts remaining clients of the real AP every 240 ms.
+  A join buys a 3 s quiet window, a captured key 6 s, and an auth/assoc frame
+  a 2.5 s hold. The clone AP stays on the target channel, raw frames use
+  driver-filled sequence numbers, and the previous 5 s quiet lockout that
+  parked deauth while a guest was connected is gone.
+- **Theme picker upgrade.** `SYSTEM → THEME` now renders its own list with a
+  three-chip live palette preview (background, accent, secondary) on every
+  row, marks the active theme `NOW`, and pages via the right gutter. Tapping
+  a row applies the palette immediately; the preview screen shows six swatches
+  with hex values and real `KEEP` / `CANCEL` buttons with pressed feedback.
+  Header X or BOOT cancels and restores the previous look; `KEEP` persists
+  to NVS. Menu taps also hold the highlight a little longer so clicks read
+  clearly.
+- **Deauth frame fix (v0.3.15).** All raw 802.11 transmissions now request
+  driver sequence-number assignment (`en_sys_seq = true`) after hardware tests
+  confirmed injected frames were previously rejected without the
+  `ieee80211_raw_frame_sanity_check` override.
+- **v0.3.14 recap**: Beacon Spam transmits from the STA interface again,
+  portal HTTP/DNS start right after softAP, PAIR CODE stays visible, Pass Test
+  has 1.2 s failure grace, Snake steering uses 14 px swipes.
+- **v0.3.13 recap**: header X exits everywhere, degenerate portal listener
+  re-arms after STOP, WEB CTRL / Reaction / Memory exits fixed.
 
 ## Feature matrix
 
 | Area | Tools |
 | --- | --- |
 | **2.4 GHz survey** | Wi-Fi scan, probe request survey, channel utilization map, deauthentication monitor |
-| **2.4 GHz assessment** | Deauth Flood (target unicast), Beacon Spam, Evil Portal (twin / broadcast / new SSID), Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
+| **2.4 GHz assessment** | Deauth Flood (target unicast), Beacon Spam, Evil Portal (captive clone / deauth clone / new SSID), Pass Test, WPS Scan, WPS Capture, Auth Flood, Probe Flood |
 | **Credential workflow** | Portal capture, Pass Test results, Saved Creds viewer, failed-key cache |
 | **Phone dashboard** | `CYDRA-CONTROL` hotspot, scan, active tests, portal, recon, credentials, brightness, reboot |
 | **Look and feel** | 18 themes, live swatch preview, card and Flipper list layouts, scroll bars |
@@ -113,30 +111,24 @@ firmware.
   rotating list of common SSIDs, hopping channels 1 to 13. Use it to assess
   scanner behavior, client preference, and monitoring coverage under a busy
   beacon environment.
-- **Evil Portal** raises a twin AP (or a fresh SSID) and serves the captive
-  page. Three portal modes, followed by the `TWIN SSID` picker on twin modes:
-  - `CAPTIVE CLONE` raises the twin AP and kicks clients of the real AP by
-    unicast, falling back to a short broadcast burst only while nobody is
-    joined.
-  - `TWIN BROADCAST` uses the same twin AP with a three-frame broadcast kick
-    every 150 ms while no guest is joined.
-  - `NEW SSID + PAGE` raises an unrelated SSID with a choice of provider
-    login pages and sends no deauth.
-  Both twin modes then offer `TWIN SSID`:
-  - `SAME NAME` (default) uses its own BSSID and adds a trailing space to
-    the SSID, so phones holding the real profile can still join the clone.
-  - `INVISIBLE` hides the clone SSID while keeping the exact target name.
-  - `GUEST SUFFIX` appends `_Guest` to the name.
-  - `CLONE BSSID` tries to copy the target BSSID so the scan entry merges;
-    if the radio refuses the MAC write it falls back to its own BSSID with a
-    trailing `_` suffix.
+- **Evil Portal** clones the target access point or raises a fresh SSID and
+  serves the captive page. Three portal modes:
+  - `CAPTIVE CLONE` scans, picks a target, and raises a full clone: exact SSID
+    and exact target BSSID. It deauthenticates the real AP's clients while the
+    clone is empty (unicast first, short broadcast fallback) and switches to
+    unicast-only kicks against remaining real-AP clients once a guest joins.
+  - `DEAUTH CLONE` is the same full clone with the aggressive deauth cadence
+    (160 ms unicast / fallback broadcast when empty, 240 ms unicast when a
+    guest is present). It never broadcasts while a guest is on the clone.
+  - `NEW SSID + PAGE` raises an unrelated SSID with a choice of provider login
+    pages and sends no deauth.
   When a key for the target SSID is already stored (`SAVED CREDS` or
   `PASS TEST`), `CLONE AUTH` offers `OPEN AP` (default) or `WPA2 (key)`.
-  The AP holds a short quiet window after opening and pauses kicks while a
-  guest is connected. Captured keys stay on the operator side: the device
-  keeps a live four-row rail for the current session only, and the phone
-  dashboard lists them under Saved Credentials. Victim-facing portal pages
-  never display captured keys.
+  The AP holds a quiet window after a join (3 s), after auth/assoc frames
+  (2.5 s) and after a captured key (6 s). Captured keys stay on the operator
+  side: the device keeps a live four-row rail for the current session only,
+  and the phone dashboard lists them under Saved Credentials. Victim-facing
+  portal pages never display captured keys.
 - **Pass Test**: tries five common keys
   against every visible AP:
   - `12345678`
@@ -240,8 +232,11 @@ firmware.
 ### Themes
 
 `SYSTEM → THEME` switches the whole palette at runtime and stores the pick in
-NVS. Each entry previews real swatches (background, panel, text, accent, amber,
-bad) with their hex values, and the active theme is marked with `*`.
+NVS. The list itself draws background / accent / secondary chips on every row
+and marks the active look `NOW`; tapping a row previews it live. The preview
+screen shows six swatches (background, panel, text, accent, amber, bad) with
+their hex values and `KEEP` / `CANCEL` buttons — header X or BOOT also cancels
+and restores the previous palette.
 
 Eighteen palettes ship: Field Lens, Flipper, Penguin, Default, White, Dark
 Gray, Red, Orange, Yellow, Lime, Green, Dark Green, Lt Blue, Blue, Midnight,
