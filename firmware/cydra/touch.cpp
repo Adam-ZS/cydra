@@ -1,11 +1,34 @@
 #include "touch.h"
 
 namespace {
+constexpr uint8_t kCmdX = 0x90;
+constexpr uint8_t kCmdY = 0xD0;
+constexpr uint8_t kCmdZ1 = 0xB1;
+constexpr uint8_t kCmdZ2 = 0xC1;
+
+constexpr uint32_t kPollMs = 12;       // ~83 Hz sample ceiling, less SPI traffic
+constexpr uint32_t kReleaseMs = 24;    // release debounce (two samples)
+constexpr uint32_t kBridgeMs = 80;     // dropout bridge window while IRQ is low
+constexpr uint16_t kRawMin = 80;       // untouched panel rails near 0 or 4095
+constexpr uint16_t kRawMax = 4015;
+constexpr uint16_t kMaxSpread = 500;   // retry an axis once when this noisy
+constexpr int kJitterPx = 3;           // mapped micro-move hysteresis
+constexpr int kDragPx = 18;            // movement that counts as a drag
+
+inline int iabs(int v) { return v < 0 ? -v : v; }
+inline int iMax(int a, int b) { return a > b ? a : b; }
+}
+
+bool TouchXPT::calibrationSane(const TouchCal &c) {
+  if (c.xMin < 0 || c.xMax > 4095 || c.yMin < 0 || c.yMax > 4095) return false;
+  if (c.xMax - c.xMin <= 300 || c.yMax - c.yMin <= 300) return false;
+  if (c.xFromY != c.yFromX) return false;
+  return true;
 }
 
 bool TouchXPT::begin(int screenW, int screenH) {
-  _w = screenW;
-  _h = screenH;
+  _w = screenW > 1 ? screenW : 320;
+  _h = screenH > 1 ? screenH : 240;
 
   pinMode(TOUCH_CS, OUTPUT);
   digitalWrite(TOUCH_CS, HIGH);
@@ -17,20 +40,48 @@ bool TouchXPT::begin(int screenW, int screenH) {
   pinMode(TOUCH_IRQ, INPUT);
 
   loadCalibration();
+
   // Sync with the panel: drop any stale latch/bridge state and sample a few
   // times so a floating TOUCH_IRQ (GPIO36 has no pull-up) cannot seed a ghost
-  // press through the 80 ms bridge.
+  // press through the bridge/debounce path.
   _hasLatch = false;
   _wasDown = false;
+  _rawDown = false;
+  _pollValid = false;
   _latchReleasedAt = 0;
   _lastSeen = 0;
+  _releaseSince = 0;
+  _lastActivityAt = 0;
+  _lastPressMs = 0;
+  _downAt = 0;
+  _maxMove = 0;
+  _dragging = false;
+  _longFired = false;
+  _swipeValid = false;
+  _swipeDx = _swipeDy = 0;
   _lastX = _lastY = 0;
+  _mapX = _mapY = 0;
+  _stableX = _stableY = 0;
+  _downX = _downY = 0;
+  _emaX = _emaY = -1;
+  _rawX = _rawY = 0;
+  _jitterSample = 0;
   int rx, ry;
   for (int i = 0; i < 3; i++) {
     readRaw(rx, ry);
-    delay(2);
+    delay(13);
   }
+  // Discard whatever the sync loop saw; the next real sample starts clean.
+  _hasLatch = false;
+  _wasDown = false;
+  _rawDown = false;
+  _pollValid = false;
+  _latchReleasedAt = 0;
   _lastSeen = 0;
+  _releaseSince = 0;
+  _lastActivityAt = 0;
+  _rawX = _rawY = 0;
+  _stats = TouchStats{};
   return true;
 }
 
@@ -61,62 +112,105 @@ uint16_t TouchXPT::xptRead(uint8_t cmd) {
   return value;
 }
 
-uint16_t TouchXPT::median5(uint8_t cmd) {
-  uint16_t s[5];
-  for (int i = 0; i < 5; i++) s[i] = xptRead(cmd);
-  // Tiny insertion sort, five elements.
-  for (int i = 1; i < 5; i++) {
-    uint16_t v = s[i];
-    int j = i - 1;
-    while (j >= 0 && s[j] > v) {
-      s[j + 1] = s[j];
-      j--;
-    }
-    s[j + 1] = v;
+// Median of three conversions; retry once (bounded) when the spread says the
+// contact is noisy. Cheap: three reads normally, six worst case per axis.
+uint16_t TouchXPT::readAxis(uint8_t cmd) {
+  uint16_t v[3];
+  for (int attempt = 0; attempt < 2; attempt++) {
+    for (int i = 0; i < 3; i++) v[i] = xptRead(cmd);
+    if (v[0] > v[1]) { uint16_t t = v[0]; v[0] = v[1]; v[1] = t; }
+    if (v[1] > v[2]) { uint16_t t = v[1]; v[1] = v[2]; v[2] = t; }
+    if (v[0] > v[1]) { uint16_t t = v[0]; v[0] = v[1]; v[1] = t; }
+    if ((uint16_t)(v[2] - v[0]) <= kMaxSpread) break;
   }
-  return s[2];
+  return v[1];
 }
 
 bool TouchXPT::readRaw(int &rx, int &ry) {
-  int x = median5(0x90);   // X channel
-  int y = median5(0xD0);   // Y channel
-  _rawX = x;
-  _rawY = y;
-
-  // An untouched panel floats to the rails (near 0 or 4095); a real press
-  // lands comfortably inside this window. Keep the window wide so corner
-  // presses near the bezel still register.
-  if (x < 80 || x > 4015 || y < 80 || y > 4015) {
-    // Bit-banged reads occasionally drop a sample mid-drag: the panel still
-    // asserts IRQ, the conversion comes back garbage. Bridge those gaps with
-    // the last good point for 80 ms instead of reporting a release.
-    bool irqLow = digitalRead(TOUCH_IRQ) == LOW;
-    if (irqLow && _lastSeen && millis() - _lastSeen < 80) {
+  uint32_t now = millis();
+  if (_pollValid && (uint32_t)(now - _lastPollAt) < kPollMs) {
+    if (_rawDown) {
       rx = _lastX;
       ry = _lastY;
       return true;
     }
     return false;
   }
-  _lastX = x;
-  _lastY = y;
-  _lastSeen = millis();
-  rx = x;
-  ry = y;
-  return true;
+  _pollValid = true;
+  _lastPollAt = now;
+  _stats.samples++;
+
+  int x = readAxis(kCmdX);
+  int y = readAxis(kCmdY);
+  _rawX = x;
+  _rawY = y;
+  _stats.lastRawX = (int16_t)x;
+  _stats.lastRawY = (int16_t)y;
+
+  // An untouched panel floats to the rails (near 0 or 4095); a real press
+  // lands comfortably inside this window. Keep the window wide so corner
+  // presses near the bezel still register.
+  bool inWindow = (x >= kRawMin && x <= kRawMax && y >= kRawMin && y <= kRawMax);
+  bool zBad = false;
+  if (inWindow) {
+    // XPT2046 Z1/Z2 pressure channels. Only reject the blatantly released
+    // rails so a light but real press is never discarded.
+    uint16_t z1 = xptRead(kCmdZ1);
+    uint16_t z2 = xptRead(kCmdZ2);
+    _stats.lastZ1 = z1;
+    _stats.lastZ2 = z2;
+    zBad = (z1 >= 4080 && z2 >= 4080) || (z1 <= 15 && z2 <= 15);
+  }
+
+  if (inWindow && !zBad) {
+    _rawDown = true;
+    _releaseSince = 0;
+    _lastX = x;
+    _lastY = y;
+    _lastSeen = now;
+    _lastActivityAt = now;
+    rx = x;
+    ry = y;
+    return true;
+  }
+
+  _stats.rejected++;
+  if (_rawDown) {
+    if (_releaseSince == 0) _releaseSince = now ? now : 1;
+    // While IRQ still reads low, bridge brief dropouts for up to 80 ms like
+    // before. Otherwise hold the press for the short release debounce.
+    bool irqLow = digitalRead(TOUCH_IRQ) == LOW;
+    if ((irqLow && now - _lastSeen < kBridgeMs) ||
+        (uint32_t)(now - _releaseSince) < kReleaseMs) {
+      rx = _lastX;
+      ry = _lastY;
+      return true;
+    }
+    _rawDown = false;
+    _releaseSince = 0;
+  }
+  return false;
 }
 
 bool TouchXPT::read(int &sx, int &sy) {
   int rx, ry;
+  uint32_t now = millis();
   if (!readRaw(rx, ry)) {
     if (_wasDown) {
       _wasDown = false;
-      if (_hasLatch && !_latchReleasedAt) _latchReleasedAt = millis();
+      _dragging = false;
+      _lastPressMs = (uint32_t)(now - _downAt);
+      _swipeDx = _mapX - _downX;
+      _swipeDy = _mapY - _downY;
+      _swipeValid = true;
+      _lastActivityAt = now;
+      if (_hasLatch && !_latchReleasedAt) _latchReleasedAt = now;
     }
     return false;
   }
 
-  if (!cal.valid) {
+  int mx, my;
+  if (!cal.valid || !calibrationSane(cal)) {
     int x = rx, y = ry;
 #if TOUCH_FALLBACK_SWAP_XY
     int t = x; x = y; y = t;
@@ -127,8 +221,8 @@ bool TouchXPT::read(int &sx, int &sy) {
 #if TOUCH_FALLBACK_INVERT_Y
     y = 4095 - y;
 #endif
-    sx = map(x, TOUCH_FALLBACK_MIN, TOUCH_FALLBACK_MAX, 0, _w - 1);
-    sy = map(y, TOUCH_FALLBACK_MIN, TOUCH_FALLBACK_MAX, 0, _h - 1);
+    mx = map(x, TOUCH_FALLBACK_MIN, TOUCH_FALLBACK_MAX, 0, _w - 1);
+    my = map(y, TOUCH_FALLBACK_MIN, TOUCH_FALLBACK_MAX, 0, _h - 1);
   } else {
     int rawX = cal.xFromY ? ry : rx;
     int rawY = cal.yFromX ? rx : ry;
@@ -136,31 +230,71 @@ bool TouchXPT::read(int &sx, int &sy) {
     // Map the calibrated corner raw values back to the actual corner target
     // positions, not to 0..width. Mapping to the full width stretched touch
     // by ~20% and made menu tiles only respond near one corner.
-    const int xLo = TOUCH_CAL_INSET;
-    const int xHi = _w - 1 - TOUCH_CAL_INSET;
-    const int yLo = TOUCH_CAL_INSET;
-    const int yHi = _h - 1 - TOUCH_CAL_INSET;
+    int xLo = TOUCH_CAL_INSET;
+    int xHi = _w - 1 - TOUCH_CAL_INSET;
+    int yLo = TOUCH_CAL_INSET;
+    int yHi = _h - 1 - TOUCH_CAL_INSET;
+    if (xHi <= xLo) { xLo = 0; xHi = _w - 1; }
+    if (yHi <= yLo) { yLo = 0; yHi = _h - 1; }
 
-    sx = cal.xInv ? map(rawX, cal.xMax, cal.xMin, xLo, xHi)
+    mx = cal.xInv ? map(rawX, cal.xMax, cal.xMin, xLo, xHi)
                   : map(rawX, cal.xMin, cal.xMax, xLo, xHi);
-    sy = cal.yInv ? map(rawY, cal.yMax, cal.yMin, yLo, yHi)
+    my = cal.yInv ? map(rawY, cal.yMax, cal.yMin, yLo, yHi)
                   : map(rawY, cal.yMin, cal.yMax, yLo, yHi);
   }
 
-  if (sx < 0) sx = 0;
-  if (sx >= _w) sx = _w - 1;
-  if (sy < 0) sy = 0;
-  if (sy >= _h) sy = _h - 1;
+  if (mx < 0) mx = 0;
+  if (mx >= _w) mx = _w - 1;
+  if (my < 0) my = 0;
+  if (my >= _h) my = _h - 1;
 
   if (!_wasDown) {
     _wasDown = true;
+    _downAt = now;
+    _downX = mx;
+    _downY = my;
+    _stableX = mx;
+    _stableY = my;
+    _mapX = mx;
+    _mapY = my;
+    _maxMove = 0;
+    _dragging = false;
+    _longFired = false;
+    _swipeValid = false;
+    _swipeDx = _swipeDy = 0;
+    _lastActivityAt = now;
     if (!_hasLatch || _latchReleasedAt) {
-      _latchX = sx;
-      _latchY = sy;
+      _latchX = mx;
+      _latchY = my;
       _hasLatch = true;
       _latchReleasedAt = 0;
     }
+  } else {
+    // Tiny finger wobble on a panel: keep the anchored point until the move
+    // clears the hysteresis, then follow the finger again.
+    int jx = iabs(mx - _stableX);
+    int jy = iabs(my - _stableY);
+    if (jx <= kJitterPx && jy <= kJitterPx) {
+      if ((jx || jy) && _jitterSample != _lastPollAt) {
+        _stats.jitter++;
+        _jitterSample = _lastPollAt;
+      }
+      mx = _stableX;
+      my = _stableY;
+    } else {
+      _stableX = mx;
+      _stableY = my;
+    }
+    _mapX = mx;
+    _mapY = my;
+    int move = iMax(iabs(mx - _downX), iabs(my - _downY));
+    if (move > _maxMove) _maxMove = move;
+    _dragging = _maxMove > kDragPx;
   }
+  _stats.lastX = (int16_t)mx;
+  _stats.lastY = (int16_t)my;
+  sx = mx;
+  sy = my;
   return true;
 }
 
@@ -218,33 +352,71 @@ bool TouchXPT::pressed() {
   return read(x, y);
 }
 
-void TouchXPT::loadCalibration() {
-  Preferences prefs;
-  prefs.begin("cydcal", true);
-  uint16_t magic = prefs.getUShort("magic", 0);
-  if (magic == CAL_MAGIC) {
-    int xmn = prefs.getShort("xMin", TOUCH_FALLBACK_MIN);
-    int xmx = prefs.getShort("xMax", TOUCH_FALLBACK_MAX);
-    int ymn = prefs.getShort("yMin", TOUCH_FALLBACK_MIN);
-    int ymx = prefs.getShort("yMax", TOUCH_FALLBACK_MAX);
-    bool sane = (xmx - xmn > 300) && (ymx - ymn > 300) &&
-                (xmn >= -2048) && (xmx <= 4096) &&
-                (ymn >= -2048) && (ymx <= 4096);
-    if (!sane) { prefs.end(); return; }
-    cal.valid   = true;
-    cal.xFromY  = prefs.getBool("xFromY", false);
-    cal.xInv    = prefs.getBool("xInv", false);
-    cal.yFromX  = prefs.getBool("yFromX", false);
-    cal.yInv    = prefs.getBool("yInv", false);
-    cal.xMin    = prefs.getShort("xMin", TOUCH_FALLBACK_MIN);
-    cal.xMax    = prefs.getShort("xMax", TOUCH_FALLBACK_MAX);
-    cal.yMin    = prefs.getShort("yMin", TOUCH_FALLBACK_MIN);
-    cal.yMax    = prefs.getShort("yMax", TOUCH_FALLBACK_MAX);
+bool TouchXPT::longPress(uint32_t holdMs, int tolPx) {
+  int x, y;
+  read(x, y);  // refresh (cheap inside the sample cadence)
+  if (!_wasDown || _longFired) return false;
+  if ((uint32_t)(millis() - _downAt) < holdMs) return false;
+  if (_maxMove > tolPx || iabs(_mapX - _downX) > tolPx ||
+      iabs(_mapY - _downY) > tolPx) {
+    return false;
   }
+  _longFired = true;
+  return true;
+}
+
+TouchSwipe TouchXPT::swipe(int minDistPx) {
+  int x, y;
+  read(x, y);
+  if (!_swipeValid) return TouchSwipe::None;
+  _swipeValid = false;
+  int dx = _swipeDx;
+  int dy = _swipeDy;
+  if (minDistPx < 1) minDistPx = 1;
+  if (iMax(iabs(dx), iabs(dy)) < minDistPx) return TouchSwipe::None;
+  if (iabs(dx) >= iabs(dy)) {
+    return dx > 0 ? TouchSwipe::Right : TouchSwipe::Left;
+  }
+  return dy > 0 ? TouchSwipe::Down : TouchSwipe::Up;
+}
+
+uint32_t TouchXPT::pressDuration() const {
+  if (_wasDown) return (uint32_t)(millis() - _downAt);
+  return _lastPressMs;
+}
+
+uint32_t TouchXPT::idleMs() const {
+  if (_wasDown) return 0;
+  return (uint32_t)(millis() - _lastActivityAt);
+}
+
+void TouchXPT::loadCalibration() {
+  // Always start from sensible defaults so a missing, unreadable or corrupt
+  // NVS record can never leave a half-old calibration active.
+  cal = TouchCal{};
+  Preferences prefs;
+  if (!prefs.begin("cydcal", true)) return;
+  uint16_t magic = prefs.getUShort("magic", 0);
+  if (magic != CAL_MAGIC) {
+    prefs.end();
+    return;
+  }
+  TouchCal c;
+  c.xFromY = prefs.getBool("xFromY", false);
+  c.xInv = prefs.getBool("xInv", false);
+  c.yFromX = prefs.getBool("yFromX", false);
+  c.yInv = prefs.getBool("yInv", false);
+  c.xMin = prefs.getShort("xMin", TOUCH_FALLBACK_MIN);
+  c.xMax = prefs.getShort("xMax", TOUCH_FALLBACK_MAX);
+  c.yMin = prefs.getShort("yMin", TOUCH_FALLBACK_MIN);
+  c.yMax = prefs.getShort("yMax", TOUCH_FALLBACK_MAX);
+  c.valid = true;
+  if (calibrationSane(c)) cal = c;
   prefs.end();
 }
 
 void TouchXPT::saveCalibration() {
+  if (!cal.valid || !calibrationSane(cal)) return;
   Preferences prefs;
   if (!prefs.begin("cydcal", false)) return;
   // Write the fields first and the magic marker LAST, so an interrupted write

@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+class TFT_eSPI;
+
 // Extra explicit palette colours. Declared here (instead of config.h) so the
 // theme engine owns them; config.h keeps the original 11 C_* globals.
 extern uint16_t C_WARN;     // warnings / caution highlights
@@ -32,7 +34,11 @@ enum {
   THEME_PATTERN_RADAR = 6,
   THEME_PATTERN_HEX = 7,
   THEME_PATTERN_GRID = 8,
-  THEME_PATTERN_STARS = 9
+  THEME_PATTERN_STARS = 9,
+  THEME_PATTERN_FINS = 10,      // Flipper: fin strokes + wake ticks
+  THEME_PATTERN_RINGS = 11,     // White: soft concentric echo rings
+  THEME_PATTERN_CIRCUITS = 12,  // Orange: orthogonal traces + pads
+  THEME_PATTERN_CHEVRON = 13    // Magenta: neon chevron rows
 };
 
 // Panel / button shapes returned by themeShape().
@@ -92,3 +98,28 @@ void themeColors(uint8_t i, uint16_t out[11]);
 // Fills out[0..14]: bg, panel, panel2, border, pri, sec, cyan, text, muted,
 // good, warn, bad, sel, pressed, track.
 void themeFull(uint8_t i, uint16_t out[15]);
+
+// Layered surfaces / soft-edge metadata. Pass -1 for the active theme.
+// Values in the table are explicit and contrast-checked (text/accent roles
+// >= 4.68:1 on card and panel; text >= 5:1 on panel2 and bg); 0 in the table
+// falls back to the nearest base palette slot so partial rows stay safe.
+uint16_t themeCard(int i = -1);     // inner card face (deeper layer)
+uint16_t themeFrame(int i = -1);    // soft panel frame / edge tint
+uint16_t themeGlow(int i = -1);     // highlight / halo tint
+uint16_t themeAccent2(int i = -1);  // secondary accent / gradient end
+uint16_t themeMix(uint16_t a, uint16_t b, uint8_t t);  // blend two RGB565 colours
+uint8_t themePadX(int i = -1);      // outer content margin px (add ~4 on 480)
+uint8_t themePadY(int i = -1);      // inner panel/card padding px
+uint8_t themeGap(int i = -1);       // gap between cards/rows px
+uint8_t themeRadius(int i = -1);    // base soft corner radius px
+uint8_t themeEdge(int i = -1);      // 0 crisp, 1 soft, 2 glow
+uint8_t themeFrameW(int i = -1);    // preferred panel border width px
+uint8_t themeDensity(int i = -1);   // pattern density: 0 none, 1 sparse, 2 normal, 3 dense
+uint8_t themeInk(int i = -1);       // pattern ink strength (mix565 t, low by design)
+
+// Paints the theme's backdrop motif in the content band only (between header
+// and footer), saving/restoring TFT text state in one startWrite/endWrite.
+// Deterministic, integer-only; no full-screen per-pixel loops.
+void themePaintBackdrop(TFT_eSPI &t, int x, int y, int w, int h, int idx = -1);
+// Same motif scaled into an arbitrary rect (picker/preview mini skins).
+void themePaintSample(TFT_eSPI &t, int x, int y, int w, int h, int idx = -1);

@@ -94,6 +94,20 @@ BOOT is configured as an input with pull-up. The shared exit poll requires
 react to BOOT or a tap in the header band (`y < 40`). BOOT held during the boot
 splash waits for release before the calibration wizard starts.
 
+### Onboard extras (confirmed 2.8" CYD only)
+
+| Signal | GPIO | Notes |
+| --- | --- | --- |
+| RGB status LED R / G / B | 4 / 16 / 17 | Common-anode, active low; PWM via LEDC |
+| LDR (light sensor) | 34 | Input-only ADC; raw is high in the dark on the CYD |
+
+`config.h` enables these only when `TFT_BL == 21` (`CYD_HAS_RGB_LED` and
+`CYD_HAS_LDR`), which matches the confirmed 2.8" ESP32-2432S028R board. The
+3.5" CYD has different wiring, so both features compile out there and
+`SYSTEM -> STATUS LED` / `SYSTEM -> AUTO-BRIGHT` have no hardware effect. On
+the 2.8" board the RGB LED shows boot, idle, scan, portal and error patterns
+and the LDR feeds smoothed auto-brightness (40..255).
+
 ## Buses and why HSPI matters
 
 The ESP32 has two general-purpose SPI peripherals used here:
@@ -156,7 +170,7 @@ access remounts the card.
 ### Serial console
 
 - Monitor speed is 115200 in `platformio.ini` (8N1).
-- At boot the firmware prints a banner with `Cydra` and the version (0.4.0 in
+- At boot the firmware prints a banner with `Cydra` and the version (0.5.0 in
   this tree) plus the reset reason.
   `UI::begin()` logs `[UI] panel WxH, touch calibrated|uncalibrated` and the
   `[CAL]` calibration map. Touch calibration prints corner and center values.
@@ -216,6 +230,10 @@ the image that matches the board.
   few times to clear ghost presses.
 - **GPIO12 is a strapping pin:** it is wired as TFT MISO on these boards. Do not
   add external pull-ups to that line.
+- **2.8-inch extras are board-specific:** the RGB LED (GPIO 4/16/17) and LDR
+  (GPIO 34) paths are built only for the confirmed 2.8" pinout. Clones that
+  route those pins differently can show wrong LED colors or incorrect
+  auto-brightness; disable `STATUS LED` and `AUTO-BRIGHT` on such boards.
 - **Raw frame injection:** `platformio.ini` passes
   `-Wl,--allow-multiple-definition` so the firmware's
   `ieee80211_raw_frame_sanity_check` stub replaces the precompiled one. Removing

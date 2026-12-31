@@ -2,14 +2,19 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <NimBLEHIDDevice.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <SD.h>
 #include <SPI.h>
 #include <strings.h>
+#include <string>
 #include <esp_chip_info.h>
 #include <esp_system.h>
+#include <esp_mac.h>
+#include <esp_partition.h>
+#include <nvs.h>
 #include "config.h"
 #include "theme.h"
 #include "ui.h"
@@ -35,16 +40,129 @@ void clipText(char *s, size_t maxChars) {
   s[maxChars - 1] = 0;
 }
 
+// Truncate for proportional FONT2 (TFT_eSPI font 2), appending "..".
+void fitFont2(TFT_eSPI &t, const char *in, char *out, size_t outSize,
+              int maxPx) {
+  if (outSize == 0) return;
+  snprintf(out, outSize, "%s", in ? in : "");
+  if (t.textWidth(out, 2) <= maxPx) return;
+  char cand[128];
+  size_t len = strlen(out);
+  for (size_t keep = len; keep > 0;) {
+    keep--;
+    while (keep > 0 && ((uint8_t)out[keep] & 0xC0) == 0x80) keep--;
+    if (keep + 3 > sizeof(cand)) continue;
+    memcpy(cand, out, keep);
+    cand[keep] = '.';
+    cand[keep + 1] = '.';
+    cand[keep + 2] = 0;
+    if (t.textWidth(cand, 2) <= maxPx) {
+      snprintf(out, outSize, "%s", cand);
+      return;
+    }
+  }
+  snprintf(out, outSize, "..");
+}
+
 void drawRow(TFT_eSPI &t, int x, int y, int w, int h, uint16_t bg) {
   t.fillRect(x, y, w, h, bg);
 }
 
-void infoLine(TFT_eSPI &t, int y, const char *label, const char *value) {
-  t.setTextDatum(TL_DATUM);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString(label, 12, y, 1);
-  t.setTextColor(C_TEXT, C_BG);
-  t.drawString(value, 92, y, 1);
+// Soft card: 1px drop lip, rounded face, thin border. Shared by list rows,
+// result panels and picker cards so padding and soft edges stay consistent.
+void softCard(TFT_eSPI &t, int x, int y, int w, int h, int r, uint16_t face,
+              uint16_t edge, uint16_t lip) {
+  t.fillRoundRect(x + 1, y + 2, w, h, r, lip);
+  t.fillRoundRect(x, y, w, h, r, face);
+  t.drawRoundRect(x, y, w, h, r, edge);
+}
+
+// Character wrap for detail overlays (GLCD font 1: 6 px per byte). Slices on
+// byte boundaries, which is fine for UUID/hex/ASCII; the last allowed line
+// ends in ".." when the source was cut short.
+void drawWrapped(TFT_eSPI &t, const char *s, int x, int y, int maxChars,
+                 int lines, int lineH, uint16_t fg, uint16_t bg) {
+  if (!s || maxChars < 1 || lines < 1) return;
+  if (maxChars > 70) maxChars = 70;
+  int len = (int)strlen(s);
+  int pos = 0;
+  t.setTextColor(fg, bg);
+  for (int l = 0; l < lines && pos < len; l++) {
+    int n = len - pos;
+    if (n > maxChars) n = maxChars;
+    char tmp[80];
+    memcpy(tmp, s + pos, n);
+    tmp[n] = 0;
+    if (l == lines - 1 && pos + n < len && n >= 2) {
+      tmp[n - 2] = '.';
+      tmp[n - 1] = '.';
+    }
+    t.drawString(tmp, x, y + l * lineH, 1);
+    pos += n;
+  }
+}
+
+const char *bleAddrTypeName(uint8_t t) {
+  switch (t) {
+    case 0: return "PUBLIC";
+    case 1: return "RANDOM";
+    case 2: return "PUBLIC_ID";
+    case 3: return "RANDOM_ID";
+    default: return "OTHER";
+  }
+}
+
+// Bounded UUID list ("u1, u2..") for the detail overlay.
+void bleFormatUUIDs(NimBLEAdvertisedDevice *dev, char *out, size_t cap) {
+  if (cap == 0) return;
+  out[0] = 0;
+  uint8_t cnt = dev->getServiceUUIDCount();
+  if (cnt == 0) {
+    snprintf(out, cap, "none");
+    return;
+  }
+  size_t pos = 0;
+  bool cut = cnt > 4;
+  for (uint8_t i = 0; i < cnt && i < 4; i++) {
+    std::string u = dev->getServiceUUID(i).toString();
+    size_t need = u.size() + (pos ? 2 : 0);
+    if (pos + need + 3 > cap) {
+      cut = true;
+      break;
+    }
+    if (pos) {
+      out[pos++] = ',';
+      out[pos++] = ' ';
+    }
+    memcpy(out + pos, u.c_str(), u.size());
+    pos += u.size();
+    out[pos] = 0;
+  }
+  if (pos == 0) {
+    snprintf(out, cap, "..");
+  } else if (cut && pos + 3 <= cap) {
+    out[pos++] = '.';
+    out[pos++] = '.';
+    out[pos] = 0;
+  }
+}
+
+// Bounded manufacturer-data hex (first set, up to 10 bytes incl. company ID).
+void bleFormatMfr(NimBLEAdvertisedDevice *dev, char *out, size_t cap) {
+  if (cap == 0) return;
+  out[0] = 0;
+  if (dev->getManufacturerDataCount() == 0) return;
+  std::string md = dev->getManufacturerData(0);
+  if (md.empty()) return;
+  size_t n = md.size() > 10 ? 10 : md.size();
+  int pos = 0;
+  for (size_t i = 0; i < n; i++)
+    pos += snprintf(out + pos, cap - pos, "%02X", (uint8_t)md[i]);
+  if (md.size() > n && pos + 3 <= (int)cap) {
+    out[pos++] = '.';
+    out[pos++] = '.';
+    out[pos] = 0;
+  }
 }
 
 // BLE scan sink: NimBLE reports results on its host task, so the table is
@@ -52,7 +170,10 @@ void infoLine(TFT_eSPI &t, int y, const char *label, const char *value) {
 struct BleRow {
   char name[28];
   char addr[20];
+  char uuids[48];   // bounded service UUID list, "none" when empty
+  char mfr[24];     // bounded manufacturer data hex, empty when absent
   int rssi;
+  uint8_t addrType;
   bool used;
 };
 BleRow gBleRows[32];
@@ -63,9 +184,12 @@ class BleScanSink : public NimBLEAdvertisedDeviceCallbacks {
   void onResult(NimBLEAdvertisedDevice *dev) override {
     if (!dev) return;
     bool named = dev->haveName();
-    char name[28], addr[20];
+    char name[28], addr[20], uuids[48], mfr[24];
     snprintf(name, sizeof(name), "%s", named ? dev->getName().c_str() : "(no name)");
     snprintf(addr, sizeof(addr), "%s", dev->getAddress().toString().c_str());
+    bleFormatUUIDs(dev, uuids, sizeof(uuids));
+    bleFormatMfr(dev, mfr, sizeof(mfr));
+    uint8_t atype = dev->getAddressType();
     int rssi = dev->getRSSI();
     if (rssi > 127) rssi = 127;
     if (rssi < -128) rssi = -128;
@@ -86,6 +210,9 @@ class BleScanSink : public NimBLEAdvertisedDeviceCallbacks {
       } else if (named && strcmp(gBleRows[slot].name, "(no name)") == 0) {
         snprintf(gBleRows[slot].name, sizeof(gBleRows[slot].name), "%s", name);
       }
+      memcpy(gBleRows[slot].uuids, uuids, sizeof(uuids));
+      memcpy(gBleRows[slot].mfr, mfr, sizeof(mfr));
+      gBleRows[slot].addrType = atype;
       gBleRows[slot].rssi = rssi;
       gBleRowsGen++;
     }
@@ -115,6 +242,70 @@ void settleExit(UI &ui) {
   while (digitalRead(0) == LOW && millis() - t0 < 400) delay(5);
 }
 
+// Module-owned loops must poll the screensaver every pass. When it owns the
+// panel, skip drawing and input (callers keep their background work alive).
+bool ssActive(UI &ui, uint32_t ms = 8) {
+  if (!ui.screensaverTick()) return false;
+  delay(ms);
+  return true;
+}
+
+// One-shot wake signal plus a bounded drain of the finger that woke the
+// saver, so raw read() loops cannot replay the wake tap as a game/key press.
+bool ssJustWoke(UI &ui) {
+  if (!ui.screensaverJustWoke()) return false;
+  ui.waitRelease(500);
+  return true;
+}
+
+// Non-blocking tap wait for modal/static screens: unlike UI::waitTap this
+// keeps ticking the screensaver and returns SS_WAIT_WOKE so the caller can
+// repaint its screen before waiting again.
+enum { SS_WAIT_BACK = 0, SS_WAIT_TAP = 1, SS_WAIT_WOKE = 2 };
+
+int ssWaitTap(UI &ui, int &x, int &y, bool allowBoot = true) {
+  uint32_t held = millis();
+  while (ui.touch().pressed() && millis() - held < 500) delay(10);
+  ui.touch().clearLatch();
+  for (;;) {
+    if (ssActive(ui, 8)) continue;
+    if (ssJustWoke(ui)) return SS_WAIT_WOKE;
+    if (allowBoot && digitalRead(0) == LOW) {
+      delay(25);
+      if (digitalRead(0) == LOW) {
+        while (digitalRead(0) == LOW) delay(10);
+        return SS_WAIT_BACK;
+      }
+    }
+    int tx = 0, ty = 0;
+    if (ui.touch().takeTap(tx, ty)) {
+      ui.touch().clearLatch();
+      uint32_t rel = millis();
+      while (ui.touch().pressed() && millis() - rel < 1500) delay(8);
+      ui.touch().clearLatch();
+      x = tx;
+      y = ty;
+      return ui.isBack(tx, ty) ? SS_WAIT_BACK : SS_WAIT_TAP;
+    }
+    delay(8);
+  }
+}
+
+const char *wifiAuthName(wifi_auth_mode_t a) {
+  switch (a) {
+    case WIFI_AUTH_OPEN: return "OPEN (no encryption)";
+    case WIFI_AUTH_WEP: return "WEP";
+    case WIFI_AUTH_WPA_PSK: return "WPA-PSK";
+    case WIFI_AUTH_WPA2_PSK: return "WPA2-PSK";
+    case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2-PSK";
+    case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2-Enterprise";
+    case WIFI_AUTH_WPA3_PSK: return "WPA3-PSK";
+    case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3-PSK";
+    case WIFI_AUTH_WAPI_PSK: return "WAPI-PSK";
+    default: return "UNKNOWN";
+  }
+}
+
 }  // namespace
 
 namespace modules {
@@ -124,59 +315,93 @@ void smiley(UI &ui) {
 }
 
 void wifiScan(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   int W = t.width();
   int H = t.height();
   const int GUT = UI_GUTTER;
-  const int rx = 4, rw = W - rx - GUT;   // rows end where the rail begins
+  const bool bigW = W >= 400;
+  const int padW = bigW ? 14 : 10;
+  const int rx = bigW ? 8 : 6, rw = W - GUT - 2 * rx;
 
-  while (true) {
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect();
-    delay(120);
+  auto radioOff = [&]() {
+    WiFi.setAutoReconnect(true);
+    WiFi.scanDelete();
+    WiFi.mode(WIFI_OFF);
+  };
 
+  auto drawScanning = [&]() {
     ui.paintBackground();
     ui.header("WI-FI SCAN");
     t.setTextDatum(TL_DATUM);
     t.setTextColor(C_MUTED, C_BG);
-    t.drawString("Scanning 2.4 GHz.", 12, 48, 2);
+    t.drawString("Scanning 2.4 GHz...", 12, 48, 2);
+  };
 
-    // Async scan so header X / BOOT stay live while the radio sweeps.
-    int found = WiFi.scanNetworks(true, true);   // async, include hidden
-    uint32_t dotAt = millis();
-    int dots = 1;
-    while (found == WIFI_SCAN_RUNNING) {
+  while (true) {
+    while (ssActive(ui)) {}
+    (void)ssJustWoke(ui);
+    drawScanning();
+
+    // Clean STA start: clear stale scan state, never erase saved config.
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(false);
+    WiFi.mode(WIFI_STA);
+    delay(150);
+    WiFi.disconnect(false, false);   // no radio-off, keep saved credentials
+    delay(80);
+    WiFi.scanDelete();
+
+    // Full radio reset between attempts: scanDelete alone does not stop an
+    // in-flight scan or clear the WIFI_SCANNING_BIT.
+    auto radioReset = [&]() {
+      esp_wifi_scan_stop();
+      WiFi.scanDelete();
+      WiFi.mode(WIFI_OFF);
+      delay(150);
+      WiFi.mode(WIFI_STA);
+      delay(150);
+    };
+
+    int found = WIFI_SCAN_FAILED;
+    // Blocking scan is the primary path: the async scan fails reliably on this
+    // radio (scanComplete=-2). The UI text stays static while the sweep runs.
+    for (int attempt = 1; attempt <= 2; attempt++) {
+      while (ssActive(ui)) {}
+      if (ssJustWoke(ui)) drawScanning();
       if (ui.exitRequested(false)) {
-        WiFi.scanDelete();
-        WiFi.mode(WIFI_OFF);
+        radioOff();
         settleExit(ui);
         return;
       }
-      if (millis() - dotAt >= 300) {
-        dotAt = millis();
-        char s[32];
-        int nd = 1 + (dots++ % 3);
-        snprintf(s, sizeof(s), "Scanning 2.4 GHz%.*s", nd, "...");
-        t.fillRect(10, 46, W - 20, 20, C_BG);
-        t.setTextDatum(TL_DATUM);
-        t.setTextColor(C_MUTED, C_BG);
-        t.drawString(s, 12, 48, 2);
+      if (attempt > 1) {
+        Serial.printf("[SCAN] retry %d/2 (wifi status=%d)\n", attempt,
+                      (int)WiFi.status());
+        radioReset();
       }
-      found = WiFi.scanComplete();
-      delay(10);
+      WiFi.scanDelete();
+      Serial.printf("[SCAN] blocking attempt %d (wifi status=%d)\n", attempt,
+                    (int)WiFi.status());
+      found = WiFi.scanNetworks(false, true);
+      if (found >= 0) break;
+      Serial.printf("[SCAN] blocking attempt %d failed (%d) status=%d\n",
+                    attempt, found, (int)WiFi.status());
+      found = WIFI_SCAN_FAILED;
+      WiFi.scanDelete();
+      if (attempt < 2) delay(200);
+    }
+    if (found < 0) WiFi.scanDelete();
+
+    while (ssActive(ui)) {}
+    if (ssJustWoke(ui)) drawScanning();
+    if (ui.exitRequested(false)) {
+      radioOff();
+      settleExit(ui);
+      return;
     }
 
-    ui.paintBackground();
-    ui.header("WI-FI SCAN");
-    t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_ACCENT, C_BG);
-    char line[48];
-    snprintf(line, sizeof(line), "%d networks found", found < 0 ? 0 : found);
-    t.drawString(line, 12, 42, 2);
-
     int order[64];
-    int n = found > 64 ? 64 : found;
+    int n = found > 64 ? 64 : (found < 0 ? 0 : found);
     for (int i = 0; i < n; i++) order[i] = i;
     for (int i = 0; i < n; i++) {
       for (int j = i + 1; j < n; j++) {
@@ -188,91 +413,268 @@ void wifiScan(UI &ui) {
       }
     }
 
-    const int top = 64;
-    const int rowH = 22;
-    const int rows = (H - top - FOOTER_H - 2) / rowH;
+    const int top = 56;
+    const int rowH = bigW ? 32 : 26;
+    const int rgap = bigW ? 6 : 5;
+    const int bottomLim = H - FOOTER_H - 4;
+    int rows = (bottomLim - top + rgap) / (rowH + rgap);
+    if (rows < 1) rows = 1;
+    const int gridH = rows * rowH + (rows - 1) * rgap;
+    const int y0 = top + (bottomLim - top - gridH) / 2;
+    const uint16_t lipW = ui.shade(C_BG, -26);
     int first = 0;
 
     auto drawPage = [&]() {
-      t.fillRect(0, top - 4, W, rows * rowH + 6, C_BG);
+      t.fillRect(0, top - 2, W, bottomLim - top + 4, C_BG);
+      t.setTextSize(1);
       for (int i = first; i < n && i < first + rows; i++) {
         int idx = order[i];
-        int y = top + (i - first) * rowH;
-        uint16_t bg = (i & 1) ? C_PANEL : C_BG;
-        t.fillRoundRect(rx, y, rw, rowH - 2, 3, bg);
+        int y = y0 + (i - first) * (rowH + rgap);
         String ssid = WiFi.SSID(idx);
         if (ssid.length() == 0) ssid = "<hidden>";
         if (WiFi.encryptionType(idx) != WIFI_AUTH_OPEN) ssid += " *";
-        char left[64];
-        ui.textFit(ssid.c_str(), left, sizeof(left), rw - 124, 2);
         int rssi = WiFi.RSSI(idx);
         char right[20];
-        snprintf(right, sizeof(right), "2.4G ch%u %d", WiFi.channel(idx), rssi);
+        snprintf(right, sizeof(right), "ch%d %d", (int)WiFi.channel(idx), rssi);
+        // Measure the right label in the font actually drawn (FONT2) and give
+        // the SSID every remaining pixel minus inner padding and a gap.
+        int rightW = t.textWidth(right, 2);
+        int leftMax = rw - padW * 2 - rightW - 8;
+        if (leftMax < 24) leftMax = 24;
+        char left[64];
+        fitFont2(t, ssid.c_str(), left, sizeof(left), leftMax);
+        softCard(t, rx, y, rw, rowH, 6, C_PANEL, C_GREEN_DIM, lipW);
+        int ty = y + (rowH - 16) / 2;
         t.setTextDatum(TL_DATUM);
-        t.setTextColor(C_TEXT, bg);
-        t.drawString(left, rx + 8, y + 3, 2);
+        t.setTextColor(C_TEXT, C_PANEL);
+        t.drawString(left, rx + padW, ty, 2);
         uint16_t rc = rssi > -60 ? C_GOOD : (rssi > -75 ? C_ACCENT : C_BAD);
         t.setTextDatum(TR_DATUM);
-        t.setTextColor(rc, bg);
-        t.drawString(right, rx + rw - 8, y + 3, 2);
+        t.setTextColor(rc, C_PANEL);
+        t.drawString(right, rx + rw - padW, ty, 2);
       }
       t.setTextDatum(TL_DATUM);
       if (n > rows) {
         int cxg = W - GUT / 2;
-        int trackY = top + 6, trackH = rows * rowH - 12;
+        int gBot = y0 + gridH;
+        int trackY = y0 + 10, trackH = gridH - 20;
         t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
         int knobH = trackH * rows / n;
         if (knobH < 10) knobH = 10;
         int span = n - rows;
-        int knobY = trackY + (trackH - knobH) * (span > 0 ? first / span : 0);
+        int knobY = trackY + (span > 0 ? (trackH - knobH) * first / span : 0);
         t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
-        t.fillTriangle(cxg - 5, top + 9, cxg + 5, top + 9, cxg, top + 1, C_AMBER);
-        t.fillTriangle(cxg - 5, top + rows * rowH - 5, cxg + 5, top + rows * rowH - 5,
-                       cxg, top + rows * rowH + 3, C_AMBER);
+        t.fillTriangle(cxg - 5, y0 + 9, cxg + 5, y0 + 9, cxg, y0 + 1, C_AMBER);
+        t.fillTriangle(cxg - 5, gBot - 9, cxg + 5, gBot - 9, cxg, gBot - 1,
+                       C_AMBER);
       }
     };
 
-    if (n <= 0) {
-      t.setTextColor(C_MUTED, C_BG);
-      t.drawString(n < 0 ? "Scan busy. Tap to retry." : "Nothing in range. Tap to rescan.",
-                   12, 70, 2);
-    } else {
-      drawPage();
-    }
+    auto drawList = [&]() {
+      ui.paintBackground();
+      ui.header("WI-FI SCAN");
+      t.setTextDatum(TL_DATUM);
+      t.fillRoundRect(rx, 39, 4, 15, 2, found < 0 ? C_BAD : C_AMBER);
+      t.setTextColor(found < 0 ? C_BAD : C_ACCENT, C_BG);
+      char line[48];
+      if (found < 0) {
+        Serial.printf("[SCAN] failed after retries (%d) status=%d\n", found,
+                      (int)WiFi.status());
+        snprintf(line, sizeof(line), "Scan failed");
+      } else if (found > 64) {
+        snprintf(line, sizeof(line), "64+ networks found");
+      } else {
+        snprintf(line, sizeof(line), "%d networks found", found);
+      }
+      t.drawString(line, rx + 12, 38, 2);
+      if (found < 0 || n <= 0) {
+        const bool bad = found < 0;
+        int cy = y0, chh = 84;
+        softCard(t, rx, cy, rw, chh, 8, C_PANEL, bad ? C_BAD : C_GREEN_DIM, lipW);
+        t.fillRoundRect(rx + padW, cy + 14, 4, 22, 2, bad ? C_BAD : C_AMBER);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(bad ? C_BAD : C_TEXT, C_PANEL);
+        t.drawString(bad ? "Scan failed" : "Nothing in range", rx + padW + 12,
+                     cy + 14, 2);
+        char fitH[72];
+        ui.textFit(bad ? "Radio did not answer. Tap to retry."
+                       : "No 2.4 GHz networks heard. Tap to rescan.",
+                   fitH, sizeof(fitH), rw - padW * 2 - 12, 1);
+        t.setTextColor(C_MUTED, C_PANEL);
+        t.drawString(fitH, rx + padW + 12, cy + 38, 1);
+        ui.pill(rx + padW + 12, cy + 54, 108, 18,
+                bad ? "TAP = RETRY" : "TAP = RESCAN", C_BG,
+                bad ? C_BAD : C_AMBER);
+      } else {
+        drawPage();
+      }
+      ui.footer("HOLD ROW=INFO  TAP=RESCAN  SIDE=PAGE  X=BACK");
+    };
 
-    ui.footer("2.4G ONLY  TAP=RESCAN SIDE=PAGE BOOT=BACK");
+    // Row detail overlay: full SSID, BSSID, channel, auth, RSSI, band. Any
+    // tap (or X / BOOT) closes it and hands back to the list.
+    auto showDetail = [&](int idx) {
+      String ssid = WiFi.SSID(idx);
+      if (ssid.length() == 0) ssid = "(hidden)";
+      char bssid[24];
+      snprintf(bssid, sizeof(bssid), "%s", WiFi.BSSIDstr(idx).c_str());
+      int ch = WiFi.channel(idx);
+      wifi_auth_mode_t auth = WiFi.encryptionType(idx);
+      const char *aname = wifiAuthName(auth);
+      int rssi = WiFi.RSSI(idx);
+      char chbuf[32];
+      if (ch >= 1 && ch <= 13)
+        snprintf(chbuf, sizeof(chbuf), "ch %d  (%d MHz)", ch, 2407 + ch * 5);
+      else if (ch == 14)
+        snprintf(chbuf, sizeof(chbuf), "ch 14  (2484 MHz)");
+      else
+        snprintf(chbuf, sizeof(chbuf), "ch %d", ch);
+      char rbuf[32];
+      const char *q = rssi > -60 ? "good" : (rssi > -75 ? "fair" : "weak");
+      snprintf(rbuf, sizeof(rbuf), "%d dBm  (%s)", rssi, q);
+      uint16_t rc = rssi > -60 ? C_GOOD : (rssi > -75 ? C_ACCENT : C_BAD);
+
+      for (;;) {
+        ui.paintBackground();
+        ui.header("NETWORK", true);
+        const int dTop = 38, dBot = H - FOOTER_H - 4;
+        const int innerW = rw - padW * 2;
+        softCard(t, rx, dTop, rw, 42, 8, C_PANEL, C_GREEN_DIM, lipW);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_MUTED, C_PANEL);
+        t.drawString("SSID", rx + padW, dTop + 5, 1);
+        if (t.textWidth(ssid.c_str(), 2) <= innerW) {
+          t.setTextColor(C_TEXT, C_PANEL);
+          t.drawString(ssid, rx + padW, dTop + 17, 2);
+        } else {
+          char sf[80];
+          ui.textFit(ssid.c_str(), sf, sizeof(sf), innerW, 1);
+          t.setTextColor(C_TEXT, C_PANEL);
+          t.drawString(sf, rx + padW, dTop + 20, 1);
+        }
+        const int rowsTop = dTop + 46;
+        const int rpitch = (dBot - rowsTop) / 5;
+        const int rh = rpitch - 4;
+        const int lw = 60;
+        const int vx = rx + padW + lw;
+        const int vw = rw - padW * 2 - lw;
+        const char *labels[5] = {"BSSID", "CHANNEL", "AUTH", "RSSI", "BAND"};
+        const char *vals[5] = {bssid, chbuf, aname, rbuf,
+                               "2.4 GHz (20 MHz), ch 1-13"};
+        const uint16_t vcols[5] = {C_TEXT, C_TEXT,
+                                   auth == WIFI_AUTH_OPEN ? C_AMBER : C_TEXT, rc,
+                                   C_TEXT};
+        for (int i = 0; i < 5; i++) {
+          int y = rowsTop + i * rpitch;
+          softCard(t, rx, y, rw, rh, 6, C_PANEL, C_GREEN_DIM, lipW);
+          uint8_t vsz = 1;
+          if (rh >= 26 && t.textWidth(vals[i], 2) <= vw) vsz = 2;
+          char fitv[48];
+          if (vsz == 2) snprintf(fitv, sizeof(fitv), "%s", vals[i]);
+          else ui.textFit(vals[i], fitv, sizeof(fitv), vw, 1);
+          t.setTextDatum(TL_DATUM);
+          t.setTextColor(C_MUTED, C_PANEL);
+          t.drawString(labels[i], rx + padW, y + (rh - 8) / 2, 1);
+          t.setTextColor(vcols[i], C_PANEL);
+          t.drawString(fitv, vx, y + (rh - 8 * vsz) / 2, vsz);
+        }
+        ui.footer("TAP / X = CLOSE");
+        int tx, ty;
+        if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
+      }
+    };
+
+    drawList();
 
     bool rescan = false;
+    bool wasDown = false, lpDone = false;
+    int lastX = -1, lastY = -1;
     while (!rescan) {
-      int x, y;
-      bool got = ui.waitTap(x, y, true);
-      if (!got || (x < 44 && y < HEADER_H)) {
-        WiFi.scanDelete();
-        WiFi.mode(WIFI_OFF);
+      if (ssActive(ui)) continue;
+      if (ssJustWoke(ui)) {
+        drawList();
+        wasDown = false;
+        lpDone = false;
+        lastX = -1;
+        lastY = -1;
+        ui.touch().clearLatch();
+        continue;
+      }
+      if (ui.exitRequested(false)) {
+        radioOff();
+        settleExit(ui);
         return;
       }
-      if (n > rows && x >= W - GUT && y >= top - 4) {
-        first = (first + rows >= n) ? 0 : first + rows;
-        drawPage();
-      } else {
-        rescan = true;
+      if (ui.touch().longPress(650, 14)) {
+        const TouchStats &st = ui.touch().stats();
+        int px = st.lastX, py = st.lastY;
+        int hit = -1;
+        if (px >= rx && px < rx + rw && py >= y0 && py < y0 + gridH) {
+          int rel = py - y0;
+          int row = rel / (rowH + rgap);
+          int inRow = rel - row * (rowH + rgap);
+          if (row >= 0 && row < rows && inRow < rowH && first + row < n)
+            hit = order[first + row];
+        }
+        lpDone = true;
+        lastX = -1;
+        lastY = -1;
+        ui.touch().clearLatch();
+        ui.waitRelease(600);
+        if (hit >= 0) {
+          showDetail(hit);
+          drawList();
+        }
+        wasDown = false;
+        continue;
       }
+      int x = 0, y = 0;
+      bool down = ui.touch().read(x, y);
+      if (down) {
+        if (!wasDown) lpDone = false;
+        lastX = x;
+        lastY = y;
+        wasDown = true;
+      } else if (wasDown) {
+        wasDown = false;
+        if (!lpDone) {
+          if (n > rows && lastX >= W - GUT && lastY >= top - 4 &&
+              lastY < H - FOOTER_H) {
+            first = (first + rows >= n) ? 0 : first + rows;
+            drawPage();
+          } else if (lastY >= HEADER_H + 8) {
+            rescan = true;
+          }
+        }
+        lastX = -1;
+        lastY = -1;
+      }
+      delay(8);
     }
-    WiFi.scanDelete();
+    if (rescan) ui.waitRelease(1200);
+    radioOff();
   }
 }
 
 void bleScan(UI &ui) {
+  ui.screensaverReset();
   if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("cydra");
 
   TFT_eSPI &t = ui.tft();
   int W = t.width();
   int H = t.height();
   const int GUT = UI_GUTTER;
-  const int rx = 4, rw = W - rx - GUT;
-  const int top = 62;
-  const int rowH = 32;
-  const int rowsVisible = (H - top - FOOTER_H - 2) / rowH;
+  const bool big = W >= 400;
+  const int pad = big ? 14 : 10;
+  const int rx = big ? 8 : 6, rw = W - GUT - 2 * rx;
+  const int top = 56;
+  const int rowH = 32, rgap = big ? 6 : 5;
+  const int bottomLim = H - FOOTER_H - 4;
+  int rowsVisible = (bottomLim - top + rgap) / (rowH + rgap);
+  if (rowsVisible < 1) rowsVisible = 1;
+  const int gridH = rowsVisible * rowH + (rowsVisible - 1) * rgap;
+  const int y0 = top + (bottomLim - top - gridH) / 2;
+  const uint16_t lipB = ui.shade(C_BG, -26);
 
   NimBLEScan *scan = NimBLEDevice::getScan();
   static BleScanSink sink;
@@ -294,6 +696,7 @@ void bleScan(UI &ui) {
     char name[28];
     char addr[20];
     int rssi;
+    uint8_t slot;   // index into gBleRows, for the detail overlay
   };
   Row rows[32];
   int m = 0;
@@ -307,6 +710,7 @@ void bleScan(UI &ui) {
       snprintf(rows[m].name, sizeof(rows[m].name), "%s", gBleRows[i].name);
       snprintf(rows[m].addr, sizeof(rows[m].addr), "%s", gBleRows[i].addr);
       rows[m].rssi = gBleRows[i].rssi;
+      rows[m].slot = (uint8_t)i;
       m++;
     }
     portEXIT_CRITICAL(&gBleRowsMux);
@@ -322,71 +726,172 @@ void bleScan(UI &ui) {
     if (first > 0 && first >= m) first = 0;
   };
 
-  ui.paintBackground();
-  ui.header("BLE SCAN");
-  ui.footer(scanning ? "TAP SIDE = PAGE   X / BOOT = EXIT"
-                     : "SCAN FAILED   X / BOOT = EXIT");
-
   auto drawStatus = [&]() {
-    t.fillRect(0, 36, W - GUT, 24, C_BG);
+    t.fillRect(0, 34, W, 22, C_BG);
+    t.fillRoundRect(rx, 39, 4, 15, 2, C_AMBER);
     t.setTextDatum(TL_DATUM);
     t.setTextColor(C_ACCENT, C_BG);
     char head[40];
     snprintf(head, sizeof(head), "%d devices", m);
-    t.drawString(head, 12, 40, 2);
+    t.drawString(head, rx + 12, 38, 2);
   };
 
   auto drawPage = [&]() {
-    t.fillRect(0, top - 4, W, rowsVisible * rowH + 6, C_BG);
+    t.fillRect(0, top - 2, W, bottomLim - top + 4, C_BG);
     if (m == 0) {
+      int cy = y0, chh = 76;
+      softCard(t, rx, cy, rw, chh, 8, C_PANEL, C_GREEN_DIM, lipB);
+      t.fillRoundRect(rx + pad, cy + 14, 4, 22, 2, C_AMBER);
       t.setTextDatum(TL_DATUM);
-      t.setTextColor(C_MUTED, C_BG);
-      t.drawString(scanning ? "Listening..." : "Scan unavailable.", rx + 8, top + 8, 2);
+      t.setTextColor(C_TEXT, C_PANEL);
+      t.drawString(scanning ? "Listening..." : "Scan unavailable.",
+                   rx + pad + 12, cy + 14, 2);
+      char fitH[64];
+      ui.textFit(scanning ? "BLE advertisements stream in live."
+                          : "Radio did not start. Exit and retry.",
+                 fitH, sizeof(fitH), rw - pad * 2 - 12, 1);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString(fitH, rx + pad + 12, cy + 40, 1);
+      t.setTextDatum(TL_DATUM);
       return;
     }
     for (int i = first; i < m && i < first + rowsVisible; i++) {
-      int y = top + (i - first) * rowH;
-      uint16_t bg = (i & 1) ? C_PANEL : C_BG;
-      t.fillRoundRect(rx, y, rw, rowH - 2, 3, bg);
+      int y = y0 + (i - first) * (rowH + rgap);
+      softCard(t, rx, y, rw, rowH, 6, C_PANEL, C_GREEN_DIM, lipB);
       t.setTextDatum(TL_DATUM);
-      t.setTextColor(C_TEXT, bg);
+      t.setTextColor(C_TEXT, C_PANEL);
       char nm[40];
-      ui.textFit(rows[i].name, nm, sizeof(nm), rw - 84, 2);
-      t.drawString(nm, rx + 8, y + 2, 2);
-      t.setTextColor(C_MUTED, bg);
-      t.drawString(rows[i].addr, rx + 8, y + 19, 1);
+      ui.textFit(rows[i].name, nm, sizeof(nm), rw - pad * 2 - 48, 2);
+      t.drawString(nm, rx + pad, y + 3, 2);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString(rows[i].addr, rx + pad, y + 20, 1);
 
       t.setTextDatum(TR_DATUM);
       uint16_t rc = rows[i].rssi > -60 ? C_GOOD : (rows[i].rssi > -80 ? C_ACCENT : C_BAD);
-      t.setTextColor(rc, bg);
+      t.setTextColor(rc, C_PANEL);
       char rbuf[12];
       snprintf(rbuf, sizeof(rbuf), "%d", rows[i].rssi);
-      t.drawString(rbuf, rx + rw - 8, y + 8, 2);
+      t.drawString(rbuf, rx + rw - pad, y + 3, 2);
     }
     t.setTextDatum(TL_DATUM);
     if (m > rowsVisible) {
       int cxg = W - GUT / 2;
-      int trackY = top + 6, trackH = rowsVisible * rowH - 12;
+      int gBot = y0 + gridH;
+      int trackY = y0 + 10, trackH = gridH - 20;
       t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
       int knobH = trackH * rowsVisible / m;
       if (knobH < 10) knobH = 10;
       int span = m - rowsVisible;
-      int knobY = trackY + (trackH - knobH) * (span > 0 ? first / span : 0);
+      int knobY = trackY + (span > 0 ? (trackH - knobH) * first / span : 0);
       t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
-      t.fillTriangle(cxg - 5, top + 9, cxg + 5, top + 9, cxg, top + 1, C_AMBER);
-      t.fillTriangle(cxg - 5, top + rowsVisible * rowH - 5, cxg + 5,
-                     top + rowsVisible * rowH - 5, cxg, top + rowsVisible * rowH + 3,
+      t.fillTriangle(cxg - 5, y0 + 9, cxg + 5, y0 + 9, cxg, y0 + 1, C_AMBER);
+      t.fillTriangle(cxg - 5, gBot - 9, cxg + 5, gBot - 9, cxg, gBot - 1,
                      C_AMBER);
     }
   };
 
+  auto drawScreen = [&]() {
+    ui.paintBackground();
+    ui.header("BLE SCAN");
+    ui.footer(scanning ? "TAP ROW=INFO  SIDE=PAGE  X/BOOT=EXIT"
+                       : "SCAN FAILED   X / BOOT = EXIT");
+    drawStatus();
+    drawPage();
+  };
+
+  // Device detail overlay: name, address + type, RSSI, service UUIDs and
+  // manufacturer data hex. Snapshot the BleRow under the lock, then any tap
+  // (or X / BOOT) closes it and the live scan picks back up.
+  auto showDetail = [&](int slot) {
+    BleRow d;
+    bool ok = false;
+    portENTER_CRITICAL(&gBleRowsMux);
+    if (slot >= 0 && slot < 32 && gBleRows[slot].used) {
+      d = gBleRows[slot];
+      ok = true;
+    }
+    portEXIT_CRITICAL(&gBleRowsMux);
+    if (!ok) return;
+    for (;;) {
+      ui.paintBackground();
+      ui.header("BLE DEVICE", true);
+      const int dTop = 38;
+      const int innerW = rw - pad * 2;
+      const int nameH = 40;
+      softCard(t, rx, dTop, rw, nameH, 8, C_PANEL, C_GREEN_DIM, lipB);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString("NAME", rx + pad, dTop + 5, 1);
+      if (t.textWidth(d.name, 2) <= innerW) {
+        t.setTextColor(C_TEXT, C_PANEL);
+        t.drawString(d.name, rx + pad, dTop + 16, 2);
+      } else {
+        char sf[40];
+        ui.textFit(d.name, sf, sizeof(sf), innerW, 1);
+        t.setTextColor(C_TEXT, C_PANEL);
+        t.drawString(sf, rx + pad, dTop + 20, 1);
+      }
+      const int lw = 64;
+      const int vx = rx + pad + lw;
+      const int vw = rw - pad * 2 - lw;
+      char addrLine[48];
+      snprintf(addrLine, sizeof(addrLine), "%s  %s", d.addr,
+               bleAddrTypeName(d.addrType));
+      char rssiLine[32];
+      const char *q = d.rssi > -60 ? "good" : (d.rssi > -80 ? "fair" : "weak");
+      snprintf(rssiLine, sizeof(rssiLine), "%d dBm  (%s)", d.rssi, q);
+      uint16_t rc = d.rssi > -60 ? C_GOOD : (d.rssi > -80 ? C_ACCENT : C_BAD);
+      auto drow = [&](int ry, int rrh, const char *label, const char *val,
+                      uint16_t vc) {
+        softCard(t, rx, ry, rw, rrh, 5, C_PANEL, C_GREEN_DIM, lipB);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_MUTED, C_PANEL);
+        t.drawString(label, rx + pad, ry + (rrh - 8) / 2, 1);
+        char fitv[52];
+        ui.textFit(val, fitv, sizeof(fitv), vw, 1);
+        t.setTextColor(vc, C_PANEL);
+        t.drawString(fitv, vx, ry + (rrh - 8) / 2, 1);
+      };
+      int y = dTop + nameH + 4;
+      drow(y, 20, "ADDRESS", addrLine, C_TEXT);
+      y += 22;
+      drow(y, 20, "RSSI", rssiLine, rc);
+      y += 24;
+      const int cardH = 40;
+      softCard(t, rx, y, rw, cardH, 6, C_PANEL, C_GREEN_DIM, lipB);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString("SERVICE UUIDs", rx + pad, y + 4, 1);
+      drawWrapped(t, d.uuids[0] ? d.uuids : "none", rx + pad, y + 15,
+                  innerW / 6, 2, 11, C_TEXT, C_PANEL);
+      y += cardH + 4;
+      softCard(t, rx, y, rw, cardH, 6, C_PANEL, C_GREEN_DIM, lipB);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString("MANUFACTURER DATA (hex)", rx + pad, y + 4, 1);
+      drawWrapped(t, d.mfr[0] ? d.mfr : "none", rx + pad, y + 15, innerW / 6, 2,
+                  11, C_AMBER, C_PANEL);
+      ui.footer("TAP / X = CLOSE");
+      int tx, ty;
+      if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
+    }
+  };
+
   snapshot();
-  drawStatus();
-  drawPage();
+  drawScreen();
   uint32_t lastGen = gBleRowsGen;
   uint32_t lastPoll = 0;
 
   for (;;) {
+    if (ssActive(ui)) continue;   // scan callbacks keep filling gBleRows
+    if (ssJustWoke(ui)) {
+      snapshot();
+      drawScreen();
+      lastGen = gBleRowsGen;
+      lastPoll = millis();
+      ui.touch().clearLatch();
+      continue;
+    }
     if (ui.exitRequested(false)) break;
     int x = 0, y = 0;
     if (ui.touch().takeTap(x, y)) {
@@ -395,6 +900,18 @@ void bleScan(UI &ui) {
         snapshot();
         drawStatus();
         drawPage();
+      } else if (x >= rx && x < rx + rw && y >= y0 && y < y0 + gridH) {
+        int rel = y - y0;
+        int row = rel / (rowH + rgap);
+        int inRow = rel - row * (rowH + rgap);
+        if (row >= 0 && row < rowsVisible && inRow < rowH && first + row < m) {
+          int slot = rows[first + row].slot;
+          showDetail(slot);
+          snapshot();
+          lastGen = gBleRowsGen;
+          lastPoll = millis();
+          drawScreen();
+        }
       }
     }
     uint32_t now = millis();
@@ -417,14 +934,22 @@ void bleScan(UI &ui) {
   scan->clearResults();
   scan->setAdvertisedDeviceCallbacks(nullptr, false);
   NimBLEDevice::deinit(true);
+  // Clean radio handoff before the menu returns: drop any active station or
+  // softAP and park the radio off. wifiScan re-arms STA on its own entry.
+  if (WiFi.getMode() != WIFI_OFF) {
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+  }
   settleExit(ui);
 }
 
 // BLE SPAM - non-connectable advertising flood with Apple proximity pairing,
 // Google Fast Pair and Microsoft Swift Pair payloads.
 void bleSpam(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
+  const int H = t.height();
 
   if (!NimBLEDevice::getInitialized()) NimBLEDevice::init("cydra");
   NimBLEDevice::setPower(ESP_PWR_LVL_P9);
@@ -444,44 +969,57 @@ void bleSpam(UI &ui) {
   uint8_t prefixIdx = 0;
   bool advOn = false;
   uint32_t sent = 0, shownSent = 0xFFFFFFFFu;
-  int shownSub = -1;
+  int shownSub = -1, lastWhich = 0;
 
+  const bool spac = H >= 280;
+  const int mxS = spac ? 8 : 6, padS = spac ? 14 : 10;
+  const int cwS = W - 2 * mxS;
+  const int ch1 = spac ? 108 : 82, ch2 = spac ? 72 : 54, ch3 = spac ? 24 : 20;
+  const int cg = 8;
+  const int totH = ch1 + cg + ch2 + cg + ch3;
+  const int sy0 = 38 + ((H - FOOTER_H - 6 - 38) - totH) / 2;
+  const int sy1 = sy0, sy2 = sy1 + ch1 + cg, sy3 = sy2 + ch2 + cg;
+  const uint16_t lipSp = ui.shade(C_BG, -26);
   auto drawStatic = [&]() {
     ui.paintBackground();
     ui.header("BLE SPAM", true);
+    softCard(t, mxS, sy1, cwS, ch1, 8, C_PANEL, C_GREEN_DIM, lipSp);
+    softCard(t, mxS, sy2, cwS, ch2, 8, C_PANEL, C_GREEN_DIM, lipSp);
+    t.fillRoundRect(mxS, sy3, cwS, ch3, 6, C_PANEL2);
+    t.drawRoundRect(mxS, sy3, cwS, ch3, 6, C_GREEN_DIM);
     t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_MUTED, C_BG);
-    t.drawString("MODE", 12, 42, 1);
-    t.drawString("PACKETS SENT", 12, 122, 1);
+    t.setTextColor(C_MUTED, C_PANEL);
+    t.drawString("MODE", mxS + padS, sy1 + 8, 1);
+    t.drawString("PACKETS SENT", mxS + padS, sy2 + 7, 1);
     ui.footer("TAP = NEXT MODE   X / BOOT = EXIT");
   };
   auto drawMode = [&]() {
-    t.fillRect(10, 52, W - 20, 54, C_BG);
+    t.fillRect(mxS + 2, sy1 + 24, cwS - 4, ch1 - 26, C_PANEL);
     t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_GREEN, C_BG);
-    t.drawString(kModes[mode], 12, 56, 3);
-    t.setTextColor(C_MUTED, C_BG);
-    t.drawString(kDesc[mode], 12, 88, 1);
+    t.setTextColor(C_GREEN, C_PANEL);
+    t.drawString(kModes[mode], mxS + padS, sy1 + (spac ? 38 : 28), 4);
+    t.setTextColor(C_MUTED, C_PANEL);
+    t.drawString(kDesc[mode], mxS + padS, sy1 + (spac ? 80 : 64), 1);
   };
   auto drawCount = [&]() {
     if (sent == shownSent) return;
     shownSent = sent;
-    t.fillRect(10, 134, W - 20, 36, C_BG);
+    t.fillRect(mxS + 2, sy2 + 18, cwS - 4, ch2 - 20, C_PANEL);
     t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_AMBER, C_BG);
+    t.setTextColor(C_AMBER, C_PANEL);
     char b[16];
     snprintf(b, sizeof(b), "%lu", (unsigned long)sent);
-    t.drawString(b, 12, 136, 4);
+    t.drawString(b, mxS + padS, sy2 + (spac ? 28 : 18), 4);
   };
   auto drawSub = [&](int which) {
     if (which == shownSub) return;
     shownSub = which;
-    t.fillRect(10, 180, W - 20, 14, C_BG);
+    t.fillRect(mxS + 2, sy3 + 1, cwS - 4, ch3 - 2, C_PANEL2);
     t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_MUTED, C_BG);
+    t.setTextColor(C_MUTED, C_PANEL2);
     char b[40];
     snprintf(b, sizeof(b), "now: %s", kModes[which]);
-    t.drawString(b, 12, 182, 1);
+    t.drawString(b, mxS + padS, sy3 + (ch3 - 8) / 2, 1);
   };
 
   auto pushAdv = [&](int which) -> bool {
@@ -531,12 +1069,37 @@ void bleSpam(UI &ui) {
     return advOn;
   };
 
+  auto redraw = [&]() {
+    drawStatic();
+    drawMode();
+    shownSent = 0xFFFFFFFFu;
+    shownSub = -1;
+    drawCount();
+    drawSub(lastWhich);
+  };
+
   drawStatic();
   drawMode();
   drawCount();
   uint32_t lastTick = 0;
 
   for (;;) {
+    if (ssActive(ui)) {
+      // Keep the adverts cycling while the panel is owned by the saver.
+      uint32_t now = millis();
+      if (now - lastTick >= 100) {
+        lastTick = now;
+        int which = (mode == 3) ? (int)(step % 3) : (int)mode;
+        step++;
+        if (pushAdv(which)) sent++;
+        lastWhich = which;
+      }
+      continue;
+    }
+    if (ssJustWoke(ui)) {
+      redraw();
+      continue;
+    }
     if (ui.exitRequested(false)) break;
     int x = 0, y = 0;
     if (ui.touch().takeTap(x, y)) {
@@ -549,6 +1112,7 @@ void bleSpam(UI &ui) {
       int which = (mode == 3) ? (int)(step % 3) : (int)mode;
       step++;
       if (pushAdv(which)) sent++;
+      lastWhich = which;
       drawSub(which);
     }
     drawCount();
@@ -561,8 +1125,10 @@ void bleSpam(UI &ui) {
 }
 
 void systemInfo(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   int W = t.width();
+  int H = t.height();
 
   esp_chip_info_t ci;
   esp_chip_info(&ci);
@@ -604,80 +1170,236 @@ void systemInfo(UI &ui) {
   snprintf(sketch, sizeof(sketch), "%u KB",
            (unsigned)(ESP.getSketchSize() / 1024));
 
-  ui.paintBackground();
-  ui.header("SYSTEM INFO");
-
-  int y = 38;
-  const int step = 16;
-  infoLine(t, y, "Chip", chip); y += step;
-  infoLine(t, y, "CPU", cores); y += step;
-  infoLine(t, y, "Flash", flash); y += step;
-  infoLine(t, y, "Sketch", sketch); y += step;
-  infoLine(t, y, "Free heap", heap); y += step;
-  infoLine(t, y, "Low water", minheap); y += step;
-  infoLine(t, y, "Uptime", up); y += step;
-  infoLine(t, y, "Die temp", temp); y += step;
-  infoLine(t, y, "Reset", rs); y += step;
-  infoLine(t, y, "SDK", ESP.getSdkVersion()); y += step;
+  // Page 2: PSRAM, flash/partition sizes, STA/AP MAC, die temp, NVS entries
+  // and SD mount status (probed once and released if it was not mounted).
+  char psram[40];
+  uint32_t psTot = ESP.getPsramSize();
+  if (psTot == 0) {
+    snprintf(psram, sizeof(psram), "not present");
+  } else {
+    snprintf(psram, sizeof(psram), "%u KB (free %u KB)",
+             (unsigned)(psTot / 1024), (unsigned)(ESP.getFreePsram() / 1024));
+  }
+  char flashSz[32];
+  snprintf(flashSz, sizeof(flashSz), "%u MB (%u KB)",
+           (unsigned)(ESP.getFlashChipSize() / (1024 * 1024)),
+           (unsigned)(ESP.getFlashChipSize() / 1024));
+  char appPart[56];
+  const esp_partition_t *ap = esp_partition_find_first(
+      ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY, NULL);
+  uint32_t freeSk = ESP.getFreeSketchSpace();
+  if (ap) {
+    snprintf(appPart, sizeof(appPart), "%u KB (free %u KB)",
+             (unsigned)(ap->size / 1024), (unsigned)(freeSk / 1024));
+  } else {
+    snprintf(appPart, sizeof(appPart), "free %u KB", (unsigned)(freeSk / 1024));
+  }
+  char nvsInfo[48];
+  nvs_stats_t ns;
+  if (nvs_get_stats(NULL, &ns) == ESP_OK) {
+    snprintf(nvsInfo, sizeof(nvsInfo), "%u free / %u (%u used)",
+             (unsigned)ns.free_entries, (unsigned)ns.total_entries,
+             (unsigned)ns.used_entries);
+  } else {
+    snprintf(nvsInfo, sizeof(nvsInfo), "unavailable");
+  }
+  char staMac[24], apMac[24];
+  uint8_t mb[6];
+  if (esp_read_mac(mb, ESP_MAC_WIFI_STA) == ESP_OK)
+    snprintf(staMac, sizeof(staMac), "%02X:%02X:%02X:%02X:%02X:%02X",
+             mb[0], mb[1], mb[2], mb[3], mb[4], mb[5]);
+  else
+    snprintf(staMac, sizeof(staMac), "unavailable");
+  if (esp_read_mac(mb, ESP_MAC_WIFI_SOFTAP) == ESP_OK)
+    snprintf(apMac, sizeof(apMac), "%02X:%02X:%02X:%02X:%02X:%02X",
+             mb[0], mb[1], mb[2], mb[3], mb[4], mb[5]);
+  else
+    snprintf(apMac, sizeof(apMac), "unavailable");
+  char temp2[24];
+  snprintf(temp2, sizeof(temp2), "%.1f C", temperatureRead());
+  char sdInfo[48];
+  {
+    static SPIClass probeSpi(VSPI);
+    uint8_t ct = SD.cardType();
+    bool probed = false;
+    uint64_t tot = 0;
+    if (ct != CARD_NONE) {
+      tot = SD.totalBytes();
+    } else {
+      probeSpi.begin(18, 19, 23, 5);
+      probed = true;
+      if (SD.begin(5, probeSpi, 4000000)) {
+        ct = SD.cardType();
+        tot = SD.totalBytes();
+      } else {
+        ct = CARD_NONE;
+      }
+    }
+    const char *tn = ct == CARD_MMC ? "MMC" : (ct == CARD_SD ? "SD" :
+                     (ct == CARD_SDHC ? "SDHC" : "card"));
+    if (ct == CARD_NONE) {
+      snprintf(sdInfo, sizeof(sdInfo), "no card / mount failed");
+    } else if (tot >= 1073741824ULL) {
+      snprintf(sdInfo, sizeof(sdInfo), "mounted OK: %s %.1f GB", tn,
+               tot / 1073741824.0);
+    } else if (tot >= 1048576ULL) {
+      snprintf(sdInfo, sizeof(sdInfo), "mounted OK: %s %lu MB", tn,
+               (unsigned long)(tot / 1048576ULL));
+    } else {
+      snprintf(sdInfo, sizeof(sdInfo), "mounted OK: %s", tn);
+    }
+    if (probed) {
+      SD.end();
+      webui::sdReleased();
+      probeSpi.end();
+      pinMode(5, OUTPUT);
+      digitalWrite(5, HIGH);
+    }
+  }
 
   String mac = WiFi.macAddress();
-  infoLine(t, y, "MAC", mac.c_str());
+  char macbuf[24];
+  snprintf(macbuf, sizeof(macbuf), "%s", mac.c_str());
+  const char *const labels1[11] = {"Chip", "CPU", "Flash", "Sketch",
+                                   "Free heap", "Low water", "Uptime",
+                                   "Die temp", "Reset", "SDK", "MAC"};
+  const char *const vals1[11] = {chip, cores, flash, sketch, heap, minheap,
+                                 up, temp, rs, ESP.getSdkVersion(), macbuf};
+  const char *const labels2[8] = {"PSRAM", "Flash", "App part", "NVS free",
+                                  "STA MAC", "AP MAC", "Die temp", "SD card"};
+  const char *const vals2[8] = {psram, flashSz, appPart, nvsInfo, staMac,
+                                apMac, temp2, sdInfo};
 
-  ui.footer("X / BOOT = BACK");
+  const bool bigI = W >= 400;
+  const int mxI = bigI ? 8 : 6, padI = bigI ? 14 : 10;
+  const int GUT = UI_GUTTER;
+  const int rwI = W - GUT - 2 * mxI;
+  const int topI = 38;
+  const int vcol = mxI + padI + 68;
+  const uint16_t lipI = ui.shade(C_BG, -26);
+  int page = 0;
 
-  int x, y2;
-  ui.waitTap(x, y2, true);
+  auto drawPage = [&](int p) {
+    const char *const *labels = p == 0 ? labels1 : labels2;
+    const char *const *vals = p == 0 ? vals1 : vals2;
+    const int nrows = p == 0 ? 11 : 8;
+    ui.paintBackground();
+    ui.header("SYSTEM INFO");
+    const int pitchI = (H - FOOTER_H - 6 - topI) / nrows;
+    const int gapI = pitchI >= 20 ? 4 : 2;
+    const int chI = pitchI - gapI;
+    const int valW = rwI - (vcol - mxI) - padI;
+    char fitv[48];
+    for (int i = 0; i < nrows; i++) {
+      int y = topI + i * pitchI;
+      softCard(t, mxI, y, rwI, chI, 4, C_PANEL, C_GREEN_DIM, lipI);
+      int ty = y + (chI - 8) / 2;
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString(labels[i], mxI + padI, ty, 1);
+      ui.textFit(vals[i], fitv, sizeof(fitv), valW, 1);
+      t.setTextColor(C_TEXT, C_PANEL);
+      t.drawString(fitv, vcol, ty, 1);
+    }
+    // Right-rail pager: 2 pages, tap the gutter to flip.
+    int cxg = W - GUT / 2;
+    int gy0 = topI, gy1 = topI + (nrows - 1) * pitchI + chI;
+    t.fillTriangle(cxg - 5, gy0 + 9, cxg + 5, gy0 + 9, cxg, gy0 + 1,
+                   p > 0 ? C_AMBER : C_GREEN_DIM);
+    t.fillTriangle(cxg - 5, gy1 - 9, cxg + 5, gy1 - 9, cxg, gy1 - 1,
+                   p == 0 ? C_AMBER : C_GREEN_DIM);
+    int trackY = gy0 + 14, trackH = gy1 - gy0 - 28;
+    if (trackH < 6) trackH = 6;
+    t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
+    int knobH = trackH / 2;
+    if (knobH < 10) knobH = 10;
+    if (knobH > trackH) knobH = trackH;
+    int knobY = p == 0 ? trackY : trackY + trackH - knobH;
+    t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
+    char foot[64];
+    snprintf(foot, sizeof(foot), "TAP SIDE = PAGE %d/2   X / BOOT = BACK",
+             p + 1);
+    ui.footer(foot);
+  };
+
+  drawPage(0);
+  for (;;) {
+    int x = 0, y = 0;
+    int r = ssWaitTap(ui, x, y, true);
+    if (r == SS_WAIT_WOKE) {
+      drawPage(page);
+      continue;
+    }
+    if (r != SS_WAIT_TAP) break;
+    if (x >= W - GUT) {
+      page ^= 1;
+      drawPage(page);
+    }
+  }
 }
 
 void touchTest(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   int W = t.width();
   int H = t.height();
-
-  ui.paintBackground();
-  ui.header("TOUCH READ");
-
-  // If there's no stored calibration the fallback mapping can feel wrong -
-  // warn plainly so the user runs CALIBRATE instead of thinking the panel
-  // is broken or that calibration "disappeared" in here. touchTest never
-  // touches the stored calibration.
-  if (!ui.touchCalibrated()) {
-    t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_AMBER, C_BG);
-    t.drawString("uncalibrated - run CALIBRATE first", 10, 38, 1);
-  }
-
-  // Big, easy-to-hit escape hatches so this screen can never trap you.
-  t.fillRoundRect(12, 60, 104, 52, 8, C_PANEL);
-  t.drawRoundRect(12, 60, 104, 52, 8, C_GREEN_DIM);
-  t.setTextDatum(TC_DATUM);
-  t.setTextColor(C_GREEN, C_PANEL);
-  t.drawString("BACK", 64, 78, 2);
-
-  t.fillRoundRect(W - 124, 60, 112, 52, 8, C_PANEL);
-  t.drawRoundRect(W - 124, 60, 112, 52, 8, C_BAD);
-  t.setTextColor(C_BAD, C_PANEL);
-  t.drawString("QUIT", W - 68, 78, 2);
-
   const int top = 132;
   const int gridBottom = H - FOOTER_H - 2;
-  for (int gx = 0; gx < W; gx += 40) t.drawFastVLine(gx, top, gridBottom - top, C_PANEL);
-  for (int gy = top; gy < gridBottom; gy += 40) t.drawFastHLine(0, gy, W, C_PANEL);
 
-  t.setTextDatum(TL_DATUM);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("raw", 10, top + 2, 1);
-  t.drawString("screen", 170, top + 2, 1);
+  auto drawScreen = [&]() {
+    ui.paintBackground();
+    ui.header("TOUCH READ");
 
-  t.setTextColor(C_AMBER, C_BG);
-  t.drawString("----,----", 10, top + 14, 2);
-  t.setTextColor(C_GREEN, C_BG);
-  t.drawString("----,----", 170, top + 14, 2);
+    // If there's no stored calibration the fallback mapping can feel wrong -
+    // warn plainly so the user runs CALIBRATE instead of thinking the panel
+    // is broken or that calibration "disappeared" in here. touchTest never
+    // touches the stored calibration.
+    if (!ui.touchCalibrated()) {
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString("uncalibrated - run CALIBRATE first", 10, 38, 1);
+    }
 
-  ui.footer("BOOT / BACK / QUIT");
+    // Big, easy-to-hit escape hatches so this screen can never trap you.
+    t.fillRoundRect(12, 60, 104, 52, 8, C_PANEL);
+    t.drawRoundRect(12, 60, 104, 52, 8, C_GREEN_DIM);
+    t.setTextDatum(TC_DATUM);
+    t.setTextColor(C_GREEN, C_PANEL);
+    t.drawString("BACK", 64, 78, 2);
 
+    t.fillRoundRect(W - 124, 60, 112, 52, 8, C_PANEL);
+    t.drawRoundRect(W - 124, 60, 112, 52, 8, C_BAD);
+    t.setTextColor(C_BAD, C_PANEL);
+    t.drawString("QUIT", W - 68, 78, 2);
+
+    for (int gx = 0; gx < W; gx += 40) t.drawFastVLine(gx, top, gridBottom - top, C_PANEL);
+    for (int gy = top; gy < gridBottom; gy += 40) t.drawFastHLine(0, gy, W, C_PANEL);
+
+    t.setTextDatum(TL_DATUM);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("raw", 10, top + 2, 1);
+    t.drawString("screen", 170, top + 2, 1);
+
+    t.setTextColor(C_AMBER, C_BG);
+    t.drawString("----,----", 10, top + 14, 2);
+    t.setTextColor(C_GREEN, C_BG);
+    t.drawString("----,----", 170, top + 14, 2);
+
+    ui.footer("BOOT / BACK / QUIT");
+  };
+
+  drawScreen();
   int lastX = -100, lastY = -100;
-  while (digitalRead(0) == HIGH) {
+  for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      drawScreen();
+      lastX = -100;
+      lastY = -100;
+      ui.touch().clearLatch();
+      continue;
+    }
+    if (digitalRead(0) == LOW) break;
     if (ui.backTapped()) {
       ui.waitRelease(400);
       break;
@@ -723,6 +1445,7 @@ void touchTest(UI &ui) {
 }
 
 void colorTest(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   int W = t.width();
   int H = t.height();
@@ -732,6 +1455,8 @@ void colorTest(UI &ui) {
 
   int i = 0;
   while (i < 6) {
+    if (ssActive(ui)) continue;
+    (void)ssJustWoke(ui);
     t.fillScreen(colors[i]);
     uint16_t fg = (i == 3 || i == 5) ? TFT_BLACK : TFT_WHITE;
     if (i == 4) fg = C_MUTED;
@@ -742,47 +1467,52 @@ void colorTest(UI &ui) {
     t.drawString(buf, W / 2, H / 2, 2);
     t.drawString("BOOT = back", W / 2, H / 2 + 24, 1);
 
-    int x, y;
-    bool got = ui.waitTap(x, y, true);
-    if (!got) {
-      while (digitalRead(0) == LOW) delay(10);
-      return;
-    }
+    int x = 0, y = 0;
+    int r = ssWaitTap(ui, x, y, true);
+    if (r == SS_WAIT_WOKE) continue;   // repaint this colour, keep waiting
+    if (r != SS_WAIT_TAP) return;
     if (x < 48 && y < HEADER_H) return;   // header X backs out, not advance
     i++;
   }
 }
 
 void about(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   int W = t.width();
 
-  ui.paintBackground();
-  ui.header("ABOUT");
+  for (;;) {
+    ui.paintBackground();
+    ui.header("ABOUT");
 
-  ui.drawBrand(12, 42, false);
-  t.setTextDatum(TL_DATUM);
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("v" CYDRA_VERSION "  //  field build", 12, 80, 1);
+    ui.drawBrand(12, 42, false);
+    t.setTextDatum(TL_DATUM);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("v" CYDRA_VERSION "  //  field build", 12, 80, 1);
 
-  t.setTextColor(C_TEXT, C_BG);
-  t.drawString("14 Wi-Fi tools: deauth, portal, recon", 12, 94, 1);
-  t.drawString("WPS scan + pixie TLV capture", 12, 106, 1);
-  t.drawString("BLE scan + HID keyboard out", 12, 118, 1);
-  t.drawString("20 themes, 6 games, SD browser", 12, 130, 1);
-  t.drawString("Phone dashboard on :8080", 12, 142, 1);
+    const int mxA = W >= 400 ? 8 : 6, padA = W >= 400 ? 14 : 10;
+    softCard(t, mxA, 84, W - 2 * mxA, 72, 8, C_PANEL, C_GREEN_DIM,
+             ui.shade(C_BG, -24));
+    t.fillRoundRect(mxA + padA - 4, 94, 3, 54, 1, C_AMBER);
+    t.setTextColor(C_TEXT, C_PANEL);
+    t.drawString("14 Wi-Fi tools: deauth, portal, recon", mxA + padA + 2, 94, 1);
+    t.drawString("WPS scan + pixie TLV capture", mxA + padA + 2, 106, 1);
+    t.drawString("BLE scan + HID keyboard out", mxA + padA + 2, 118, 1);
+    t.drawString("20 themes, 6 games, SD browser", mxA + padA + 2, 130, 1);
+    t.drawString("Phone dashboard on :8080", mxA + padA + 2, 142, 1);
 
-  t.setTextColor(C_MUTED, C_BG);
-  t.drawString("Touch smoothing, scroll bars, best scores.", 12, 160, 1);
+    t.setTextColor(C_MUTED, C_BG);
+    t.drawString("Touch smoothing, scroll bars, best scores.", 12, 160, 1);
 
-  t.setTextColor(C_ACCENT2, C_BG);
-  t.drawString("built for field work", 12, 188, 1);
+    t.setTextColor(C_ACCENT2, C_BG);
+    t.drawString("built for field work", 12, 188, 1);
 
-  ui.drawAperture(W - 78, 140, 1);
+    ui.drawAperture(W - 78, 140, 1);
 
-  ui.footer("BOOT = BACK");
-  int x, y;
-  ui.waitTap(x, y, true);
+    ui.footer("BOOT = BACK");
+    int x = 0, y = 0;
+    if (ssWaitTap(ui, x, y, true) != SS_WAIT_WOKE) break;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -849,6 +1579,7 @@ struct TouchTracker {
 }  // namespace
 
 void snake(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int cell = 10;
@@ -945,6 +1676,8 @@ void snake(UI &ui) {
   ui.waitRelease(600);
 
   for (;;) {
+    while (ssActive(ui)) {}
+    (void)ssJustWoke(ui);
     reset();
     drawFrame();
     uint32_t last = millis();
@@ -956,6 +1689,21 @@ void snake(UI &ui) {
     uint32_t pressT = 0, lastTurn = 0, lastTapUp = 0;
 
     for (;;) {
+      if (ssActive(ui)) continue;
+      if (ssJustWoke(ui)) {
+        drawFrame();
+        if (paused) drawPaused();
+        tr = TouchTracker();
+        wasDown = false;
+        moved = false;
+        lastTapUp = 0;
+        uint32_t wakeNow = millis();
+        last = wakeNow;
+        lastTurn = wakeNow;
+        lastPulse = (wakeNow / 140) & 1;
+        ui.touch().clearLatch();
+        continue;
+      }
       if (ui.exitRequested(false)) {
         settleExit(ui);
         gpref.end();
@@ -1106,28 +1854,42 @@ void snake(UI &ui) {
         best = score;
         gpref.putUShort("snake", best);
       }
-      int oy = y0 + rows * cell / 2 - 34;
-      t.fillRoundRect(W / 2 - 120, oy, 240, 96, 10, C_PANEL);
-      t.drawRoundRect(W / 2 - 120, oy, 240, 96, 10, C_BAD);
-      ui.termText("GAME OVER", W / 2, oy + 10, 3, C_BAD, C_PANEL, TC_DATUM);
-      char b[40];
-      snprintf(b, sizeof(b), "score %d  best %u", score, (unsigned)best);
-      ui.termText(b, W / 2, oy + 44, 2, C_AMBER, C_PANEL, TC_DATUM);
-      ui.termText("tap = retry   X = menu", W / 2, oy + 72, 1, C_MUTED, C_PANEL,
-                  TC_DATUM);
-      ui.waitRelease(600);
+      bool firstOver = true;
       for (;;) {
-        if (ui.exitRequested(false)) {
-          settleExit(ui);
-          gpref.end();
-          return;
+        drawFrame();   // restore the board under the overlay after a wake
+        int oy = y0 + rows * cell / 2 - 34;
+        t.fillRoundRect(W / 2 - 120, oy, 240, 96, 10, C_PANEL);
+        t.drawRoundRect(W / 2 - 120, oy, 240, 96, 10, C_BAD);
+        ui.termText("GAME OVER", W / 2, oy + 10, 3, C_BAD, C_PANEL, TC_DATUM);
+        char b[40];
+        snprintf(b, sizeof(b), "score %d  best %u", score, (unsigned)best);
+        ui.termText(b, W / 2, oy + 44, 2, C_AMBER, C_PANEL, TC_DATUM);
+        ui.termText("tap = retry   X = menu", W / 2, oy + 72, 1, C_MUTED, C_PANEL,
+                    TC_DATUM);
+        if (firstOver) {
+          ui.waitRelease(600);
+          firstOver = false;
         }
-        int x = 0, y = 0;
-        if (ui.touch().takeTap(x, y)) {
+        bool retry = false;
+        for (;;) {
+          if (ssActive(ui)) continue;
+          if (ssJustWoke(ui)) break;   // repaint overlay
+          if (ui.exitRequested(false)) {
+            settleExit(ui);
+            gpref.end();
+            return;
+          }
+          int x = 0, y = 0;
+          if (ui.touch().takeTap(x, y)) {
+            retry = true;
+            break;
+          }
+          delay(10);
+        }
+        if (retry) {
           ui.waitRelease(1200);
           break;
         }
-        delay(10);
       }
     }
   }
@@ -1137,6 +1899,7 @@ void snake(UI &ui) {
 // ORBIT - tap to reverse your satellite, grab green nodes, dodge red mines.
 // ---------------------------------------------------------------------------
 void orbit(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int areaTop = HEADER_H + 2, areaBot = H - FOOTER_H - 2;
@@ -1249,6 +2012,17 @@ void orbit(UI &ui) {
     uint32_t last = millis();
     bool wasDown = false, dead = false;
     for (;;) {
+      if (ssActive(ui)) continue;
+      if (ssJustWoke(ui)) {
+        ui.paintBackground();
+        ui.header("ORBIT", true);
+        ui.footer("TAP = REVERSE   X = BACK");
+        drawScene();
+        wasDown = false;
+        last = millis();
+        ui.touch().clearLatch();
+        continue;
+      }
       if (ui.exitRequested(false)) {
         settleExit(ui);
         gpref.end();
@@ -1316,27 +2090,44 @@ void orbit(UI &ui) {
     }
     int pw = 226, ph = 96;
     int ox = cx - pw / 2, oy = cy - ph / 2;
-    t.fillRoundRect(ox, oy, pw, ph, 10, C_PANEL);
-    t.drawRoundRect(ox, oy, pw, ph, 10, C_BAD);
-    ui.termText("GAME OVER", cx, oy + 10, 3, C_BAD, C_PANEL, TC_DATUM);
-    char b[40];
-    snprintf(b, sizeof(b), "score %d   best %u", score, (unsigned)best);
-    ui.termText(b, cx, oy + 42, 2, C_AMBER, C_PANEL, TC_DATUM);
-    ui.termText("tap = retry   X = menu", cx, oy + 70, 1, C_MUTED, C_PANEL,
-                TC_DATUM);
-    ui.waitRelease(600);
+    bool firstOver = true;
     for (;;) {
-      if (ui.exitRequested(false)) {
-        settleExit(ui);
-        gpref.end();
-        return;
+      ui.paintBackground();
+      ui.header("ORBIT", true);
+      ui.footer("TAP = REVERSE   X = BACK");
+      drawScene();
+      t.fillRoundRect(ox, oy, pw, ph, 10, C_PANEL);
+      t.drawRoundRect(ox, oy, pw, ph, 10, C_BAD);
+      ui.termText("GAME OVER", cx, oy + 10, 3, C_BAD, C_PANEL, TC_DATUM);
+      char b[40];
+      snprintf(b, sizeof(b), "score %d   best %u", score, (unsigned)best);
+      ui.termText(b, cx, oy + 42, 2, C_AMBER, C_PANEL, TC_DATUM);
+      ui.termText("tap = retry   X = menu", cx, oy + 70, 1, C_MUTED, C_PANEL,
+                  TC_DATUM);
+      if (firstOver) {
+        ui.waitRelease(600);
+        firstOver = false;
       }
-      int x = 0, y = 0;
-      if (ui.touch().takeTap(x, y)) {
+      bool retry = false;
+      for (;;) {
+        if (ssActive(ui)) continue;
+        if (ssJustWoke(ui)) break;   // repaint overlay
+        if (ui.exitRequested(false)) {
+          settleExit(ui);
+          gpref.end();
+          return;
+        }
+        int x = 0, y = 0;
+        if (ui.touch().takeTap(x, y)) {
+          retry = true;
+          break;
+        }
+        delay(10);
+      }
+      if (retry) {
         ui.waitRelease(1200);
         break;
       }
-      delay(10);
     }
   }
 }
@@ -1345,6 +2136,7 @@ void orbit(UI &ui) {
 // MATRIX - falling glyph wall; tap a column to drop a bright surge on it.
 // ---------------------------------------------------------------------------
 void matrix(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int cw = 12;
@@ -1375,6 +2167,15 @@ void matrix(UI &ui) {
   uint32_t frame = 0;
   bool wasDown = false;
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      ui.paintBackground();
+      ui.header("MATRIX", true);
+      ui.footer("TAP = SURGE   X = BACK");
+      wasDown = false;
+      ui.touch().clearLatch();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       settleExit(ui);
       return;
@@ -1559,13 +2360,33 @@ bool sdJoin(char *out, size_t cap, const char *dir, const char *name) {
   else snprintf(out, cap, "%s/%s", dir, name);
   return true;
 }
+
+bool sdNameOk(const char *s) {
+  if (!s || !s[0]) return false;
+  size_t n = strlen(s);
+  if (n > 255) return false;
+  if (strcmp(s, ".") == 0 || strcmp(s, "..") == 0) return false;
+  if (s[n - 1] == ' ' || s[n - 1] == '.') return false;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+        c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+      return false;
+  }
+  return true;
+}
 }  // namespace
 
 void sdFiles(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int saveY = H - FOOTER_H - 28;
   const int listY = 66;
+  const bool bigS = W >= 400;
+  const int mxSd = bigS ? 8 : 6, padSd = bigS ? 14 : 10;
+  const int rxSd = mxSd, rwSd = W - UI_GUTTER - 2 * mxSd;
+  const int rowHsd = bigS ? 32 : 26, gapSd = bigS ? 6 : 5;
 
   static SPIClass sdSPI(VSPI);
   const uint32_t kSpeeds[] = {10000000, 4000000, 1000000};
@@ -1592,50 +2413,68 @@ void sdFiles(UI &ui) {
   // 0 for EXIT/X/BOOT (already settled). Caller owns releaseSD().
   auto showError = [&](const char *title, const char *l1, const char *l2,
                        bool autoRetry) -> int {
-    int bw = (W - 60) / 2, bh = 40, by = H - FOOTER_H - 76;
-    ui.paintBackground();
-    ui.header("SD CARD", true);
-    t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_BAD, C_BG);
-    t.drawString(title, 12, 52, 3);
-    char fit[72];
-    t.setTextColor(C_TEXT, C_BG);
-    ui.textFit(l1, fit, sizeof(fit), W - 24, 1);
-    t.drawString(fit, 12, 96, 1);
-    t.setTextColor(C_MUTED, C_BG);
-    ui.textFit(l2, fit, sizeof(fit), W - 24, 1);
-    t.drawString(fit, 12, 112, 1);
-    ui.button(20, by, bw, bh, "RETRY", 0, 2);
-    ui.button(W - 20 - bw, by, bw, bh, "EXIT", 0, 2);
-    ui.footer(autoRetry ? "AUTO-RETRY  TAP RETRY  X/BOOT = BACK"
-                        : "TAP RETRY / EXIT   X / BOOT = BACK");
-    uint32_t deadline = millis() + 1200;
+    const int bw = (W - 60) / 2, bh = 40, by = H - FOOTER_H - 76;
     for (;;) {
-      if (ui.exitRequested(false)) {
-        settleExit(ui);
-        return 0;
-      }
-      if (autoRetry && (int32_t)(millis() - deadline) >= 0) return 1;
-      int x = 0, y = 0;
-      if (ui.touch().takeTap(x, y) && y >= by && y <= by + bh) {
-        if (x >= 20 && x <= 20 + bw) return 1;
-        if (x >= W - 20 - bw && x <= W - 20) {
+      ui.paintBackground();
+      ui.header("SD CARD", true);
+      int cy = 46, chh = by - 10 - cy;
+      softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_BAD, ui.shade(C_BG, -26));
+      int ty = cy + (chh - 52) / 2;
+      t.fillRoundRect(rxSd + padSd - 4, ty, 4, 24, 2, C_BAD);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_BAD, C_PANEL);
+      char fitT[32], fit[72];
+      ui.textFit(title, fitT, sizeof(fitT), rwSd - padSd * 2 - 8, 3);
+      t.drawString(fitT, rxSd + padSd + 4, ty, 3);
+      t.setTextColor(C_TEXT, C_PANEL);
+      ui.textFit(l1, fit, sizeof(fit), rwSd - padSd * 2, 1);
+      t.drawString(fit, rxSd + padSd, ty + 30, 1);
+      t.setTextColor(C_MUTED, C_PANEL);
+      ui.textFit(l2, fit, sizeof(fit), rwSd - padSd * 2, 1);
+      t.drawString(fit, rxSd + padSd, ty + 44, 1);
+      ui.button(20, by, bw, bh, "RETRY", 0, 2);
+      ui.button(W - 20 - bw, by, bw, bh, "EXIT", 0, 2);
+      ui.footer(autoRetry ? "AUTO-RETRY  TAP RETRY  X/BOOT = BACK"
+                          : "TAP RETRY / EXIT   X / BOOT = BACK");
+      uint32_t deadline = millis() + 1200;
+      for (;;) {
+        if (ssActive(ui)) continue;
+        if (ssJustWoke(ui)) break;   // repaint the error panel
+        if (ui.exitRequested(false)) {
           settleExit(ui);
           return 0;
         }
+        if (autoRetry && (int32_t)(millis() - deadline) >= 0) return 1;
+        int x = 0, y = 0;
+        if (ui.touch().takeTap(x, y) && y >= by && y < by + bh) {
+          if (x >= 20 && x < 20 + bw) return 1;
+          if (x >= W - 20 - bw && x < W - 20) {
+            settleExit(ui);
+            return 0;
+          }
+        }
+        delay(8);
       }
-      delay(8);
     }
   };
 
   auto drawMounting = [&]() {
     ui.paintBackground();
     ui.header("SD CARD", true);
+    int cy = 46, chh = 92;
+    softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_GREEN_DIM,
+             ui.shade(C_BG, -26));
     t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_MUTED, C_BG);
-    t.drawString("MOUNTING SD...", 12, 52, 2);
-    t.setTextColor(C_PANEL2, C_BG);
-    t.drawString("CS 5   CLK 18   MOSI 23   MISO 19", 12, 96, 1);
+    t.setTextColor(C_AMBER, C_PANEL);
+    t.drawString("MOUNTING SD...", rxSd + padSd, cy + 12, 2);
+    t.setTextColor(C_MUTED, C_PANEL);
+    char fit[64];
+    ui.textFit("CS 5   CLK 18   MOSI 23   MISO 19", fit, sizeof(fit),
+               rwSd - padSd * 2, 1);
+    t.drawString(fit, rxSd + padSd, cy + 36, 1);
+    t.fillRoundRect(rxSd + padSd, cy + 54, rwSd - padSd * 2, 6, 3, C_TRACK);
+    t.fillRoundRect(rxSd + padSd, cy + 54, (rwSd - padSd * 2) / 3, 6, 3,
+                    C_AMBER);
   };
 
   for (;;) {
@@ -1683,13 +2522,18 @@ void sdFiles(UI &ui) {
   static char path[kSdMaxPath];
   int count = 0, poolUsed = 0;
   bool more = false;
-  int perPage = (saveY - listY) / 18;
+  const int listTop = listY, listBottom = saveY - 6;
+  const int listAvail = listBottom - listTop;
+  int perPage = (listAvail + gapSd) / (rowHsd + gapSd);
   if (perPage < 1) perPage = 1;
+  const int gridHeight = perPage * rowHsd + (perPage - 1) * gapSd;
+  const int listStart = listTop + (listAvail - gridHeight) / 2;
   int page = 0;
   int pageStack[12];
   int depth = 0;
   strcpy(path, "/");
   char notice[40];
+  bool noticeOk = false;
   notice[0] = 0;
   uint32_t noticeUntil = 0;
   uint32_t toastUntil = 0;
@@ -1698,8 +2542,9 @@ void sdFiles(UI &ui) {
   auto entName = [&](const Entry &e) -> const char * { return namePool + e.off; };
   auto isUp = [&](const Entry &e) -> bool { return (e.flags & 2) != 0; };
   auto isDir = [&](const Entry &e) -> bool { return (e.flags & 1) != 0; };
-  auto setNotice = [&](const char *msg) {
+  auto setNotice = [&](const char *msg, bool ok = false) {
     sdCopyUtf8(notice, sizeof(notice), msg);
+    noticeOk = ok;
     noticeUntil = millis() + 1500;
     toastUntil = 0;
   };
@@ -1784,6 +2629,10 @@ void sdFiles(UI &ui) {
         count++;
       }
       f.close();
+    }
+    if (!cardAlive()) {
+      dir.close();
+      return 0;
     }
     dir.close();
     // ".." first, dirs before files, case-insensitive, strcmp tiebreak.
@@ -1919,57 +2768,68 @@ void sdFiles(UI &ui) {
     t.setTextColor(C_MUTED, C_BG);
     t.drawString(fitInfo, 12, 50, 1);
     t.setTextDatum(TR_DATUM);
-    t.setTextColor(notice[0] ? C_BAD : C_MUTED, C_BG);
+    t.setTextColor(notice[0] ? (noticeOk ? C_GOOD : C_BAD) : C_MUTED, C_BG);
     t.drawString(fitR, W - 12, 50, 1);
     t.setTextDatum(TL_DATUM);
 
     int rowsDrawn = 0;
+    const uint16_t lipS = ui.shade(C_BG, -26);
     for (int i = 0; i < perPage; i++) {
       int n = page * perPage + i;
       if (n >= count) break;
-      int ry = listY + i * 18;
-      t.fillRoundRect(4, ry, W - 4 - UI_GUTTER, 18, 3, C_PANEL);
+      int ry = listStart + i * (rowHsd + gapSd);
+      softCard(t, rxSd, ry, rwSd, rowHsd, 6, C_PANEL, C_GREEN_DIM, lipS);
       const Entry &e = ents[n];
       const char *nm = entName(e);
       bool up = isUp(e);
       bool dir = isDir(e);
+      t.setTextDatum(TL_DATUM);
       t.setTextColor((dir || up) ? C_AMBER : C_TEXT, C_PANEL);
       char line[272], fitLine[80];
       if (dir && !up) snprintf(line, sizeof(line), "%s/", nm);
       else snprintf(line, sizeof(line), "%s", nm);
-      ui.textFit(line, fitLine, sizeof(fitLine), W - UI_GUTTER - 66, 1);
-      t.drawString(fitLine, 10, ry + 2, 1);
+      int nameMax = rwSd - padSd * 2 - ((dir || up) ? 0 : 46);
+      ui.textFit(line, fitLine, sizeof(fitLine), nameMax, 1);
+      int ty = ry + (rowHsd - 8) / 2;
+      t.drawString(fitLine, rxSd + padSd, ty, 1);
       if (!dir && !up) {
         char szb[16];
         sdFmtBytes(e.size, szb, sizeof(szb));
         t.setTextColor(C_MUTED, C_PANEL);
         t.setTextDatum(TR_DATUM);
-        t.drawString(szb, W - UI_GUTTER - 6, ry + 2, 1);
+        t.drawString(szb, rxSd + rwSd - padSd, ty, 1);
         t.setTextDatum(TL_DATUM);
       }
       rowsDrawn++;
     }
     if (rowsDrawn == 0) {
-      t.setTextDatum(MC_DATUM);
-      t.setTextColor(C_MUTED, C_BG);
-      t.drawString("(empty)", W / 2, listY + 24, 1);
+      int cy = listStart, chh = 64;
+      softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_GREEN_DIM, lipS);
+      t.setTextDatum(TC_DATUM);
+      t.setTextColor(C_TEXT, C_PANEL);
+      t.drawString("(empty)", rxSd + rwSd / 2, cy + 14, 2);
+      char ehf[48];
+      ui.textFit("no readable files in this folder", ehf, sizeof(ehf),
+                 rwSd - padSd * 2, 1);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString(ehf, rxSd + rwSd / 2, cy + 38, 1);
       t.setTextDatum(TL_DATUM);
     }
     if (count > perPage) {
       // Rail lives inside [W - UI_GUTTER, W), same band as the tap test.
       int cxg = W - UI_GUTTER / 2;
-      int top = listY, bot = listY + perPage * 18;
+      int top = listStart, bot = listStart + gridHeight;
       t.fillTriangle(cxg - 5, top + 9, cxg + 5, top + 9, cxg, top + 1,
                      page > 0 ? C_AMBER : C_GREEN_DIM);
       t.fillTriangle(cxg - 5, bot - 9, cxg + 5, bot - 9, cxg, bot - 1,
                      page + 1 < pages ? C_AMBER : C_GREEN_DIM);
-      int trackY = top + 16, trackH = perPage * 18 - 32;
+      int trackY = top + 16, trackH = gridHeight - 32;
       if (trackH < 4) trackH = 4;
       t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
       int knobH = trackH * perPage / count;
       if (knobH < 10) knobH = 10;
       if (knobH > trackH) knobH = trackH;
-      int knobY = trackY + (trackH - knobH) * (pages > 1 ? page / (pages - 1) : 0);
+      int knobY = trackY + (pages > 1 ? (trackH - knobH) * page / (pages - 1) : 0);
       t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
     }
 
@@ -1986,7 +2846,178 @@ void sdFiles(UI &ui) {
     }
     ui.button(ax[1], saveY, aw[1], 24, "REFRESH", 0, 2);
     ui.button(ax[2], saveY, aw[2], 24, "ROOT", 0, 2);
-    ui.footer("TAP=OPEN  RAIL=PAGE  X/BOOT=BACK");
+    ui.footer("TAP=OPEN HOLD=MENU RAIL=PAGE X=BACK");
+  };
+
+  // Long-press action sheet: INFO / RENAME / DELETE / NEW FOLDER + CANCEL.
+  // name == nullptr means only NEW FOLDER (empty space or ".." row). Returns
+  // 0 INFO, 1 RENAME, 2 DELETE, 3 NEW FOLDER, -1 cancel.
+  const uint16_t lipSd = ui.shade(C_BG, -26);
+  auto actionMenu = [&](const char *name, bool entryDir) -> int {
+    const bool has = name != nullptr;
+    for (;;) {
+      ui.paintBackground();
+      ui.header("ACTIONS", true);
+      const int cy = 38;
+      const int chh = bigS ? 42 : 34;
+      softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_GREEN_DIM, lipSd);
+      char fitNm[48];
+      fitFont2(t, has ? name : "New folder", fitNm, sizeof(fitNm),
+               rwSd - padSd * 2);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(has && entryDir ? C_AMBER : C_TEXT, C_PANEL);
+      t.drawString(fitNm, rxSd + padSd, cy + (bigS ? 6 : 4), 2);
+      t.setTextColor(C_MUTED, C_PANEL);
+      if (has) {
+        t.drawString(entryDir ? "folder" : "file", rxSd + padSd,
+                     cy + (bigS ? 26 : 21), 1);
+      } else {
+        char pf[80];
+        sdFitPathTail(path, pf, sizeof(pf), (rwSd - padSd * 2) / 6);
+        t.drawString(pf, rxSd + padSd, cy + (bigS ? 26 : 21), 1);
+      }
+      const int gapB = 6;
+      const int btnH = bigS ? 38 : 30;
+      const int bx = rxSd + padSd, bw = rwSd - 2 * padSd;
+      const int colW = (bw - gapB) / 2;
+      const int by = cy + chh + gapB;
+      const int y2 = by + btnH + gapB, y3 = y2 + btnH + gapB;
+      if (has) {
+        ui.button(bx, by, colW, btnH, "INFO", 0, 2);
+        ui.button(bx + colW + gapB, by, colW, btnH, "RENAME", 0, 2);
+        ui.button(bx, y2, colW, btnH, "DELETE", 0, 2);
+        ui.button(bx + colW + gapB, y2, colW, btnH, "NEW FOLDER", 0, 2);
+        ui.button(bx, y3, bw, btnH, "CANCEL", 0, 2);
+      } else {
+        ui.button(bx, by, bw, btnH, "NEW FOLDER", 0, 2);
+        ui.button(bx, by + btnH + gapB, bw, btnH, "CANCEL", 0, 2);
+      }
+      ui.footer("TAP = CHOOSE   X / BOOT = CANCEL");
+      for (;;) {
+        int tx, ty;
+        int r = ssWaitTap(ui, tx, ty, true);
+        if (r == SS_WAIT_WOKE) break;
+        if (r != SS_WAIT_TAP) return -1;
+        if (has) {
+          if (ty >= by && ty < by + btnH) {
+            if (tx >= bx && tx < bx + colW) return 0;
+            if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 1;
+          } else if (ty >= y2 && ty < y2 + btnH) {
+            if (tx >= bx && tx < bx + colW) return 2;
+            if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 3;
+          } else if (ty >= y3 && ty < y3 + btnH) {
+            if (tx >= bx && tx < bx + bw) return -1;
+          }
+        } else {
+          if (ty >= by && ty < by + btnH && tx >= bx && tx < bx + bw) return 3;
+          int cy2 = by + btnH + gapB;
+          if (ty >= cy2 && ty < cy2 + btnH && tx >= bx && tx < bx + bw) return -1;
+        }
+      }
+    }
+  };
+
+  // Delete confirmation: CANCEL is the left/default button, DELETE right.
+  auto confirmDelete = [&](const char *name, bool dir) -> bool {
+    for (;;) {
+      ui.paintBackground();
+      ui.header("DELETE", true);
+      const int cy = 44;
+      const int chh = bigS ? 96 : 76;
+      softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_BAD, lipSd);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_BAD, C_PANEL);
+      char fitNm[48];
+      fitFont2(t, name, fitNm, sizeof(fitNm), rwSd - padSd * 2);
+      t.drawString(fitNm, rxSd + padSd, cy + 8, 2);
+      t.setTextColor(C_TEXT, C_PANEL);
+      char msg[72], fitMsg[72];
+      snprintf(msg, sizeof(msg), "%s",
+               dir ? "Remove this empty folder?" : "Delete this file permanently?");
+      ui.textFit(msg, fitMsg, sizeof(fitMsg), rwSd - padSd * 2, 1);
+      t.drawString(fitMsg, rxSd + padSd, cy + (bigS ? 38 : 32), 1);
+      const int bh = bigS ? 40 : 34;
+      const int gapB = 6;
+      const int bw2 = (rwSd - 2 * padSd - gapB) / 2;
+      const int by = cy + chh + 8;
+      const int bx0 = rxSd + padSd, bx1 = bx0 + bw2 + gapB;
+      const int bx1w = rxSd + rwSd - padSd - bx1;
+      ui.button(bx0, by, bw2, bh, "CANCEL", 0, 2);
+      ui.button(bx1, by, bx1w, bh, "DELETE", 0, 2);
+      ui.footer("TAP TO CHOOSE   X / BOOT = CANCEL");
+      for (;;) {
+        int tx, ty;
+        int r = ssWaitTap(ui, tx, ty, true);
+        if (r == SS_WAIT_WOKE) break;
+        if (r != SS_WAIT_TAP) return false;
+        if (ty >= by && ty < by + bh) {
+          if (tx >= bx0 && tx < bx0 + bw2) return false;
+          if (tx >= bx1 && tx < bx1 + bx1w) return true;
+        }
+      }
+    }
+  };
+
+  // INFO overlay: full name (wrapped), type, size and path (wrapped).
+  auto showInfo = [&](const char *name, bool entryDir, uint32_t size,
+                      const char *full) -> void {
+    for (;;) {
+      ui.paintBackground();
+      ui.header("INFO", true);
+      const int topI = 38;
+      const int bottomLim = H - FOOTER_H - 4;
+      const int innerW = rwSd - padSd * 2;
+      const int maxC = innerW / 6;
+      t.setTextDatum(TL_DATUM);
+      // Name card.
+      int y = topI;
+      softCard(t, rxSd, y, rwSd, 40, 8, C_PANEL, C_GREEN_DIM, lipSd);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString("NAME", rxSd + padSd, y + 5, 1);
+      t.setTextColor(entryDir ? C_AMBER : C_TEXT, C_PANEL);
+      if (t.textWidth(name, 2) <= innerW) {
+        t.drawString(name, rxSd + padSd, y + 16, 2);
+      } else if ((int)strlen(name) <= maxC) {
+        t.drawString(name, rxSd + padSd, y + 20, 1);
+      } else {
+        drawWrapped(t, name, rxSd + padSd, y + 16, maxC, 2, 10,
+                    entryDir ? C_AMBER : C_TEXT, C_PANEL);
+      }
+      // Type and size cards sit side by side.
+      y += 44;
+      const int gapC = 6;
+      const int halfW = (rwSd - gapC) / 2;
+      softCard(t, rxSd, y, halfW, 30, 6, C_PANEL, C_GREEN_DIM, lipSd);
+      softCard(t, rxSd + halfW + gapC, y, rwSd - halfW - gapC, 30, 6, C_PANEL,
+               C_GREEN_DIM, lipSd);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_MUTED, C_PANEL);
+      t.drawString("TYPE", rxSd + padSd, y + 4, 1);
+      t.drawString("SIZE", rxSd + halfW + gapC + padSd, y + 4, 1);
+      char szb[16];
+      if (entryDir) snprintf(szb, sizeof(szb), "-");
+      else sdFmtBytes(size, szb, sizeof(szb));
+      t.setTextColor(C_TEXT, C_PANEL);
+      t.drawString(entryDir ? "folder" : "file", rxSd + padSd, y + 16, 1);
+      t.drawString(szb, rxSd + halfW + gapC + padSd, y + 16, 1);
+      // Path card: wrapped across the remaining space.
+      y += 34;
+      int pathH = bottomLim - y;
+      if (pathH > 24) {
+        softCard(t, rxSd, y, rwSd, pathH, 8, C_PANEL, C_GREEN_DIM, lipSd);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_MUTED, C_PANEL);
+        t.drawString("PATH", rxSd + padSd, y + 5, 1);
+        int lines = (pathH - 20) / 10;
+        if (lines < 1) lines = 1;
+        if (lines > 8) lines = 8;
+        drawWrapped(t, full, rxSd + padSd, y + 17, maxC, lines, 10, C_TEXT,
+                    C_PANEL);
+      }
+      ui.footer("TAP / X = CLOSE");
+      int tx, ty;
+      if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
+    }
   };
 
   // Returns 1 to redraw the browser, 0 to leave the module.
@@ -2091,6 +3122,8 @@ void sdFiles(UI &ui) {
         ui.button(6, saveY, W - 12, 24, "BACK", 0, 2);
         ui.footer("TAP BACK OR X / BOOT = BROWSER");
         for (;;) {
+          if (ssActive(ui)) continue;
+          if (ssJustWoke(ui)) break;
           if (ui.exitRequested(false)) {
             settleExit(ui);
             return 1;
@@ -2104,7 +3137,7 @@ void sdFiles(UI &ui) {
           }
           int x = 0, y = 0;
           if (ui.touch().takeTap(x, y)) {
-            if (y >= saveY && y <= saveY + 24 && x >= 6 && x <= W - 6) {
+            if (y >= saveY && y < saveY + 24 && x >= 6 && x < W - 6) {
               settleExit(ui);
               return 1;
             }
@@ -2116,21 +3149,26 @@ void sdFiles(UI &ui) {
 
     if (sz == 0) {
       f.close();
-      ui.paintBackground();
-      ui.header("VIEW", true);
-      t.setTextDatum(TL_DATUM);
-      t.setTextColor(C_GREEN, C_BG);
-      t.drawString(fitPath, 12, 36, 1);
-      t.setTextColor(C_MUTED, C_BG);
-      t.drawString("TEXT 0B", 12, 50, 1);
-      t.drawString("(empty)", 12, 64, 2);
-      ui.footer("TAP / X / BOOT = BACK");
       for (;;) {
-        if (ui.exitRequested(true)) {
-          settleExit(ui);
-          return 1;
+        (void)ssJustWoke(ui);
+        ui.paintBackground();
+        ui.header("VIEW", true);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_GREEN, C_BG);
+        t.drawString(fitPath, 12, 36, 1);
+        t.setTextColor(C_MUTED, C_BG);
+        t.drawString("TEXT 0B", 12, 50, 1);
+        t.drawString("(empty)", 12, 64, 2);
+        ui.footer("TAP / X / BOOT = BACK");
+        for (;;) {
+          if (ssActive(ui)) continue;
+          if (ssJustWoke(ui)) break;
+          if (ui.exitRequested(true)) {
+            settleExit(ui);
+            return 1;
+          }
+          delay(8);
         }
-        delay(8);
       }
     }
 
@@ -2229,20 +3267,25 @@ void sdFiles(UI &ui) {
       uint8_t tl = rowLen[a]; rowLen[a] = rowLen[b]; rowLen[b] = tl;
     }
     if (nrows == 0) {   // only blank content still yields rows; guard anyway
-      ui.paintBackground();
-      ui.header("VIEW", true);
-      t.setTextDatum(TL_DATUM);
-      t.setTextColor(C_GREEN, C_BG);
-      t.drawString(fitPath, 12, 36, 1);
-      t.setTextColor(C_MUTED, C_BG);
-      t.drawString("(empty)", 12, 64, 2);
-      ui.footer("TAP / X / BOOT = BACK");
       for (;;) {
-        if (ui.exitRequested(true)) {
-          settleExit(ui);
-          return 1;
+        (void)ssJustWoke(ui);
+        ui.paintBackground();
+        ui.header("VIEW", true);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_GREEN, C_BG);
+        t.drawString(fitPath, 12, 36, 1);
+        t.setTextColor(C_MUTED, C_BG);
+        t.drawString("(empty)", 12, 64, 2);
+        ui.footer("TAP / X / BOOT = BACK");
+        for (;;) {
+          if (ssActive(ui)) continue;
+          if (ssJustWoke(ui)) break;
+          if (ui.exitRequested(true)) {
+            settleExit(ui);
+            return 1;
+          }
+          delay(8);
         }
-        delay(8);
       }
     }
 
@@ -2302,6 +3345,8 @@ void sdFiles(UI &ui) {
       ui.button(bx[3], saveY, bw4[3], 24, "LAST", canNext ? 0 : 2, 2);
       ui.footer("TAP TOP=PREV BOTTOM=NEXT  X/BOOT=BACK");
       for (;;) {
+        if (ssActive(ui)) continue;
+        if (ssJustWoke(ui)) break;
         if (ui.exitRequested(false)) {
           settleExit(ui);
           return 1;
@@ -2316,9 +3361,9 @@ void sdFiles(UI &ui) {
         int px = 0, py = 0;
         if (ui.touch().takeTap(px, py)) {
           int nvp = vp;
-          if (py >= saveY && py <= saveY + 24) {
+          if (py >= saveY && py < saveY + 24) {
             for (int i = 0; i < 4; i++) {
-              if (px < bx[i] || px > bx[i] + bw4[i]) continue;
+              if (px < bx[i] || px >= bx[i] + bw4[i]) continue;
               if (i == 0 && canPrev) nvp = 0;
               else if (i == 1 && canPrev) nvp = vp - 1;
               else if (i == 2 && canNext) nvp = vp + 1;
@@ -2358,6 +3403,13 @@ void sdFiles(UI &ui) {
 
   uint32_t lastProbe = millis();
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      draw();
+      lastProbe = millis();
+      ui.touch().clearLatch();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       settleExit(ui);
       releaseSD();
@@ -2381,6 +3433,221 @@ void sdFiles(UI &ui) {
         return;
       }
     }
+    // Long-press on a row (or empty list space) opens the action sheet.
+    if (ui.touch().longPress(650, 14)) {
+      const TouchStats &st = ui.touch().stats();
+      int px = st.lastX, py = st.lastY;
+      int gridBotLp = listStart + gridHeight;
+      bool inList = px >= rxSd && px < rxSd + rwSd && py >= listStart &&
+                    py < gridBotLp;
+      int hitN = -1;
+      if (inList) {
+        int relY = py - listStart;
+        int row = relY / (rowHsd + gapSd);
+        int inRow = relY - row * (rowHsd + gapSd);
+        int n = page * perPage + row;
+        if (row < perPage && inRow < rowHsd && n < count) hitN = n;
+      }
+      ui.touch().clearLatch();
+      ui.waitRelease(700);
+      if (!inList) continue;
+      char selName[kSdMaxPath];
+      selName[0] = 0;
+      bool selDir = false, selUp = false;
+      uint32_t selSize = 0;
+      if (hitN >= 0) {
+        sdCopyUtf8(selName, sizeof(selName), entName(ents[hitN]));
+        selDir = isDir(ents[hitN]);
+        selUp = isUp(ents[hitN]);
+        selSize = ents[hitN].size;
+      }
+      bool hasEntry = selName[0] && !selUp;
+      int act = actionMenu(hasEntry ? selName : nullptr, selDir);
+      if (act == 0) {
+        // INFO
+        char full[kSdMaxPath];
+        if (!sdJoin(full, sizeof(full), path, selName)) {
+          setNotice("PATH TOO LONG");
+          draw();
+          continue;
+        }
+        showInfo(selName, selDir, selSize, full);
+        draw();
+        continue;
+      }
+      if (act == 1) {
+        // RENAME: typed name must be one safe component; join onto path.
+        char newName[36];
+        if (!ui.textInput("RENAME", newName, sizeof(newName))) {
+          draw();
+          continue;
+        }
+        newName[sizeof(newName) - 1] = 0;
+        if (!sdNameOk(newName)) {
+          setNotice("BAD NAME");
+          draw();
+          continue;
+        }
+        char oldFull[kSdMaxPath], newFull[kSdMaxPath];
+        if (!sdJoin(oldFull, sizeof(oldFull), path, selName) ||
+            !sdJoin(newFull, sizeof(newFull), path, newName)) {
+          setNotice("PATH TOO LONG");
+          draw();
+          continue;
+        }
+        if (strcmp(oldFull, newFull) == 0) {
+          draw();
+          continue;
+        }
+        if (SD.exists(newFull)) {
+          setNotice("NAME EXISTS");
+          draw();
+          continue;
+        }
+        bool ok = SD.rename(oldFull, newFull);
+        if (!ok && !cardAlive()) {
+          if (handleCardLost()) {
+            draw();
+            continue;
+          }
+          releaseSD();
+          return;
+        }
+        refreshCardInfo();
+        int r = loadDir(path, page);
+        if (r == -1) {
+          settleExit(ui);
+          releaseSD();
+          return;
+        }
+        if (r == 0 && !failOpen("folder could not be reopened")) {
+          releaseSD();
+          return;
+        }
+        setNotice(ok ? "RENAMED" : "RENAME FAILED", ok);
+        draw();
+        continue;
+      }
+      if (act == 2) {
+        // DELETE: files go straight to confirm; folders must be empty.
+        char full[kSdMaxPath];
+        if (!sdJoin(full, sizeof(full), path, selName)) {
+          setNotice("PATH TOO LONG");
+          draw();
+          continue;
+        }
+        if (selDir) {
+          bool opened = false, empty = true;
+          File d = SD.open(full);
+          if (d && d.isDirectory()) {
+            opened = true;
+            File c = d.openNextFile();
+            if (c) {
+              empty = false;
+              c.close();
+            }
+            d.close();
+          } else if (d) {
+            d.close();
+          }
+          if (!opened) {
+            if (!cardAlive()) {
+              if (handleCardLost()) {
+                draw();
+                continue;
+              }
+              releaseSD();
+              return;
+            }
+            setNotice("CANNOT OPEN");
+            draw();
+            continue;
+          }
+          if (!empty) {
+            setNotice("FOLDER NOT EMPTY");
+            draw();
+            continue;
+          }
+        }
+        if (!confirmDelete(selName, selDir)) {
+          draw();
+          continue;
+        }
+        bool ok = selDir ? SD.rmdir(full) : SD.remove(full);
+        if (!ok && !cardAlive()) {
+          if (handleCardLost()) {
+            draw();
+            continue;
+          }
+          releaseSD();
+          return;
+        }
+        refreshCardInfo();
+        int r = loadDir(path, page);
+        if (r == -1) {
+          settleExit(ui);
+          releaseSD();
+          return;
+        }
+        if (r == 0 && !failOpen("folder could not be reopened")) {
+          releaseSD();
+          return;
+        }
+        setNotice(ok ? "DELETED" : "DELETE FAILED", ok);
+        draw();
+        continue;
+      }
+      if (act == 3) {
+        // NEW FOLDER in the canonical current directory.
+        char newName[36];
+        if (!ui.textInput("NEW FOLDER", newName, sizeof(newName))) {
+          draw();
+          continue;
+        }
+        newName[sizeof(newName) - 1] = 0;
+        if (!sdNameOk(newName)) {
+          setNotice("BAD NAME");
+          draw();
+          continue;
+        }
+        char full[kSdMaxPath];
+        if (!sdJoin(full, sizeof(full), path, newName)) {
+          setNotice("PATH TOO LONG");
+          draw();
+          continue;
+        }
+        if (SD.exists(full)) {
+          setNotice("ALREADY EXISTS");
+          draw();
+          continue;
+        }
+        bool ok = SD.mkdir(full);
+        if (!ok && !cardAlive()) {
+          if (handleCardLost()) {
+            draw();
+            continue;
+          }
+          releaseSD();
+          return;
+        }
+        refreshCardInfo();
+        int r = loadDir(path, page);
+        if (r == -1) {
+          settleExit(ui);
+          releaseSD();
+          return;
+        }
+        if (r == 0 && !failOpen("folder could not be reopened")) {
+          releaseSD();
+          return;
+        }
+        setNotice(ok ? "CREATED" : "CREATE FAILED", ok);
+        draw();
+        continue;
+      }
+      draw();
+      continue;
+    }
     int x = 0, y = 0;
     if (!ui.touch().takeTap(x, y)) {
       delay(6);
@@ -2388,8 +3655,8 @@ void sdFiles(UI &ui) {
     }
     int ax[3], aw[3];
     sdBarRects(W, 3, ax, aw);
-    if (y >= saveY && y <= saveY + 24) {
-      if (x >= ax[0] && x <= ax[0] + aw[0]) {
+    if (y >= saveY && y < saveY + 24) {
+      if (x >= ax[0] && x < ax[0] + aw[0]) {
         if (!cardAlive()) {
           if (handleCardLost()) {
             draw();
@@ -2424,7 +3691,7 @@ void sdFiles(UI &ui) {
         draw();
         continue;
       }
-      if (x >= ax[1] && x <= ax[1] + aw[1]) {
+      if (x >= ax[1] && x < ax[1] + aw[1]) {
         int r = loadDir(path, page);
         if (r == -1) {
           settleExit(ui);
@@ -2438,7 +3705,7 @@ void sdFiles(UI &ui) {
         draw();
         continue;
       }
-      if (x >= ax[2] && x <= ax[2] + aw[2]) {
+      if (x >= ax[2] && x < ax[2] + aw[2]) {
         depth = 0;
         int r = loadDir("/", 0);
         if (r == -1) {
@@ -2457,20 +3724,23 @@ void sdFiles(UI &ui) {
     }
     int pages = (count + perPage - 1) / perPage;
     if (pages < 1) pages = 1;
-    if (count > perPage && x >= W - UI_GUTTER && y >= listY && y < listY + perPage * 18) {
+    int gridBot = listStart + gridHeight;
+    if (count > perPage && x >= W - UI_GUTTER && y >= listStart && y < gridBot) {
       int np = page;
-      if (y < listY + 28) np = page > 0 ? page - 1 : 0;
-      else if (y >= listY + perPage * 18 - 28) np = page + 1 < pages ? page + 1 : pages - 1;
+      if (y < listStart + 28) np = page > 0 ? page - 1 : 0;
+      else if (y >= gridBot - 28) np = page + 1 < pages ? page + 1 : pages - 1;
       if (np != page) {
         page = np;
         draw();
       }
       continue;
     }
-    if (x >= 4 && x < W - UI_GUTTER && y >= listY && y < listY + perPage * 18) {
-      int row = (y - listY) / 18;
+    if (x >= rxSd && x < rxSd + rwSd && y >= listStart && y < gridBot) {
+      int relY = y - listStart;
+      int row = relY / (rowHsd + gapSd);
+      int inRow = relY - row * (rowHsd + gapSd);
       int n = page * perPage + row;
-      if (row < perPage && n < count) {
+      if (row < perPage && inRow < rowHsd && n < count) {
         const Entry &e = ents[n];
         const char *nm = entName(e);
         if (isUp(e)) {
@@ -2500,10 +3770,15 @@ void sdFiles(UI &ui) {
             draw();
             continue;
           }
+          if (depth >= 12) {
+            setNotice("TOO DEEP");
+            draw();
+            continue;
+          }
           int savedPage = page;
           int r = loadDir(next, 0);
           if (r == 1) {
-            if (depth < 12) pageStack[depth++] = savedPage;
+            pageStack[depth++] = savedPage;
           } else if (r == -1) {
             settleExit(ui);
             releaseSD();
@@ -2573,7 +3848,72 @@ class KeyServerCb : public NimBLEServerCallbacks {
   }
 };
 
+// Shift layer for the on-screen keys: letters become uppercase and the
+// punctuation keys show their shifted symbol.
+char shiftChar(char c) {
+  if (c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+  switch (c) {
+    case '1': return '!';
+    case '2': return '@';
+    case '3': return '#';
+    case '4': return '$';
+    case '5': return '%';
+    case '6': return '^';
+    case '7': return '&';
+    case '8': return '*';
+    case '9': return '(';
+    case '0': return ')';
+    case ';': return ':';
+    case '\'': return '"';
+    case ',': return '<';
+    case '.': return '>';
+    case '/': return '?';
+    case '-': return '_';
+    case '=': return '+';
+  }
+  return c;
+}
+
+bool keyShifted(char c) {
+  if (c >= 'A' && c <= 'Z') return true;
+  switch (c) {
+    case '!': case '@': case '#': case '$': case '%':
+    case '^': case '&': case '*': case '(': case ')':
+    case '_': case '+': case '{': case '}': case '|':
+    case ':': case '"': case '<': case '>': case '?':
+    case '~':
+      return true;
+  }
+  return false;
+}
+
+// HID usage code, case/shift insensitive: uppercase letters and shifted
+// symbols resolve to the base key; keyMod() supplies the shift modifier.
 uint8_t keyFor(char c) {
+  if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  switch (c) {
+    case '!': c = '1'; break;
+    case '@': c = '2'; break;
+    case '#': c = '3'; break;
+    case '$': c = '4'; break;
+    case '%': c = '5'; break;
+    case '^': c = '6'; break;
+    case '&': c = '7'; break;
+    case '*': c = '8'; break;
+    case '(': c = '9'; break;
+    case ')': c = '0'; break;
+    case '_': c = '-'; break;
+    case '+': c = '='; break;
+    case '{': c = '['; break;
+    case '}': c = ']'; break;
+    case '|': c = '\\'; break;
+    case ':': c = ';'; break;
+    case '"': c = '\''; break;
+    case '<': c = ','; break;
+    case '>': c = '.'; break;
+    case '?': c = '/'; break;
+    case '~': c = '`'; break;
+  }
   if (c >= 'a' && c <= 'z') return 0x04 + (c - 'a');
   if (c >= '1' && c <= '9') return 0x1E + (c - '1');
   switch (c) {
@@ -2586,26 +3926,32 @@ uint8_t keyFor(char c) {
     case '\'': return 0x34;
     case '-': return 0x2D;
     case '=': return 0x2E;
+    case '[': return 0x2F;
+    case ']': return 0x30;
+    case '\\': return 0x31;
+    case '`': return 0x35;
   }
   return 0;
 }
 
+uint8_t keyMod(char c) { return keyShifted(c) ? 0x02 : 0; }
+
 NimBLECharacteristic *gBootIn = nullptr;
 uint32_t gBleSent = 0;
 
-void sendKey(NimBLECharacteristic *out, uint8_t key) {
-  if (!gBleLinked) return;
+void sendKey(NimBLECharacteristic *out, uint8_t key, uint8_t mod = 0) {
+  if (!gBleLinked || !key) return;
   // The report map declares Report ID 1, so report-protocol hosts expect the
   // ID as the first byte. Boot-protocol hosts (Windows setup, BIOS, some
   // Android stacks) read the 0x2A22 characteristic instead and expect eight
   // bytes with no report ID, so every keystroke goes out on both pipes.
   // HID over GATT: the Report ID lives in the 0x2908 descriptor, never in the
   // payload. A 9-byte report with a leading 0x01 is rejected as malformed.
-  uint8_t r[8] = {0, 0, key, 0, 0, 0, 0, 0};
+  uint8_t r[8] = {mod, 0, key, 0, 0, 0, 0, 0};
   out->setValue(r, sizeof(r));
   out->notify();
   if (gBootIn) {
-    uint8_t b[8] = {0, 0, key, 0, 0, 0, 0, 0};
+    uint8_t b[8] = {mod, 0, key, 0, 0, 0, 0, 0};
     gBootIn->setValue(b, sizeof(b));
     gBootIn->notify();
   }
@@ -2623,6 +3969,7 @@ void sendKey(NimBLECharacteristic *out, uint8_t key) {
 }  // namespace
 
 void bleKeyboard(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
 
@@ -2661,16 +4008,33 @@ void bleKeyboard(UI &ui) {
 
   const char *rowTxt[4] = {"1234567890", "qwertyuiop", "asdfghjkl;'",
                            "zxcvbnm,./"};
-  const int m = 6, gap = 2, cols = 10, kw = (W - m * 2 - gap * 9) / cols;
+  const int m = 6, gap = 2;
   const int kh = 28, ky = 66;
+  const int usable = W - m * 2 - gap * 3;
+  const int shiftW = usable * 2 / 10;
+  const int spaceW = usable * 3 / 10;
+  const int delW = usable * 2 / 10;
+  const int enterW = usable - shiftW - spaceW - delW;
+  const int shiftX = m;
+  const int spaceX = shiftX + shiftW + gap;
+  const int delX = spaceX + spaceW + gap;
+  const int enterX = delX + delW + gap;
+  bool caps = false;
 
-  ui.paintBackground();
-  ui.header("BLE KEYS", true);
+  // Row 3 ("asdfghjkl;'") has 11 keys; every row sizes its own keys to span
+  // the inner width so the apostrophe draws and hit-tests like the rest.
+  auto keyBox = [&](int r, int c, int &kx, int &kw) {
+    int len = (int)strlen(rowTxt[r]);
+    kw = (W - m * 2 - gap * (len - 1)) / len;
+    int total = kw * len + gap * (len - 1);
+    kx = m + (W - m * 2 - total) / 2 + c * (kw + gap);
+  };
 
   auto testBtn = [&]() {
-    t.drawRect(W - 66, 38, 56, 22, C_AMBER);
+    t.fillRoundRect(W - 66, 38, 56, 22, 6, C_PANEL2);
+    t.drawRoundRect(W - 66, 38, 56, 22, 6, C_AMBER);
     t.setTextDatum(MC_DATUM);
-    t.setTextColor(C_AMBER, C_BG);
+    t.setTextColor(C_AMBER, C_PANEL2);
     t.drawString("TEST", W - 38, 49, 1);
     t.setTextDatum(TL_DATUM);
   };
@@ -2703,41 +4067,67 @@ void bleKeyboard(UI &ui) {
   };
 
   auto keys = [&]() {
-    t.fillRect(0, ky - 4, W, 5 * (kh + 4) + 6, C_BG);
+    // Redraw only the key pad; stops just above the footer band.
+    t.fillRect(0, ky - 1, W, 4 * (kh + 4) + kh + 1, C_BG);
+    t.setTextDatum(MC_DATUM);
     for (int r = 0; r < 4; r++) {
-      for (int c = 0; c < cols; c++) {
-        char ch = rowTxt[r][c];
-        if (!ch) continue;
-        int x = m + c * (kw + gap);
+      int len = (int)strlen(rowTxt[r]);
+      for (int c = 0; c < len; c++) {
+        int kx, kw;
+        keyBox(r, c, kx, kw);
         int y = ky + r * (kh + 4);
-        t.drawRect(x, y, kw, kh, C_GREEN_DIM);
-        t.setTextColor(C_GREEN, C_BG);
-        t.setTextDatum(MC_DATUM);
-        t.drawString(String(ch), x + kw / 2, y + kh / 2, 2);
+        char ch = rowTxt[r][c];
+        char show = caps ? shiftChar(ch) : ch;
+        t.fillRoundRect(kx, y, kw, kh, 5, C_PANEL);
+        t.drawRoundRect(kx, y, kw, kh, 5, C_GREEN_DIM);
+        t.setTextColor(C_GREEN, C_PANEL);
+        t.drawString(String(show), kx + kw / 2, y + kh / 2, 2);
       }
     }
     int y = ky + 4 * (kh + 4);
-    int sw = kw * 4 + gap * 3;
-    t.drawRect(m, y, sw, kh, C_GREEN_DIM);
-    t.setTextDatum(MC_DATUM);
-    t.drawString("SPACE", m + sw / 2, y + kh / 2, 2);
-    t.drawRect(m + sw + gap, y, kw * 3 + gap * 2, kh, C_AMBER);
-    t.drawString("DEL", m + sw + gap + (kw * 3 + gap * 2) / 2, y + kh / 2, 2);
-    int ex = m + sw + gap + kw * 3 + gap * 2 + gap;
-    t.drawRect(ex, y, W - m - ex, kh, C_GREEN_DIM);
-    t.drawString("ENTER", ex + (W - m - ex) / 2, y + kh / 2, 2);
+    uint16_t sf = caps ? C_GREEN : C_PANEL;
+    t.fillRoundRect(shiftX, y, shiftW, kh, 5, sf);
+    t.drawRoundRect(shiftX, y, shiftW, kh, 5, caps ? C_GREEN : C_GREEN_DIM);
+    t.setTextColor(caps ? C_BG : C_GREEN, sf);
+    t.drawString("SHIFT", shiftX + shiftW / 2, y + kh / 2,
+                 shiftW >= 76 ? 2 : 1);
+    t.fillRoundRect(spaceX, y, spaceW, kh, 5, C_PANEL);
+    t.drawRoundRect(spaceX, y, spaceW, kh, 5, C_GREEN_DIM);
+    t.setTextColor(C_GREEN, C_PANEL);
+    t.drawString("SPACE", spaceX + spaceW / 2, y + kh / 2, 2);
+    t.fillRoundRect(delX, y, delW, kh, 5, C_PANEL);
+    t.drawRoundRect(delX, y, delW, kh, 5, C_AMBER);
+    t.setTextColor(C_AMBER, C_PANEL);
+    t.drawString("DEL", delX + delW / 2, y + kh / 2, 2);
+    t.fillRoundRect(enterX, y, enterW, kh, 5, C_PANEL);
+    t.drawRoundRect(enterX, y, enterW, kh, 5, C_GREEN_DIM);
+    t.setTextColor(C_GREEN, C_PANEL);
+    t.drawString("ENTER", enterX + enterW / 2, y + kh / 2, 2);
     t.setTextDatum(TL_DATUM);
   };
 
-  status();
-  keys();
-  // One-tap sanity check: types "test" so a host can be verified without
-  // hunting for letters.
-  ui.footer("TAP = TYPE    BOOT = EXIT");
+  auto redraw = [&]() {
+    ui.paintBackground();
+    ui.header("BLE KEYS", true);
+    status();
+    keys();
+    ui.footer("TAP=TYPE  SHIFT/HOLD=CAPS  BOOT=EXIT");
+  };
+  redraw();
 
   int lastX = -1, lastY = -1;
-  bool wasDown = false;
+  bool wasDown = false, lpHandled = false;
   for (;;) {
+    if (ssActive(ui)) continue;   // BLE link/advertising stays up
+    if (ssJustWoke(ui)) {
+      redraw();
+      lastX = -1;
+      lastY = -1;
+      wasDown = false;
+      lpHandled = false;
+      ui.touch().clearLatch();
+      continue;
+    }
     if (ui.exitRequested(false)) break;
     {
       static bool ls = false, lc = false;
@@ -2749,40 +4139,64 @@ void bleKeyboard(UI &ui) {
     int x = 0, y = 0;
     bool down = ui.touch().read(x, y);
     if (down) {
+      if (!wasDown) lpHandled = false;
       lastX = x;
       lastY = y;
+      // Long-press on a letter row toggles the caps/shift layer.
+      if (!lpHandled && ui.touch().longPress(650, 14)) {
+        lpHandled = true;
+        if (lastY >= ky + (kh + 4) && lastY < ky + 4 * (kh + 4)) {
+          caps = !caps;
+          keys();
+        }
+      }
     } else if (wasDown) {
       if (lastY < HEADER_H) break;
+      if (lpHandled) {
+        status();
+        wasDown = down;
+        continue;
+      }
       if (lastX >= W - 66 && lastX < W - 10 && lastY >= 38 && lastY < 60) {
         static const char *probe = "test";
         for (int i = 0; probe[i]; i++) {
           uint8_t k = keyFor(probe[i]);
-          if (k) sendKey(out, k);
+          if (k) sendKey(out, k, keyMod(probe[i]));
         }
         status();
         wasDown = down;
         continue;
       }
-      int cch = -1;
-      for (int r = 0; r < 4 && cch < 0; r++)
-        for (int c = 0; c < cols; c++) {
-          char ch = rowTxt[r][c];
-          if (!ch) continue;
-          int kx = m + c * (kw + gap);
+      bool hitKey = false;
+      for (int r = 0; r < 4 && !hitKey; r++) {
+        int len = (int)strlen(rowTxt[r]);
+        for (int c = 0; c < len; c++) {
+          int kx, kw;
+          keyBox(r, c, kx, kw);
           int kyy = ky + r * (kh + 4);
-          if (lastX >= kx && lastX < kx + kw && lastY >= kyy && lastY < kyy + kh) {
-            uint8_t k = keyFor(ch);
-            if (k) sendKey(out, k);
-            cch = 0;
+          if (lastX >= kx && lastX < kx + kw && lastY >= kyy &&
+              lastY < kyy + kh) {
+            char ch = rowTxt[r][c];
+            char outCh = caps ? shiftChar(ch) : ch;
+            uint8_t k = keyFor(outCh);
+            if (k) sendKey(out, k, keyMod(outCh));
+            hitKey = true;
             break;
           }
         }
+      }
       int by = ky + 4 * (kh + 4);
-      int sw = kw * 4 + gap * 3;
-      if (lastY >= by && lastY < by + kh) {
-        if (lastX < m + sw) sendKey(out, 0x2C);
-        else if (lastX < m + sw + gap + kw * 3 + gap * 2) sendKey(out, 0x2A);
-        else sendKey(out, 0x28);
+      if (!hitKey && lastY >= by && lastY < by + kh) {
+        if (lastX >= shiftX && lastX < shiftX + shiftW) {
+          caps = !caps;
+          keys();
+        } else if (lastX >= spaceX && lastX < spaceX + spaceW) {
+          sendKey(out, 0x2C);
+        } else if (lastX >= delX && lastX < delX + delW) {
+          sendKey(out, 0x2A);
+        } else if (lastX >= enterX && lastX < enterX + enterW) {
+          sendKey(out, 0x28);
+        }
       }
       status();
     }
@@ -2799,195 +4213,360 @@ void bleKeyboard(UI &ui) {
   settleExit(ui);
 }
 
-// Palette picker. Bruce's UI colour set, one line per look. Choosing a name
-// applies it and paints a preview built from the same components the rest of
-// the firmware uses, so the buttons, rows and status colours are all visible
-// before you commit to it.
+// Theme picker: preview cards with a mini-skin sample. Dolphin and Shark are
+// pitched first; the rest follow table order so stored theme ids never move.
+// Tapping a card live-previews the whole UI before KEEP / CANCEL.
 void themePick(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width();
   const int H = t.height();
   const uint8_t n = themeCount();
   const uint8_t orig = themeCurrent();
   const int GUT = UI_GUTTER;
-  const int rx = 4, rw = W - rx - GUT;   // rows end where the rail begins
-  const int TOP = 40, ROW = 28, VIS = (H - TOP - 42) / ROW;
-  int first = 0;
+
+  uint8_t order[40];
+  int total = 0;
+  for (int want = THEME_MASCOT_DOLPHIN; want <= THEME_MASCOT_SHARK; want++)
+    for (uint8_t i = 0; i < n && total < (int)sizeof(order); i++)
+      if (themeMascot(i) == want) order[total++] = i;
+  for (uint8_t i = 0; i < n && total < (int)sizeof(order); i++) {
+    uint8_t ms = themeMascot(i);
+    if (ms != THEME_MASCOT_DOLPHIN && ms != THEME_MASCOT_SHARK)
+      order[total++] = i;
+  }
+  if (total == 0) return;
+
+  // 320x240: one column of 292x56 cards (x=4, gap 6). 480x320: two columns
+  // of 222x80 cards (x=4, gap 8). Right rail gutter and 4px footer keep clear.
+  const bool big = W >= 400;
+  const int cols = big ? 2 : 1;
+  const int rows = 3;
+  const int cw = (W - GUT - 4 - (big ? 8 : 0)) / cols;
+  const int ch = big ? 80 : 56;
+  const int gapX = big ? 8 : 0;
+  const int gapY = big ? 8 : 6;
+  const int x0 = 4, top = 38;
+  const int sw = big ? 64 : 68, sh = big ? 68 : 44;
+  const int txOff = big ? 78 : 80;
+  const int perPage = cols * rows;
+  const int pages = (total + perPage - 1) / perPage;
+  const uint16_t lip = ui.shade(C_BG, -28);
+  int page = 0;
+
+  // Tiny mascot glyph drawn in the inspected palette (never switches skins).
+  auto mascotHint = [&](uint8_t idx, int x, int y, int s,
+                        const uint16_t p[11]) {
+    uint8_t ms = themeMascot(idx);
+    int cx = x + s / 2, cy = y + s / 2;
+    if (ms == THEME_MASCOT_DOLPHIN) {
+      t.fillTriangle(cx - s / 2 + 1, cy, cx - s / 2 - 3, cy - s / 4,
+                     cx - s / 2 - 3, cy + s / 4, p[6]);
+      t.fillTriangle(cx - 2, cy - s / 4, cx - 3, cy - s / 2, cx - s / 4,
+                     cy - s / 4, p[6]);
+      t.fillEllipse(cx, cy, s / 2, s / 4 > 2 ? s / 4 : 2, p[5]);
+      t.fillEllipse(cx + 1, cy + 1, s / 3, s / 8 > 1 ? s / 8 : 1, p[7]);
+      t.fillTriangle(cx + s / 2 - 1, cy - 1, cx + s / 2 + 4, cy + 1,
+                     cx + s / 2 - 1, cy + 2, p[5]);
+      t.fillCircle(cx + s / 6, cy - s / 8, 1, p[0]);
+      t.drawPixel(cx + s / 2 + 4, cy - 3, p[6]);
+    } else if (ms == THEME_MASCOT_SHARK) {
+      t.fillTriangle(cx - s / 2 + 1, cy, cx - s / 2 - 3, cy - s / 3,
+                     cx - s / 2 - 3, cy + s / 3, p[5]);
+      t.fillTriangle(cx - s / 6, cy - s / 4, cx - 1, cy - s / 2,
+                     cx - s / 3, cy - s / 4, p[5]);
+      t.fillEllipse(cx, cy, s / 2, s / 4 > 2 ? s / 4 : 2, p[5]);
+      t.fillEllipse(cx + 1, cy + 1, s / 3, s / 8 > 1 ? s / 8 : 1, p[7]);
+      t.fillCircle(cx + s / 5, cy - s / 8, 1, p[10]);
+      t.drawFastHLine(cx + s / 6, cy + 2, s / 4, p[0]);
+    } else if (ms == THEME_MASCOT_PENGUIN) {
+      int br = s / 2 - 1;
+      int er = br > 2 ? br : 2;
+      t.fillEllipse(cx, cy + 1, s / 3, er, p[1]);
+      t.drawEllipse(cx, cy + 1, s / 3, er, p[4]);
+      t.fillEllipse(cx, cy + 2, s / 5 > 1 ? s / 5 : 1,
+                    er - 2 > 1 ? er - 2 : 1, p[7]);
+      int hr = s / 4 > 2 ? s / 4 : 2;
+      t.fillCircle(cx, cy - s / 3, hr, p[1]);
+      t.drawCircle(cx, cy - s / 3, hr, p[4]);
+      t.fillTriangle(cx - 2, cy - s / 3, cx + 2, cy - s / 3, cx, cy - s / 3 + 2,
+                     p[5]);
+      t.drawPixel(cx - 2, cy - s / 3 - 1, p[7]);
+      t.drawPixel(cx + 2, cy - s / 3 - 1, p[7]);
+    } else if (ms == THEME_MASCOT_GLOBE) {
+      t.drawCircle(cx, cy, s / 2 - 1, p[3]);
+      t.drawEllipse(cx, cy, s / 4, s / 2 - 1, p[4]);
+      t.drawFastHLine(cx - s / 2 + 1, cy, s - 2, p[4]);
+    } else if (ms == THEME_MASCOT_APERTURE) {
+      t.drawCircle(cx, cy, s / 2 - 1, p[5]);
+      t.drawLine(cx - s / 4, cy - s / 4, cx + s / 4, cy + s / 4, p[3]);
+      t.drawLine(cx + s / 4, cy - s / 4, cx - s / 4, cy + s / 4, p[3]);
+    } else {
+      t.drawCircle(cx, cy, s / 3, p[4]);
+      t.fillCircle(cx, cy, 1, p[5]);
+    }
+  };
 
   for (;;) {
     ui.paintBackground();
     ui.header("THEMES", true);
-    t.setTextDatum(TL_DATUM);
-    for (int i = 0; i < VIS && first + i < n; i++) {
-      int idx = first + i;
-      int y = TOP + i * ROW;
-      int bh = ROW - 4;
+    int first = page * perPage;
+    int last = first + perPage;
+    if (last > total) last = total;
+
+    for (int slot = first; slot < last; slot++) {
+      uint8_t idx = order[slot];
+      int col = (slot - first) % cols, row = (slot - first) / cols;
+      int cx = x0 + col * (cw + gapX);
+      int cy = top + row * (ch + gapY);
       uint16_t p[11];
-      themePreviewColors((uint8_t)idx, p);
-      bool cur = idx == (int)orig;
-      t.fillRoundRect(rx, y, rw, bh, 6, p[1]);
-      t.drawRoundRect(rx, y, rw, bh, 6, cur ? C_AMBER : ui.shade(C_PANEL, 24));
-      // bg / raised panel / primary accent / secondary accent swatches
-      static const uint8_t chipSlot[4] = {0, 2, 3, 5};
-      for (int k = 0; k < 4; k++) {
-        int cx = rx + 6 + k * 19;
-        t.fillRoundRect(cx, y + 4, 16, bh - 8, 3, p[chipSlot[k]]);
-        t.drawRoundRect(cx, y + 4, 16, bh - 8, 3, p[8]);
+      themeColors(idx, p);
+      bool cur = (int)idx == (int)orig;
+
+      int rad = themeRadius(idx);
+      if (rad < 4) rad = 4;
+      if (rad > 10) rad = 10;
+      uint16_t face = themeCard(idx);
+      softCard(t, cx, cy, cw, ch, rad, face, cur ? C_AMBER : themeFrame(idx),
+               lip);
+      t.drawFastHLine(cx + rad, cy + 1, cw - 2 * rad, themeGlow(idx));
+      if (cur) t.drawRoundRect(cx + 1, cy + 1, cw - 2, ch - 2, rad - 1, C_AMBER);
+
+      // Mini-skin sample: theme motif, soft tiles, mascot hint, accent pill.
+      int sx = cx + 6, sy = cy + 6;
+      t.fillRoundRect(sx, sy, sw, sh, 4, p[0]);
+      themePaintSample(t, sx, sy, sw, sh, (int)idx);
+      int nTiles = big ? 2 : 1;
+      for (int k = 0; k < nTiles; k++) {
+        int th = big ? (k ? 14 : 16) : 15;
+        int ty2 = sy + 6 + k * 18;
+        t.fillRoundRect(sx + 5, ty2, 22, th, 3, p[1]);
+        t.drawRoundRect(sx + 5, ty2, 22, th, 3, p[4]);
+        t.fillRoundRect(sx + 8, ty2 + 3, 12, 3, 1, k ? p[5] : p[3]);
       }
-      char nm[40], fit[40];
-      snprintf(nm, sizeof(nm), "%s", themeName((uint8_t)idx));
-      ui.textFit(nm, fit, sizeof(fit), rw - 88 - (cur ? 44 : 8), 2);
+      int ms = big ? 22 : 16;
+      mascotHint(idx, sx + sw - ms - 9,
+                 big ? sy + sh - ms - 8 : sy + (sh - ms) / 2 - 1, ms, p);
+      t.fillRoundRect(sx + 5, sy + sh - 10, big ? 16 : 24, 4, 2, p[5]);
+      t.drawRoundRect(sx, sy, sw, sh, 4, p[4]);
+
+      // Text column: name + index, tag + shape, palette dots, NOW badge.
+      int tx = cx + txOff;
+      char nm[32], fit[32], ib[8];
+      snprintf(nm, sizeof(nm), "%s", themeName(idx));
+      fitFont2(t, nm, fit, sizeof(fit), cw - txOff - 8 - 22);
+      snprintf(ib, sizeof(ib), "%02d", slot + 1);
+      int ny = cy + (big ? 10 : 8);
       t.setTextDatum(TL_DATUM);
-      t.setTextColor(p[7], p[1]);
-      t.drawString(fit, rx + 88, y + 6, 2);
+      t.setTextColor(p[7], face);
+      t.drawString(fit, tx, ny, 2);
+      t.setTextDatum(TR_DATUM);
+      t.setTextColor(p[8], face);
+      t.drawString(ib, cx + cw - 8, ny + 4, 1);
+      t.setTextDatum(TL_DATUM);
+
+      int ty3 = cy + (big ? 35 : 29);
+      char tg[24];
+      ui.textFit(themeTag(idx), tg, sizeof(tg), cw - txOff - 8 - 42, 1);
+      t.setTextColor(p[8], face);
+      t.drawString(tg, tx, ty3, 1);
+      const char *shp = "ROUND";
+      uint8_t ss = themeShape(idx);
+      if (ss == THEME_SHAPE_PILL) shp = "PILL";
+      else if (ss == THEME_SHAPE_CHAMFER) shp = "CUT";
+      else if (ss == THEME_SHAPE_SHARP) shp = "SHARP";
+      t.setTextDatum(TR_DATUM);
+      t.setTextColor(p[4], face);
+      t.drawString(shp, cx + cw - 8, ty3, 1);
+      t.setTextDatum(TL_DATUM);
+
+      static const uint8_t dslot[6] = {0, 1, 3, 5, 7, 10};
+      const int ds = big ? 10 : 8;
+      int dy = cy + ch - 6 - ds;
+      for (int k = 0; k < 6; k++) {
+        t.fillRoundRect(tx + k * (ds + 4), dy, ds, ds, 3, p[dslot[k]]);
+        t.drawRoundRect(tx + k * (ds + 4), dy, ds, ds, 3, p[4]);
+      }
       if (cur) {
-        t.fillRoundRect(rx + rw - 40, y + 6, 34, 14, 4, p[3]);
-        ui.termText("NOW", rx + rw - 23, y + 10, 1, p[0], p[3], TC_DATUM);
+        int bx = cx + cw - 6 - 30, by = cy + ch - 6 - 12;
+        t.fillRoundRect(bx, by, 30, 12, 4, C_AMBER);
+        ui.termText("NOW", bx + 15, by + 2, 1, C_BG, C_AMBER, TC_DATUM);
       }
     }
-    // Gutter rail: drawn and hit-tested only in [W - GUT, W).
-    if (n > VIS) {
+
+    if (pages > 1) {
       int cxg = W - GUT / 2;
-      int trackY = TOP + 14, trackH = VIS * ROW - 26;
+      int gridBot = top + rows * ch + (rows - 1) * gapY;
+      int trackY = top + 10, trackH = gridBot - top - 20;
       t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
-      int knobH = trackH * VIS / n;
+      int knobH = trackH / pages;
       if (knobH < 12) knobH = 12;
-      int pages = (n + VIS - 1) / VIS;
-      int lastPage = pages > 1 ? pages - 1 : 1;
-      int knobY = trackY + (trackH - knobH) * (first / VIS) / lastPage;
+      int knobY = trackY + (trackH - knobH) * page / (pages - 1);
       t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
-      t.fillTriangle(cxg - 5, TOP + 11, cxg + 5, TOP + 11, cxg, TOP + 3,
-                     first > 0 ? C_AMBER : C_GREEN_DIM);
-      t.fillTriangle(cxg - 5, TOP + VIS * ROW - 8, cxg + 5, TOP + VIS * ROW - 8,
-                     cxg, TOP + VIS * ROW + 2,
-                     (first + VIS < n) ? C_AMBER : C_GREEN_DIM);
+      t.fillTriangle(cxg - 5, top + 9, cxg + 5, top + 9, cxg, top + 1,
+                     page > 0 ? C_AMBER : C_GREEN_DIM);
+      t.fillTriangle(cxg - 5, gridBot - 9, cxg + 5, gridBot - 9, cxg,
+                     gridBot - 1, page + 1 < pages ? C_AMBER : C_GREEN_DIM);
     }
-    char foot[56];
-    int last = first + VIS;
-    if (last > n) last = n;
-    snprintf(foot, sizeof(foot), "%d-%d/%d  SIDE = PAGE  X = EXIT", first + 1,
-             last, (int)n);
+    char foot[80];
+    snprintf(foot, sizeof(foot), "%s  %d-%d/%d  P%d/%d  SIDE=PAGE",
+             themeName(orig), first + 1, last, total, page + 1, pages);
     ui.footer(foot);
 
     int x = 0, y = 0;
-    if (!ui.waitTap(x, y, true)) return;  // header X or BOOT
-    if (x >= W - GUT) {                   // gutter: page the list
-      if (n > VIS) {
-        // Whole pages only, so the tail page (e.g. 4 rows of 20 at VIS=8)
-        // never overlaps the previous one.
-        if (y < H / 2) {
-          if (first >= VIS) first -= VIS;
-        } else if (first + VIS < n) {
-          first += VIS;
-        }
+    int wr = ssWaitTap(ui, x, y, true);
+    if (wr == SS_WAIT_WOKE) continue;     // repaint the theme grid
+    if (wr != SS_WAIT_TAP) return;        // header X or BOOT
+    if (x >= W - GUT) {                   // gutter: page the grid
+      if (y < H / 2) {
+        if (page > 0) page--;
+      } else if (page + 1 < pages) {
+        page++;
       }
       continue;
     }
-    if (x < rx || x >= rx + rw) continue;
-    if (y < TOP || y >= TOP + VIS * ROW) continue;
-    int rel = y - TOP;
-    if (rel % ROW >= ROW - 4) continue;
-    int idx = first + rel / ROW;
-    if (idx < 0 || idx >= (int)n) continue;
+    if (x < x0 || y < top) continue;
+    int col = (x - x0) / (cw + gapX);
+    int row = (y - top) / (ch + gapY);
+    if (col >= cols || row >= rows) continue;
+    int cx = x0 + col * (cw + gapX), cy = top + row * (ch + gapY);
+    if (x >= cx + cw || y >= cy + ch) continue;  // dead gap between cards
+    int slot = page * perPage + row * cols + col;
+    if (slot >= total) continue;
+    uint8_t idx = order[slot];
 
-    // Live preview: the tapped palette takes over the whole UI at once.
-    themeApply((uint8_t)idx, false);
+    // Live preview: the tapped skin takes over the whole UI at once.
+    themeApply(idx, false);
     uiPolishPalette();
-    ui.paintBackground();
-    ui.header("PREVIEW", true);
-    t.setTextDatum(TL_DATUM);
-    char b[48];
-    snprintf(b, sizeof(b), "%u/%u  %s", (unsigned)(idx + 1), (unsigned)n,
-             themeName((uint8_t)idx));
-    t.setTextColor(C_GREEN, C_BG);
-    t.drawString(b, 12, 38, 2);
+    bool backToList = false;
+    for (;;) {
+      ui.paintBackground();
+      ui.header("PREVIEW", true);
+      t.setTextDatum(TL_DATUM);
+      char b[64];
+      snprintf(b, sizeof(b), "%s", themeName(idx));
+      t.setTextColor(C_GREEN, C_BG);
+      t.drawString(b, 12, 38, 2);
+      snprintf(b, sizeof(b), "%d/%d", slot + 1, total);
+      t.setTextDatum(TR_DATUM);
+      t.setTextColor(C_AMBER, C_BG);
+      t.drawString(b, W - 12, 38, 2);
+      t.setTextDatum(TL_DATUM);
 
-    uint16_t c[11];
-    themePreviewColors((uint8_t)idx, c);
-    const bool tall = H >= 280;
-    const int cardX = 12, cardY = 58, cardW = W - 24;
-    const int cardH = tall ? 112 : 74;
-    ui.glassPanel(cardX, cardY, cardW, cardH, 8, C_PANEL);
-    t.fillRoundRect(cardX + 10, cardY + 8, 34, 16, 4, C_PANEL2);
-    ui.termText("01", cardX + 27, cardY + 12, 1, C_AMBER, C_PANEL2, TC_DATUM);
-    t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_TEXT, C_PANEL);
-    t.drawString("SAMPLE CARD", cardX + 52, cardY + 10, 2);
-    t.setTextColor(C_MUTED, C_PANEL);
-    t.drawString("muted hint text", cardX + 52, cardY + 28, 1);
-    if (tall) t.drawString("panels + accent + status", cardX + 52, cardY + 42, 1);
-    // Mini skin preview: mascot sprite + tag of the inspected theme.
-    const int mx = cardX + cardW - 44, my = cardY + (tall ? 26 : 20);
-    uint8_t ms = themeMascot((int)idx);
-    if (ms == THEME_MASCOT_PENGUIN) ui.drawPenguin(mx + 6, my, 1);
-    else if (ms == THEME_MASCOT_DOLPHIN) ui.drawDolphin(mx, my, 1, 0);
-    else if (ms == THEME_MASCOT_SHARK) ui.drawShark(mx, my, 1, 0);
-    if (ms == THEME_MASCOT_PENGUIN || ms == THEME_MASCOT_DOLPHIN ||
-        ms == THEME_MASCOT_SHARK) {
-      ui.termText(themeTag((int)idx), cardX + cardW - 8, cardY + 8, 1,
-                  C_AMBER, C_PANEL, TR_DATUM);
-    }
-    int sbY = cardY + cardH - (tall ? 40 : 28);
-    int sbH = tall ? 26 : 22;
-    ui.button(cardX + 10, sbY, 112, sbH, "ACTION", 1, 1);
-    ui.button(cardX + 128, sbY, 76, sbH, "OK", 0, 1);
-    t.fillRoundRect(cardX + cardW - 66, sbY, 54, sbH, 6, C_BAD);
-    ui.termText("DEL", cardX + cardW - 39, sbY + (tall ? 7 : 5), 1, C_BG, C_BAD,
-                TC_DATUM);
-
-    static const char *lab[6] = {"BG", "PANEL", "TEXT", "ACCENT", "AMBER", "BAD"};
-    static const uint8_t slot[6] = {0, 1, 7, 3, 5, 10};
-    const int cols = 3, gap = 4, ch = 22;
-    const int cw = (W - 24 - (cols - 1) * gap) / cols;
-    const int sy0 = cardY + cardH + 8;
-    for (int i = 0; i < 6; i++) {
-      int cx = 12 + (i % cols) * (cw + gap);
-      int cy = sy0 + (i / cols) * (ch + 4);
-      t.fillRoundRect(cx, cy, cw, ch, 5, C_PANEL);
-      t.drawRoundRect(cx, cy, cw, ch, 5, C_GREEN_DIM);
-      t.fillRoundRect(cx + 3, cy + 3, 22, ch - 6, 3, c[slot[i]]);
-      t.drawRoundRect(cx + 3, cy + 3, 22, ch - 6, 3, C_MUTED);
+      uint16_t c[11];
+      themeColors(idx, c);
+      const bool pT = H >= 280;
+      const int cardX = big ? 8 : 6, cardW = W - 2 * cardX;
+      const int padP = big ? 14 : 10;
+      const int cardY = 58, cardH = pT ? 108 : 68;
+      ui.glassPanel(cardX, cardY, cardW, cardH, 8, C_PANEL);
+      t.fillRoundRect(cardX + padP, cardY + 10, 34, 16, 4, C_PANEL2);
+      snprintf(b, sizeof(b), "%02d", slot + 1);
+      ui.termText(b, cardX + padP + 17, cardY + 15, 1, C_AMBER, C_PANEL2,
+                  TC_DATUM);
       t.setTextDatum(TL_DATUM);
       t.setTextColor(C_TEXT, C_PANEL);
-      t.drawString(lab[i], cx + 29, cy + 3, 1);
-      t.setTextColor(C_MUTED, C_PANEL);
-      snprintf(b, sizeof(b), "#%04X", c[slot[i]]);
-      t.drawString(b, cx + 29, cy + 12, 1);
-    }
+      t.drawString("SAMPLE CARD", cardX + padP + 42, cardY + 11, 2);
+      if (pT) {
+        t.setTextColor(C_MUTED, C_PANEL);
+        t.drawString("muted hint text", cardX + padP + 42, cardY + 32, 1);
+        t.drawString("panels + accent + status", cardX + padP + 42, cardY + 46,
+                     1);
+        char tg[24];
+        ui.textFit(themeTag(idx), tg, sizeof(tg), 120, 1);
+        t.setTextDatum(TR_DATUM);
+        t.setTextColor(C_AMBER, C_PANEL);
+        t.drawString(tg, cardX + cardW - padP, cardY + 10, 1);
+        t.setTextDatum(TL_DATUM);
+      }
+      // Mascot sprite anchored by its real extents: Shark is widest
+      // (x -2s..+29s), Dolphin x -1s..+31s, so the right edge lands padP px
+      // inside the card and vertical extents clear the buttons.
+      uint8_t ms = themeMascot(idx);
+      const int mscale = pT ? 2 : 1;
+      const int mRight = cardX + cardW - padP;
+      const int mTop = cardY + (pT ? 22 : 10);
+      if (ms == THEME_MASCOT_PENGUIN) {
+        ui.drawPenguin(mRight - 16 * mscale, cardY + (pT ? 24 : 8), mscale);
+      } else if (ms == THEME_MASCOT_DOLPHIN) {
+        ui.drawDolphin(mRight - 31 * mscale, mTop - mscale, mscale, 0);
+      } else if (ms == THEME_MASCOT_SHARK) {
+        ui.drawShark(mRight - 29 * mscale, mTop + mscale, mscale, 0);
+      } else {
+        int ccx = mRight - (pT ? 12 : 8);
+        int ccy = cardY + (pT ? 44 : 21);
+        t.drawCircle(ccx, ccy, pT ? 12 : 8, C_AMBER);
+        t.drawLine(ccx - 5, ccy - 5, ccx + 5, ccy + 5, C_GREEN);
+        t.drawLine(ccx + 5, ccy - 5, ccx - 5, ccy + 5, C_GREEN);
+      }
+      const int sbY = cardY + cardH - 34, sbH = 24;
+      ui.button(cardX + padP, sbY, 112, sbH, "ACTION", 1, 2);
+      ui.button(cardX + padP + 118, sbY, 76, sbH, "OK", 0, 2);
+      t.fillRoundRect(cardX + cardW - padP - 54, sbY, 54, sbH, 6, C_BAD);
+      t.setTextDatum(MC_DATUM);
+      t.setTextColor(C_BG, C_BAD);
+      t.drawString("DEL", cardX + cardW - padP - 27, sbY + sbH / 2, 2);
+      t.setTextDatum(TL_DATUM);
 
-    const int bw = 118, bh = 26, by = H - 50;
-    const int lx = 16, rxBtn = W - 16 - bw;
-    auto drawBtn = [&](int bx, const char *label, bool hot) {
-      ui.button(bx, by, bw, bh, label, hot ? 1 : 0, 2);
-    };
-    drawBtn(lx, "KEEP", false);
-    drawBtn(rxBtn, "CANCEL", false);
-    ui.footer("TAP A BUTTON   X = BACK");
+      static const char *lab[6] = {"BG", "PANEL", "TEXT", "ACCENT", "AMBER",
+                                   "BAD"};
+      static const uint8_t slotc[6] = {0, 1, 7, 3, 5, 10};
+      const int colsS = 3, gapS = big ? 8 : 6, chS = big ? 28 : 24;
+      const int mxS = big ? 8 : 6;
+      const int cwS = (W - 2 * mxS - (colsS - 1) * gapS) / colsS;
+      const int sy0 = cardY + cardH + (big ? 10 : 8);
+      for (int i = 0; i < 6; i++) {
+        int sx = mxS + (i % colsS) * (cwS + gapS);
+        int sy = sy0 + (i / colsS) * (chS + 4);
+        t.fillRoundRect(sx, sy, cwS, chS, 6, C_PANEL);
+        t.drawRoundRect(sx, sy, cwS, chS, 6, C_GREEN_DIM);
+        t.fillRoundRect(sx + 4, sy + 4, 22, chS - 8, 4, c[slotc[i]]);
+        t.drawRoundRect(sx + 4, sy + 4, 22, chS - 8, 4, C_MUTED);
+        t.setTextDatum(TL_DATUM);
+        t.setTextColor(C_TEXT, C_PANEL);
+        t.drawString(lab[i], sx + 31, sy + (big ? 5 : 3), 1);
+        t.setTextColor(C_MUTED, C_PANEL);
+        snprintf(b, sizeof(b), "#%04X", c[slotc[i]]);
+        t.drawString(b, sx + 31, sy + (big ? 16 : 13), 1);
+      }
 
-    bool backToList = false;
-    while (!backToList) {
-      int cx = 0, cy = 0;
-      if (!ui.waitTap(cx, cy, true)) {  // header X or BOOT = cancel
-        themeApply(orig, false);
-        uiPolishPalette();
-        backToList = true;
-        break;
+      const int bw2 = (W - 2 * mxS - 8) / 2, bh2 = 26, by2 = H - 50;
+      const int lx2 = mxS, rxB = W - mxS - bw2;
+      auto drawBtn = [&](int bx, const char *label, bool hot) {
+        ui.button(bx, by2, bw2, bh2, label, hot ? 1 : 0, 2);
+      };
+      drawBtn(lx2, "KEEP", false);
+      drawBtn(rxB, "CANCEL", false);
+      ui.footer("KEEP = APPLY + SAVE   X = LIST");
+
+      for (;;) {
+        int qx = 0, qy = 0;
+        int wr = ssWaitTap(ui, qx, qy, true);
+        if (wr == SS_WAIT_WOKE) break;   // repaint preview
+        if (wr != SS_WAIT_TAP) {         // header X or BOOT = cancel
+          themeApply(orig, false);
+          uiPolishPalette();
+          backToList = true;
+          break;
+        }
+        if (qy < by2 || qy >= by2 + bh2) continue;
+        if (qx >= lx2 && qx < lx2 + bw2) {  // KEEP: flash the button, persist
+          drawBtn(lx2, "KEEP", true);
+          delay(160);
+          themeApply(idx, true);
+          uiPolishPalette();
+          return;
+        }
+        if (qx >= rxB && qx < rxB + bw2) {  // CANCEL: flash, restore original
+          drawBtn(rxB, "CANCEL", true);
+          delay(160);
+          themeApply(orig, false);
+          uiPolishPalette();
+          backToList = true;
+          break;
+        }
       }
-      if (cy < by || cy >= by + bh) continue;
-      if (cx >= lx && cx < lx + bw) {  // KEEP: flash the button, persist
-        drawBtn(lx, "KEEP", true);
-        delay(160);
-        themeApply((uint8_t)idx, true);
-        uiPolishPalette();
-        return;
-      }
-      if (cx >= rxBtn && cx < rxBtn + bw) {  // CANCEL: flash, restore original
-        drawBtn(rxBtn, "CANCEL", true);
-        delay(160);
-        themeApply(orig, false);
-        uiPolishPalette();
-        backToList = true;
-      }
+      if (backToList) break;
     }
   }
 }
@@ -2997,6 +4576,7 @@ void themePick(UI &ui) {
 // pause button, first to 7. Ball spins off the paddle based on where it lands.
 // ---------------------------------------------------------------------------
 void pong(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int top = 58, bot = H - FOOTER_H - 8;
@@ -3166,6 +4746,24 @@ void pong(UI &ui) {
   uint32_t pressT = 0;
 
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      ui.paintBackground();
+      ui.header("PONG", true);
+      ui.footer("DRAG=MOVE  II=PAUSE  X=BACK");
+      drawField();
+      drawHud();
+      redrawAll();
+      drawPauseBtn(state == 2);
+      tr = TouchTracker();
+      wasDown = false;
+      moved = false;
+      holdUi = false;
+      last = millis();
+      if (state == 0) serveAt = last + 900;
+      ui.touch().clearLatch();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       settleExit(ui);
       return;
@@ -3292,6 +4890,7 @@ void pong(UI &ui) {
 // REACTION - tap the instant the stage turns green; session + all-time best.
 // ---------------------------------------------------------------------------
 void reaction(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   uint16_t bestAll = 0;
@@ -3327,16 +4926,25 @@ void reaction(UI &ui) {
     if (line2) ui.termText(line2, cx, sy + sh + 16, 1, col2, C_BG, TC_DATUM);
   };
 
-  ui.paintBackground();
-  ui.header("REACTION", true);
-  ui.footer("TAP = START   BOOT = BACK");
-  stage(C_PANEL, C_AMBER, "READY?", C_AMBER);
-  stats("tap when the stage turns green", C_MUTED);
+  auto drawReady = [&]() {
+    ui.paintBackground();
+    ui.header("REACTION", true);
+    ui.footer("TAP = START   BOOT = BACK");
+    stage(C_PANEL, C_AMBER, "READY?", C_AMBER);
+    stats("tap when the stage turns green", C_MUTED);
+  };
   int x = 0, y = 0;
-  if (!ui.waitTap(x, y, true)) return;
-  if (ui.isBack(x, y)) return;
+  for (;;) {
+    drawReady();
+    int r = ssWaitTap(ui, x, y, true);
+    if (r == SS_WAIT_WOKE) continue;
+    if (r != SS_WAIT_TAP || ui.isBack(x, y)) return;
+    break;
+  }
 
   for (;;) {
+    if (ssActive(ui)) continue;
+    (void)ssJustWoke(ui);
     ui.paintBackground();
     ui.header("REACTION", true);
     ui.footer("WAIT FOR GREEN   BOOT = BACK");
@@ -3344,8 +4952,16 @@ void reaction(UI &ui) {
     stats("early taps do not count", C_MUTED);
     uint32_t wait = 900 + (esp_random() % 2200);
     uint32_t w0 = millis();
-    bool early = false;
+    bool early = false, roundWoke = false;
     while (millis() - w0 < wait) {
+      if (ssActive(ui)) {
+        w0 = millis();   // pause the countdown while the saver owns the panel
+        continue;
+      }
+      if (ssJustWoke(ui)) {
+        roundWoke = true;
+        break;
+      }
       if (ui.exitRequested(false)) {
         settleExit(ui);
         return;
@@ -3361,6 +4977,7 @@ void reaction(UI &ui) {
       }
       delay(2);
     }
+    if (roundWoke) continue;   // repaint WAIT with a fresh delay
 
     uint32_t ms = 0;
     bool slow = false;
@@ -3371,6 +4988,11 @@ void reaction(UI &ui) {
       stats("go go go", C_MUTED);
       uint32_t g0 = millis();
       for (;;) {
+        if (ssActive(ui)) continue;
+        if (ssJustWoke(ui)) {
+          roundWoke = true;
+          break;
+        }
         // exitRequested consumes header-band taps first, so tapping X never
         // scores as a reaction time.
         if (ui.exitRequested(false)) {
@@ -3392,20 +5014,12 @@ void reaction(UI &ui) {
         }
         delay(1);
       }
+      if (roundWoke) continue;   // GREEN was hidden: retry this round
       if (!slow) ui.waitRelease(400);
     }
 
-    ui.paintBackground();
-    ui.header("REACTION", true);
-    ui.footer("TAP = AGAIN   BOOT = BACK");
-    if (early) {
-      stage(C_PANEL, C_BAD, "TOO EARLY", C_BAD);
-      stats("wait for green, then tap", C_MUTED);
-    } else if (slow) {
-      stage(C_PANEL, C_BAD, "TOO SLOW", C_BAD);
-      stats("over 5 seconds", C_MUTED);
-    } else {
-      bool fresh = false, allFresh = false;
+    bool fresh = false, allFresh = false;
+    if (!early && !slow) {
       if (!bestSes || ms < bestSes) {
         bestSes = (uint16_t)(ms > 65000 ? 65000 : ms);
         fresh = true;
@@ -3419,29 +5033,49 @@ void reaction(UI &ui) {
         }
         allFresh = true;
       }
-      char b[24];
-      snprintf(b, sizeof(b), "%lu ms", (unsigned long)ms);
-      uint16_t col = ms < 220 ? C_GOOD : (ms < 380 ? C_AMBER : C_BAD);
-      t.fillRoundRect(sx, sy, sw, sh, 12, C_PANEL);
-      t.drawRoundRect(sx, sy, sw, sh, 12, col);
-      t.setTextDatum(MC_DATUM);
-      t.setTextColor(col, C_PANEL);
-      t.drawString(b, cx, cy - 12, 4);
-      t.setTextColor(C_TEXT, C_PANEL);
-      t.drawString(fresh ? "NEW SESSION BEST"
-                         : (allFresh ? "NEW RECORD"
-                                     : (ms < 220 ? "LIGHTNING"
-                                                 : (ms < 380 ? "SOLID"
-                                                             : "KEEP PRACTICING"))),
-                   cx, cy + 22, 1);
-      t.setTextDatum(TL_DATUM);
-      char s2[48];
-      snprintf(s2, sizeof(s2), "session %u ms   best %u ms",
-               (unsigned)bestSes, (unsigned)bestAll);
-      ui.termText(s2, cx, sy + sh + 8, 1, C_MUTED, C_BG, TC_DATUM);
     }
-    if (!ui.waitTap(x, y, true)) return;
-    if (ui.isBack(x, y)) return;
+
+    auto drawResult = [&]() {
+      ui.paintBackground();
+      ui.header("REACTION", true);
+      ui.footer("TAP = AGAIN   BOOT = BACK");
+      if (early) {
+        stage(C_PANEL, C_BAD, "TOO EARLY", C_BAD);
+        stats("wait for green, then tap", C_MUTED);
+      } else if (slow) {
+        stage(C_PANEL, C_BAD, "TOO SLOW", C_BAD);
+        stats("over 5 seconds", C_MUTED);
+      } else {
+        char b[24];
+        snprintf(b, sizeof(b), "%lu ms", (unsigned long)ms);
+        uint16_t col = ms < 220 ? C_GOOD : (ms < 380 ? C_AMBER : C_BAD);
+        t.fillRoundRect(sx, sy, sw, sh, 12, C_PANEL);
+        t.drawRoundRect(sx, sy, sw, sh, 12, col);
+        t.setTextDatum(MC_DATUM);
+        t.setTextColor(col, C_PANEL);
+        t.drawString(b, cx, cy - 12, 4);
+        t.setTextColor(C_TEXT, C_PANEL);
+        t.drawString(fresh ? "NEW SESSION BEST"
+                           : (allFresh ? "NEW RECORD"
+                                       : (ms < 220 ? "LIGHTNING"
+                                                   : (ms < 380 ? "SOLID"
+                                                               : "KEEP PRACTICING"))),
+                     cx, cy + 22, 1);
+        t.setTextDatum(TL_DATUM);
+        char s2[48];
+        snprintf(s2, sizeof(s2), "session %u ms   best %u ms",
+                 (unsigned)bestSes, (unsigned)bestAll);
+        ui.termText(s2, cx, sy + sh + 8, 1, C_MUTED, C_BG, TC_DATUM);
+      }
+    };
+
+    for (;;) {
+      drawResult();
+      int r = ssWaitTap(ui, x, y, true);
+      if (r == SS_WAIT_WOKE) continue;
+      if (r != SS_WAIT_TAP || ui.isBack(x, y)) return;
+      break;
+    }
   }
 }
 
@@ -3449,6 +5083,7 @@ void reaction(UI &ui) {
 // MEMORY - 4x4 tile match: tap to flip, clear matched / mismatched states.
 // ---------------------------------------------------------------------------
 void memory(UI &ui) {
+  ui.screensaverReset();
   TFT_eSPI &t = ui.tft();
   const int W = t.width(), H = t.height();
   const int gap = 5;
@@ -3607,10 +5242,22 @@ void memory(UI &ui) {
 
   TouchTracker tr;
   for (;;) {
+    while (ssActive(ui)) {}
+    (void)ssJustWoke(ui);
     newGame();
     drawBoard();
     tr = TouchTracker();
     for (;;) {
+      if (ssActive(ui)) continue;
+      if (ssJustWoke(ui)) {
+        ui.paintBackground();
+        ui.header("MEMORY", true);
+        ui.footer("TAP = FLIP   X = BACK");
+        drawBoard();
+        tr = TouchTracker();
+        ui.touch().clearLatch();
+        continue;
+      }
       if (ui.exitRequested(false)) {
         settleExit(ui);
         return;
@@ -3631,23 +5278,40 @@ void memory(UI &ui) {
     int ox = (W - ow) / 2;
     int oy = gy + (4 * cell + 3 * gap) / 2 - oh / 2;
     if (oy < gy) oy = gy;
-    t.fillRoundRect(ox, oy, ow, oh, 10, C_PANEL);
-    t.drawRoundRect(ox, oy, ow, oh, 10, C_GOOD);
-    ui.termText("YOU WIN!", W / 2, oy + 12, 3, C_GOOD, C_PANEL, TC_DATUM);
-    char b[40];
-    snprintf(b, sizeof(b), "moves: %d", moves);
-    ui.termText(b, W / 2, oy + 44, 2, C_AMBER, C_PANEL, TC_DATUM);
-    snprintf(b, sizeof(b), "best %u   tap = again", (unsigned)best);
-    ui.termText(b, W / 2, oy + 76, 1, C_MUTED, C_PANEL, TC_DATUM);
-    ui.waitRelease(400);
-    tr = TouchTracker();
+    bool firstWin = true;
     for (;;) {
-      if (ui.exitRequested(false)) {
-        settleExit(ui);
-        return;
+      ui.paintBackground();
+      ui.header("MEMORY", true);
+      ui.footer("TAP = FLIP   X = BACK");
+      drawBoard();
+      t.fillRoundRect(ox, oy, ow, oh, 10, C_PANEL);
+      t.drawRoundRect(ox, oy, ow, oh, 10, C_GOOD);
+      ui.termText("YOU WIN!", W / 2, oy + 12, 3, C_GOOD, C_PANEL, TC_DATUM);
+      char b[40];
+      snprintf(b, sizeof(b), "moves: %d", moves);
+      ui.termText(b, W / 2, oy + 44, 2, C_AMBER, C_PANEL, TC_DATUM);
+      snprintf(b, sizeof(b), "best %u   tap = again", (unsigned)best);
+      ui.termText(b, W / 2, oy + 76, 1, C_MUTED, C_PANEL, TC_DATUM);
+      if (firstWin) {
+        ui.waitRelease(400);
+        firstWin = false;
       }
-      if (tr.poll(ui) && tr.fresh) break;
-      delay(8);
+      tr = TouchTracker();
+      bool retry = false;
+      for (;;) {
+        if (ssActive(ui)) continue;
+        if (ssJustWoke(ui)) break;   // repaint overlay
+        if (ui.exitRequested(false)) {
+          settleExit(ui);
+          return;
+        }
+        if (tr.poll(ui) && tr.fresh) {
+          retry = true;
+          break;
+        }
+        delay(8);
+      }
+      if (retry) break;
     }
     ui.waitRelease(400);  // let the retry tap lift before the next board
   }

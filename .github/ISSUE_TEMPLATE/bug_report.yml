@@ -38,7 +38,7 @@ body:
     attributes:
       label: Cydra version
       description: Shown in SYSTEM -> ABOUT and in the serial boot banner.
-      placeholder: "0.4.0"
+      placeholder: "0.5.0"
     validations:
       required: true
   - type: dropdown
@@ -64,10 +64,12 @@ body:
         - Evil Portal / captive portal
         - Pass Test / Saved Creds / WPS
         - Phone dashboard / pairing / hotspot
-        - SD card
+        - SD card / file manager
+        - Field apps (stopwatch / timer / dice / password)
         - BLE scan / BLE spam / BLE keyboard
-        - Arcade games
+        - Arcade games / high scores
         - System / deep sleep / brightness
+        - Screensaver / auto-brightness / status LED
         - Documentation
     validations:
       required: true

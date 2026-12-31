@@ -246,7 +246,7 @@ def screen_about():
     header(d, w, "ABOUT")
     d.text((12 * s, 42 * s), "CYDRA", font=font(MONO_B, 14 * s), fill=GREEN)
     d.text((12 * s, 64 * s), "FIELD LENS", font=font(MONO_B, 8 * s), fill=AMBER)
-    d.text((12 * s, 82 * s), "v0.4.0  //  field build", font=font(MONO, 7 * s), fill=MUTED)
+    d.text((12 * s, 82 * s), "v0.5.0  //  field build", font=font(MONO, 7 * s), fill=MUTED)
     lines = [
         "Deauth + beacon tests",
         "Portal + credential tests",

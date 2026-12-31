@@ -9,7 +9,34 @@
 // platformio.ini (driver, resolution, pins) in the library's User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.4.0"
+#define CYDRA_VERSION "0.5.0"
+
+// --- Onboard extras, confirmed 2.8" CYD (ESP32-2432S028R) -----------------
+// Only the 2.8" build (TFT backlight GPIO 21) shares this pinout. The 3.5"
+// CYD has different wiring, so extras stay off there instead of guessing.
+#if defined(TFT_BL) && (TFT_BL == 21)
+#define CYD_HAS_RGB_LED 1
+#define CYD_RGB_R_PIN 4
+#define CYD_RGB_G_PIN 16
+#define CYD_RGB_B_PIN 17
+#define CYD_RGB_ACTIVE_LOW 1   // common anode: LOW = on
+#define CYD_HAS_LDR 1
+#define CYD_LDR_PIN 34
+#else
+#define CYD_HAS_RGB_LED 0
+#define CYD_HAS_LDR 0
+#endif
+
+// Auto-brightness LDR endpoints (GPIO 34 is high in the dark on the CYD).
+#define CYD_LDR_BRIGHT_RAW 200
+#define CYD_LDR_DARK_RAW 3600
+#define CYD_AUTOBRIGHT_MIN 40
+
+// Idle screensaver: low backlight level and timeout choices (NVS index).
+#define IDLE_DIM_LEVEL 24
+#define IDLE_TIMEOUT_30S 30000UL
+#define IDLE_TIMEOUT_1M 60000UL
+#define IDLE_TIMEOUT_3M 180000UL
 
 // --- Touch controller (XPT2046) - bit-banged on its own pins ---------------
 #define TOUCH_CLK  25

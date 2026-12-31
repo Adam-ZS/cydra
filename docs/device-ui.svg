@@ -52,7 +52,7 @@
 
     <!-- version pill -->
     <rect x="428" y="140" width="78" height="24" rx="12" fill="#162124" stroke="#22302F"/>
-    <text x="467" y="156" class="mono" font-size="10.5" font-weight="700" text-anchor="middle" fill="#48FF9E">v0.4.0</text>
+    <text x="467" y="156" class="mono" font-size="10.5" font-weight="700" text-anchor="middle" fill="#48FF9E">v0.5.0</text>
 
     <!-- lens aperture in header -->
     <g fill="none" stroke="#48FF9E" stroke-width="1.6">

@@ -19,20 +19,24 @@ assess. Keep contributions inside that documented scope:
 Display, touch, storage, system, radio, UI, and documentation improvements are
 welcome.
 
-## Public repository hygiene
+## Public repository hygiene and sanitization
 
 Everything in this repository is public. Before you push:
 
 - Do not include real captured credentials, real SSIDs or BSSIDs, tokens,
   personal data, or local absolute paths in code, docs, issues, or screenshots.
 - Do not include private-build labels, personal marks or names, crude text, or
-  development-chat exports in the public tree. Keep private notes and tooling
-  blocklists outside the repository.
+  development-chat exports in the public tree. Keep private notes, tooling
+  blocklists, and scratch scripts outside the repository.
 - Keep the authorized-testing disclaimer intact in the README and docs. Do not
   water down warnings about using the tools only on authorized systems.
 - Use plain ASCII punctuation in documentation: no em dashes or en dashes.
+  Markdown and YAML must remain valid; check relative links resolve.
 - Do not commit build output, editor folders, or binaries; release images are
   handled separately.
+- If a change touches the dashboard HTML, keep it inside `webui.cpp` as plain
+  sanitized code: no external scripts, no analytics, no remote assets and no
+  personal endpoints. Portal pages are local-only simulation templates.
 
 ## Build
 
@@ -51,8 +55,11 @@ PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd28
 PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd35
 ```
 
-Both environments must build for a pull request. For flashing, serial capture,
-static checks, and the manual hardware matrix, see [docs/TESTING.md](docs/TESTING.md).
+Both environments must build for a pull request. CI (`.github/workflows/ci.yml`)
+runs the same `cyd28` and `cyd35` matrix on pushes and pull requests with
+cached PlatformIO packages; it has no deploy, publish or secret steps. For
+flashing, serial capture, static checks, and the manual hardware matrix, see
+[docs/TESTING.md](docs/TESTING.md).
 
 ## Style
 
@@ -60,29 +67,46 @@ static checks, and the manual hardware matrix, see [docs/TESTING.md](docs/TESTIN
   trailing whitespace.
 - Match the surrounding C++ style and naming. Use the `C_*` palette globals for
   colors so themes keep working; use `UI` helpers for headers, footers, buttons,
-  and text fitting.
+  soft surfaces, and text fitting.
+- Keep module boundaries: `cydra.ino` owns menus and app-level state
+  (screensaver, high scores, field app entry), `modules.cpp` owns device
+  screens and games, `wifi_tests.cpp` owns device radio tools, `webui.cpp` owns
+  the hotspot dashboard and its engines, `board_io.cpp` owns the 2.8-inch RGB
+  LED and LDR helpers, and `fieldapps.cpp` owns the standalone field apps.
+- Guard board-specific extras with `CYD_HAS_RGB_LED` and `CYD_HAS_LDR` from
+  `config.h`; do not assume 2.8-inch wiring on the 3.5-inch build.
 - Avoid dynamic allocation in radio and draw hot paths. Wi-Fi and NimBLE
   callbacks use fixed buffers, critical sections where needed, and no heap
-  allocation.
+  allocation. Keep large snapshots static or off the loop stack.
+- Long-running screens should poll the screensaver-aware wait helpers or call
+  `ui.screensaverReset()` where the existing pattern does, and must leave a
+  reliable header X / BOOT exit.
 - Check layout on both panel widths (320 px and 480 px landscape) when a change
   touches geometry, splash, menus, or overlays.
 - Keep comments accurate. If code changes behavior, update its comment in the
   same diff.
 - Keep documentation factual and consistent with the code. Public docs must not
   claim hardware verification for something that was not observed on hardware.
+- Mention new NVS keys or changed API routes in `docs/ARCHITECTURE.md` and
+  user-visible behavior in `CHANGELOG.md`.
 
 ## Testing and pull requests
 
 - Keep the diff focused: one topic per pull request.
 - Update `CHANGELOG.md` for user-visible changes, and update `README.md` or the
   relevant `docs/` file when behavior or setup changes.
-- Run the build matrix and the checks in [docs/TESTING.md](docs/TESTING.md) that
-  apply to your change.
+- Run the build matrix (`pio run -e cyd28` and `pio run -e cyd35`) and the
+  checks in [docs/TESTING.md](docs/TESTING.md) that apply: dashboard JS syntax
+  when `webui.cpp` changes, YAML parse for `.github/` changes, relative-link
+  check, no em/en dashes, and `git diff --check`.
 - Test on real hardware when you can, and say which board and panel you used.
   Report results as **hardware-verified**, **untested**, or **failed** with
   steps and serial output. Use the pull request template checklist.
 - Do not include screenshots that show real credentials or unrelated personal
   information.
+- A pull request should state its scope, single topic, verification results and
+  any untested behavior. Reviewers may ask for a split if it mixes radio,
+  dashboard, UI and documentation changes.
 
 ## Reporting bugs and requesting features
 

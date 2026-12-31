@@ -13,12 +13,14 @@ pinout details see [HARDWARE.md](HARDWARE.md). For build and test commands see
 
 | Path | Responsibility |
 | --- | --- |
-| `firmware/cydra/cydra.ino` | Arduino entry points (`setup`, `loop`) and the menu tree: `wifiMenu`, `bleMenu`, `toolsMenu`, `gamesMenu`, `systemMenu`. Owns the SYSTEM screens for brightness, AP password, deep sleep, and reboot. |
-| `firmware/cydra/config.h` | Firmware version, touch pins and fallback mapping, runtime palette handles (`extern uint16_t C_*`), and shared layout constants. TFT driver and pins are injected through `platformio.ini` build flags. |
-| `firmware/cydra/touch.h/.cpp` | `TouchXPT`, a bit-banged XPT2046 driver. Median-of-five sampling, IRQ bridge for dropped reads, EMA filter for drags, latched tap API, and calibration load/save in NVS. |
-| `firmware/cydra/ui.h/.cpp` | `UI`, which owns `TFT_eSPI` and `TouchXPT`. Display init, backlight PWM, skin-aware header/footer chrome, home grid, menus, buttons, text input, splash, calibration wizard, shape/border/pattern/mascot hooks, and the shared exit helpers. |
-| `firmware/cydra/theme.h/.cpp` | Twenty runtime full-skin themes (indices 0 to 19). `themeApply` rewrites the `C_*` palette globals, layout, legacy decoration id, and skin descriptors; the choice is stored in NVS. |
-| `firmware/cydra/modules.h/.cpp` | Display, touch, storage, system, BLE, and arcade screens: smiley, Wi-Fi scan, BLE scan, BLE advertising test, system info, touch read, color test, about, theme picker, six games, SD browser, BLE HID keyboard. |
+| `firmware/cydra/cydra.ino` | Arduino entry points (`setup`, `loop`) and the menu tree: `wifiMenu`, `bleMenu`, `toolsMenu`, `gamesMenu`, `fieldAppsMenu`, `systemMenu`, plus `highScores` and `screensaverMenu`. Owns the SYSTEM screens for brightness, AP password, screensaver, auto-brightness, status LED, deep sleep, and reboot. |
+| `firmware/cydra/config.h` | Firmware version, touch pins and fallback mapping, onboard-extras flags (`CYD_HAS_RGB_LED`, `CYD_HAS_LDR` for the confirmed 2.8" pinout), idle/auto-bright constants, runtime palette handles (`extern uint16_t C_*`), and shared layout constants. TFT driver and pins are injected through `platformio.ini` build flags. |
+| `firmware/cydra/board_io.h/.cpp` | Onboard extras for the confirmed 2.8" CYD: non-blocking RGB status LED patterns (boot, idle, scan, portal, error) on GPIO 4/16/17 and smoothed LDR auto-brightness on GPIO 34. Persists `led`, `ledbri`, `autob` in `cydset`; compiles out on the 3.5" build. |
+| `firmware/cydra/fieldapps.h/.cpp` | Standalone field utilities drawn through `UI`: `STOPWATCH`, `TIMER`, `DICE`, and `PASSWORD GEN`. No radio access and no storage. |
+| `firmware/cydra/touch.h/.cpp` | `TouchXPT`, a bit-banged XPT2046 driver. Throttled polling, median-of-three axis sampling with retry on noisy spread, Z1/Z2 pressure gate, IRQ dropout bridge, release debounce, jitter hysteresis, drag/long-press/swipe helpers, `TouchStats` counters, and calibration validation plus load/save in NVS. |
+| `firmware/cydra/ui.h/.cpp` | `UI`, which owns `TFT_eSPI` and `TouchXPT`. Display init, backlight PWM, skin-aware soft surfaces, header/footer chrome, home grid, menus, buttons, text input, splash, screensaver tick, calibration wizard, shape/border/pattern/mascot hooks, and the shared exit helpers. |
+| `firmware/cydra/theme.h/.cpp` | Twenty runtime full-skin themes (indices 0 to 19). `themeApply` rewrites the `C_*` palette globals, layout, legacy decoration id, layered surface colors and soft-edge metadata; the choice is stored in NVS. |
+| `firmware/cydra/modules.h/.cpp` | Display, touch, storage, system, BLE, and arcade screens: smiley, Wi-Fi scan with detail overlay, BLE scan with detail overlay, BLE advertising test, two-page system info, touch read, color test, about, theme preview-card picker, six games, SD card manager (info/rename/delete/new folder), BLE HID keyboard. |
 | `firmware/cydra/wifi_tests.h/.cpp` | Device-side 2.4 GHz tools and the shared raw-frame engine: client/AP tracking, raw TX, deauth bursts, opening Wi-Fi connect, deauth flood and target deauth, beacon spam, Evil Portal, Pass Test, WPS scan and capture, auth and probe floods, probe sniff, channel map, deauth monitor, saved credentials, and the live capture rail. |
 | `firmware/cydra/webui.h/.cpp` | `webui::control`, the `CYDRA-CONTROL` hotspot and phone dashboard. Hosts the HTTP server on port 8080, JSON API, pairing, dashboard-side radio engines, web portal, web Pass Test, web WPS, SD helpers, and screen effects. `webui::sdReleased` clears the cached SD mount state. |
 | `platformio.ini` | Two build environments (`cyd28`, `cyd35`), pinned libraries, panel flags, and partition table selection. |
@@ -171,19 +173,26 @@ with an `n/20` counter. `KEEP` calls `themeApply(idx, true)` to persist in NVS;
 The XPT2046 sits on its own pins (25, 32, 39, 33, 36) and is bit-banged through
 `TouchXPT`, not shared with the TFT SPI bus. Key behaviors:
 
-- `readRaw()` takes a median-of-five conversion on each channel. Values outside
-  the 80..4015 window are treated as no press, except that a still-asserted IRQ
-  line bridges a dropped sample with the last good point for up to 80 ms so
-  drags do not stutter.
+- `readRaw()` polls at most about 83 Hz and takes a median-of-three conversion
+  per axis, retrying once when the spread exceeds 500 raw counts. Values
+  outside the 80..4015 window or with released/railed Z1/Z2 pressure readings
+  are treated as no press. A still-asserted IRQ line bridges a dropped sample
+  with the last good point for up to 80 ms so drags do not stutter, and release
+  needs a 24 ms debounce.
 - `read()` maps raw values to screen coordinates using stored calibration, or
   the fallback mapping when none exists. The fallback swaps axes
   (`TOUCH_FALLBACK_SWAP_XY = 1`) because the controller is mounted 90 degrees
   off from the LCD.
-- `readSmooth()` applies an EMA filter and is used for drags, paddles, and
-  swipes. `pressed()` and `read()` serve continuous input.
+- `readSmooth()` applies an EMA filter with 3 px jitter hysteresis and is used
+  for drags, paddles, and swipes; drags arm at 18 px travel. `pressed()` and
+  `read()` serve continuous input. `longPress()` and `swipe()` expose one-shot
+  gestures, and `stats()` returns the `TouchStats` counters shown in TOUCH READ.
 - On a valid release edge, the driver latches the tap coordinates. `takeTap()`
   consumes the latch once, so a slow main loop still sees a quick tap.
   `peekLatch()`, `hasLatch()`, and `clearLatch()` support non-blocking polling.
+- Stored calibration is checked with `calibrationSane()` (raw range, span over
+  300 counts on both axes, consistent swap flag); invalid records are rejected
+  and TOUCH READ warns when no valid calibration is stored.
 - `calibrateTouch()` runs a four-corner raw-sample wizard (`TOUCH_CAL_INSET`
   36 px inside each corner) with up to five attempts, derives the axis map
   from the left and right tap pairs, and verifies it with a center-tap check.
@@ -267,7 +276,7 @@ and the tool switches to `WIFI_OFF`). No two device tools run at once.
 
 | Tool | Implementation | Radio behavior |
 | --- | --- | --- |
-| `WI-FI SCAN` | `modules::wifiScan` | Async STA scan with hidden networks included, polled while drawing; results sorted by RSSI; tap rescans. |
+| `WI-FI SCAN` | `modules::wifiScan` | Reliable blocking STA sweeps (the async scan does not complete on this ESP32 core), with retry and radio reset on failure; hidden networks included; results sorted by RSSI; rows show `chN RSSI`; `Scan failed` screen with tap to retry; `2.4G ONLY` footer; tap rescans. |
 | `PROBE SNIFF` | `wifi_tests::probeSniff` | Promiscuous management filter with `probeCb`, hops channels every 150 ms, keeps a paged list of MAC, SSID, and RSSI. |
 | `CHANNEL MAP` | `wifi_tests::channelMap` | Promiscuous frame counting per channel 1 to 13 with `chanCb`. |
 | `DEAUTH IDS` | `wifi_tests::deauthIds` | Promiscuous monitor with `idsCb`, counts deauth and disassoc frames and keeps recent events with channel and subtype. |
@@ -296,39 +305,60 @@ and the tool switches to `WIFI_OFF`). No two device tools run at once.
     hidden target prompts for a typed SSID. `NEW SSID + PAGE` asks for a name
     and one of six provider login pages (GOOGLE, INSTAGRAM, FACEBOOK, MICROSOFT,
     APPLE, EMAIL) and sends no deauth.
-  - Clone credentials: `knownKeyFor(ssid)` looks up the SSID in the saved
-    credential log (`cydsavedLogins/log`). If a valid WPA2 key (8 to 63
-    printable ASCII characters) is found, the clone is a WPA2 AP with the exact
-    SSID and the target BSSID so a phone's saved profile can auto-join. Without
-    a stored key the clone is an open AP named `<SSID> Guest` (trimmed to fit 32
-    bytes) with its own BSSID, avoiding a security mismatch with saved WPA2
-    profiles.
-  - AP startup: plain `WIFI_AP`, optional BSSID write with stop, set_mac,
-    start, verify, then `softAPConfig(192.168.4.1/24)` and `softAP`. The clone
-    starts with a 2 second calm window, raises the beacon interval to 100 TU if
-    needed, raises TX power to the hardware maximum (saved and restored on
-    exit), pins the channel (re-pinned if it drifts), and points DHCP DNS
-    option 6 at the AP IP. A wildcard DNS server on port 53 uses a 2 second TTL.
+  - Clone choice: every non-hidden target, open or secured/WPA2, becomes a
+    full clone with the exact target SSID and exact target BSSID, so identical
+    SSID and BSSID merge with the real AP into one scan entry and the original
+    is not listed separately. On a non-open target where
+    `validWpa2Key(knownKeyFor(ssid))` is true (8 to 63 printable ASCII
+    characters), `CLONE AUTH` lists `WPA2 SAVED KEY` first with `OPEN AP` as
+    the fallback. Without a valid saved key, `CLONE AUTH` offers
+    `OPEN AP - NO KEY` or `ENTER WPA2 KEY` (typed 8-63 printable characters).
+    Open targets stay open. If the target MAC cannot be set or verified, the
+    clone aborts. Hidden targets with a typed name stay hidden, open, with the
+    exact typed SSID on our own BSSID. The portal logs
+    `[PORTAL] full clone choice mode=... ssid=... auth=... bssid=... hidden=... targetOpen=... knownKey=...`.
+  - AP startup: plain `WIFI_AP`, full-clone BSSID write with stop, set_mac,
+    start, verify, then `softAPConfig(192.168.4.1/24)` and `softAP`. A zero
+    `softAPIP()` aborts startup. Channels 12 and 13 use a temporary 1-13
+    country override (EU, restored on exit) because the default `01` country
+    rejects them. The clone starts with a 2 second calm window, raises the
+    beacon interval to 100 TU if needed, raises TX power to the hardware
+    maximum (saved and restored on exit), pins the channel (re-pinned if it
+    drifts), and points DHCP DNS option 6 at the AP IP before starting DNS and
+    HTTP. DNS TTL is 60 seconds, and the softAP client timeout is 300 seconds
+    so phones are not dropped mid-entry.
+  - DNS/DHCP setup stops the DHCP server, writes `ESP_NETIF_DNS_MAIN`, applies
+    the domain-name-server option and restarts the DHCP server, logging errors
+    without aborting the portal; old DNS settings are restored on exit.
   - Deauth cadence (CAPTIVE CLONE and DEAUTH CLONE): sniffer tracks real-AP
     clients and clone association traffic. While the clone has no guest, kicks
-    run every 120 ms using unicast kicks for learned real-AP clients plus
-    broadcast fallback bursts. Once a guest joins, broadcasts stop and only
-    unicast kicks remain for other real-AP clients. Quiet windows hold kicks for
-    8 seconds after a join or assoc/auth frame and 6 seconds after a capture.
-    Learned-on-clone clients and guard-listed MACs are skipped.
-  - Captive pages: HTTP server on port 80 answers Android, iOS, and Windows
-    captive probe paths directly with the login page before capture. Form posts
-    are accepted on every probe host. After a visitor submits, later probes
-    receive the matching OS success response so the phone stops flagging the
-    network. The confirmation page never echoes the submitted key. The
-    `NEW SSID + PAGE` mode serves provider-style login pages with a `/social`
-    form endpoint.
+    run every 120 ms using unicast kicks for learned real-AP clients, with
+    broadcast fallback bursts only when no unicast client is kicked or skipped.
+    Once a guest joins, broadcasts stop and only unicast kicks remain for other
+    real-AP clients. Quiet windows hold kicks for 8 seconds after a join or
+    assoc/auth frame and 6 seconds after a capture. Association/auth traffic
+    toward the clone arms a 600 ms join guard and recently seen station MACs
+    keep a 1.2 s grace window; the station table is re-polled before every
+    unicast and broadcast burst, and DNS/HTTP plus touch/BOOT are serviced
+    inside bursts. Learned-on-clone clients and guard-listed MACs are skipped.
+  - Captive pages: portal HTTP handlers are registered before
+    `server.begin()`. The HTTP server on port 80 answers Android, iOS, and
+    Windows captive probe paths directly with the login page before capture, including
+    `/captiveportal/generate_204`; `/wpad.dat` and `/favicon.ico` return 404
+    before capture. Form posts are accepted on every probe host. After a
+    visitor submits, `/generate_204`, `/gen_204`, `/captiveportal/generate_204`
+    and other probes return 204, while Apple probes get the 200 Success HTML,
+    Windows probes get 200 `Microsoft NCSI` or `Microsoft Connect Test`, and
+    `/success.txt` returns 200 `success`, so the phone stops flagging the
+    network. The confirmation page never echoes the submitted key. The `NEW SSID + PAGE` mode serves provider-style login
+    pages with a `/social` form endpoint.
   - Visitor table holds six entries keyed by IP, with OS detection from
     `User-Agent`. Captures call `saveCred()` and push onto the four-row RAM
     capture rail. Default builds do not print captured values to serial;
     `CYD_DEBUG` gates those debug lines.
   - Exit on header X, BOOT, or tap restores the factory softAP MAC, restores
-    Wi-Fi defaults, and turns Wi-Fi off.
+    the saved Wi-Fi country and defaults, clears visitors and the capture rail,
+    and turns Wi-Fi off.
 - **`PASS TEST`** (`wifi_tests::credTest`): menu offers `RUN SWEEP` and
   `CLEAR FAILED`. A sweep scans up to 24 visible networks and tries the five
   keys `12345678`, `123456789`, `1234567890`, `password`, and `11111111`
@@ -402,15 +432,15 @@ calls `pairOk()` first:
 | --- | --- | --- |
 | `GET /` | none | Dashboard HTML (`DASH`, stored in program memory) with `Cache-Control: no-store`. |
 | `GET /api/pair` | `k` | Validates the code; 200 `{"ok":true}` or 403 `{"ok":false}`. |
-| `GET /api/status` | none | Full status JSON: mode, message, counters, 13 channel buckets, portal SSID and hits, visitor list (IP in octet order and OS), Pass Test state and log, WPS state and log, password length, firmware version, effect, uptime. |
-| `GET /api/scan` | optional `start` | With `start`, stops conflicting jobs and begins an async scan (refused while a portal is live); returns the current scan list as JSON. |
+| `GET /api/status` | none | Full status JSON: mode, message, counters, 13 channel buckets, portal SSID and hits, `portalAuth` (`open` or `wpa2`, shown on the portal card), visitor list (IP in octet order and OS), Pass Test state and log, WPS state and log, password length, firmware version, effect, uptime. |
+| `GET /api/scan` | optional `start` | With `start`, stops conflicting jobs and queues a blocking sweep in `tick()` (200 ms per channel, about 3 s; refused while a portal is live). The handler replies immediately and the page polls `?list=1`; returns the current scan list as JSON. A failed sweep sets `scan failed` and clears the list. |
 | `GET /api/deauth` | `all=1` or `i=N` | Starts deauth-all or target deauth for scanned network `N`; refused while a portal is live. |
 | `GET /api/beacon` | `on=1` or `on=0` | Starts or stops web beacon mode; refused while a portal is live. |
 | `GET /api/auth` | none | Starts auth-load mode; refused while a portal is live. |
 | `GET /api/probeload` | none | Starts probe-load mode; refused while a portal is live. |
 | `GET /api/recon` | `m=probe`, `m=chan`, or `m=ids` | Starts a recon mode; refused while a portal is live. |
 | `GET /api/stop` | none | Stops portal if active, stops engines, returns to idle. |
-| `GET /api/portal` | `on=1&i=N&t=0..3` or `on=0` | Schedules portal start for scanned network `N` with twin style `t`, or schedules stop. The reply is sent and flushed before the radio changes, so the request completes before the control AP goes away. |
+| `GET /api/portal` | `on=1&i=N&t=0..4` or `on=0` | Schedules portal start for scanned network `N` with twin style `t` (`0` Open full clone (exact name + BSSID), `1` Open clone (zero-width copy), `2` Open clone (name + `_Guest`), `3` Open clone (own BSSID), `4` WPA2 exact clone (saved or typed key; OPEN fallback)), or schedules stop. The reply is sent and flushed before the radio changes, so the request completes before the control AP goes away. |
 | `GET /api/passtest` | `clear=1` or `run=1` | Clears failed cache and progress, or starts Pass Test; refused while a portal is live. |
 | `GET /api/wps` | `scan`, `start=N`, `stop` | Starts WPS scan, starts capture on WPS result `N`, or stops the active scan/capture. |
 | `GET /api/savedLogins` | optional `clear=1` | Returns saved log lines as a JSON array. `clear=1` removes the NVS log, resets visitors, hits, and the capture rail, and removes `/cyd-log.txt` if the SD card is mounted. |
@@ -418,10 +448,17 @@ calls `pairOk()` first:
 | `POST /api/pass` | form/body value or `v` | Validates 8 to 10 printable non-space characters and stores the hotspot password in `cydweb/pass`. |
 | `GET /api/reboot` | none | Sends OK, waits 250 ms, calls `ESP.restart()`. |
 | `GET /api/fun` | `m=globe`, `radar`, `color`, or empty | Runs a screen effect on the CYD or restores the info screen. |
-| `GET /api/sd` | none | Mounts SD on demand, returns free/total bytes and up to 100 root entries with a `more` flag. |
+| `GET /api/sd` | optional `path` | Mounts SD on demand, returns free/total bytes and up to 100 directory entries (directories sorted first) with a `more` flag. Paths are canonical relative paths; traversal, absolute paths, backslashes and control bytes are rejected. |
+| `GET /api/sd/file` | `path` | Pair-gated text preview: first and last 4 KB of a text file, or a binary size notice. Path is canonicalized like `/api/sd`. |
+| `GET /api/sd/raw` | `path` | Pair-gated download of a card file with a sanitized ASCII attachment filename and bounded write timeouts. |
 | `GET /api/save` | none | Appends a session marker to `/cyd-log.txt` on SD: timestamp, firmware version, credential entry count. Never writes credential values. |
 
-Unmatched routes return 404 `no`.
+All `/api/*` routes are pair-gated: missing or wrong codes return `403 {"ok":false}`.
+After 8 wrong codes pairing locks exponentially (30 s, then 60/120/240/480
+and 900 s cap) and rotates the pair code. The dashboard server buffers complete
+request headers and declared body before parsing, rejects bodies over 1536
+bytes, drops silent or partial clients after 700 ms, and bounds response
+writes. Unmatched routes return 404 `no`.
 
 ### Dashboard engines and hopping
 
@@ -440,8 +477,9 @@ Unmatched routes return 404 `no`.
    guest is on the clone, skipping the own STA list, the clone MAC,
    guard-listed MACs and visitors that ever joined; exact-BSSID clones also
    hold a 1.5 s fresh-client window. A broadcast fallback fires only when no
-   unicast client was kicked, no guest is on the clone and the clone is not
-   exact-BSSID. Up to 4 kicks per 450 ms are sent without retuning. `tick()`
+   unicast client was kicked (`kicked == 0`) and no guest is on the clone
+   (`sta == 0`), including exact-BSSID clones. Up to 4 kicks per 450 ms are
+   sent without retuning. `tick()`
    returns before any other engine runs.
 3. **Pass Test:** `ptStep()` advances the `PT_OFF`, `PT_RUN`, `PT_DONE` state
    machine. It uses a 12-key list (`12345678`, `123456789`, `1234567890`,
@@ -450,8 +488,12 @@ Unmatched routes return 404 `no`.
    networks, and 6.5 s per key for secured networks. Hits call `saveCred()` and
    `railPush()`. Hidden networks are skipped. Failed BSSIDs are kept in
    `cydpasstest/fail` using the same helper pattern as the device tool.
-4. **Async scan:** polled via `WiFi.scanComplete()` and stored via
-   `collectScan()` into a fixed 24-entry table.
+4. **Blocking scan:** when `gScanPending` is set, `tick()` disables auto
+   reconnect, disconnects stale STA attempts, runs a blocking
+   `WiFi.scanNetworks(false, true, false, 200)` (about 3 s) and stores the
+   result via `collectScan()` into a fixed 24-entry table. On failure it calls
+   `esp_wifi_scan_stop()` + `WiFi.scanDelete()`, clears the list and sets
+   `scan failed`.
 5. **WPS:** `WPS_SCAN` runs a 6 second scan hopping channels 1 to 13 (420 ms
    steps), or parks on the home channel and peeks while a phone is associated.
    `WPS_RUN` stops after 60 s. `wpsScanStop()` and `wpsPixieStop()` clean up
@@ -478,42 +520,68 @@ the dashboard's AP mode/channel, and clears pending scan state.
 Portal:
 
 - The target must exist in the latest scan and must not be hidden.
-- If the scanned network is secured and `knownKeyFor(ssid)` finds a valid WPA2
-  key, the clone uses WPA2 with the exact SSID and the target BSSID; this takes
-  priority over the twin picker.
-- Otherwise the `STYLE` picker selects one of four open twin styles:
-  - `t=0` same name plus trailing space
-  - `t=1` invisible twin with a zero-width space suffix
-  - `t=2` `_Guest` suffix
-  - `t=3` clone BSSID (exact SSID and target BSSID; if the target is secured
-    with no saved key, the status line warns about the open clone)
-- The clone AP starts on the target channel with up to 8 stations. BSSID clones
-  use the stop/set_mac/start/verify sequence and force the channel after
-  `softAP()`. If the BSSID change fails, the code refreshes the control AP with
-  the original MAC so the dashboard is never lost. `portalStop()` restores the
-  original control AP MAC and restarts `CYDRA-CONTROL` on channel 6 with the
-  stored password, then restores saved TX power and radio preferences.
+- The `STYLE` picker selects the clone style. Open and secured targets default
+  to style 0 `Open full clone (exact name + BSSID)` with OPEN auth: exact
+  target SSID and exact target BSSID, so identical SSID and BSSID merge with
+  the real AP into one scan entry and the original is not listed separately.
+  Styles:
+  - `t=0` `Open full clone (exact name + BSSID)`: open auth, exact target
+    SSID and exact target BSSID for open and secured targets
+  - `t=1` `Open clone (zero-width copy)`: open clone with a zero-width space
+    suffix and own BSSID
+  - `t=2` `Open clone (name + _Guest)`: open clone with an `_Guest` suffix and
+    own BSSID
+  - `t=3` `Open clone (own BSSID)`: open clone with the exact target SSID on
+    own BSSID; the status line notes when a secured target has no saved key
+  - `t=4` `WPA2 exact clone (saved or typed key; OPEN fallback)`: WPA2 with
+    the exact target SSID and exact target BSSID using a typed passphrase or
+    the saved key from `knownKeyFor(ssid)`; requires a secured target and a
+    valid key, otherwise falls back to style 0
+- The clone AP starts on the target channel with up to 8 stations. Styles 0
+  and 4 copy the target BSSID using the stop/set_mac/start/verify sequence and
+  force the channel after `softAP()`; the portal card reports auth `OPEN` or
+  `WPA2` through `portalAuth`. If the target MAC cannot be set or verified,
+  the clone aborts and the control AP is restored with its original MAC so the
+  dashboard is never lost. `portalStop()` restores the original control AP MAC and restarts
+  `CYDRA-CONTROL` on channel 6 with the stored password, then restores saved
+  TX power and radio preferences.
 - Radio tuning: 2.5 s calm start, 100 TU beacon interval, maximum TX power
-  (saved and restored), DHCP DNS option 6 set before DNS and HTTP start, DNS
-  TTL 2 s, and HTTP server on port 80 plus wildcard DNS. The control server on
-  8080 keeps running in software while the control AP's SSID is replaced by the
-  clone; the operator rejoins the clone and opens `http://192.168.4.1:8080`.
+  (saved and restored), channels 12 and 13 use a 1-13 country override restored
+  on stop, DNS/HTTP start before DHCP option 6 is set, DNS TTL is 60 s, and
+  the portal HTTP server on port 80 plus wildcard DNS run alongside the
+  control server on 8080. The DNS setup stops the DHCP server, writes DNS,
+  applies option 6 and restarts DHCP, and start aborts if `softAPIP()` is
+  still `0.0.0.0`. The softAP client timeout is 300 s. The control server on
+  8080 keeps running in software while the control AP's SSID is replaced by
+  the clone; the operator rejoins the clone and opens
+  `http://192.168.4.1:8080`. The portal card shows the live auth state via
+  `portalAuth` (`open` or `wpa2`).
 - The dashboard's `/api/portal` handler does not switch APs inline. It sets
   `gPortalReq` / `gPortalStopReq`, sends and flushes the reply, and the control
   loop performs the switch a few milliseconds later (`delay(4)` plus
   `portalStart`/`portalStop`). This prevents the HTTP response from being cut
   off when the softAP changes.
 - Visitor tracking mirrors the device portal: up to 6 visitors keyed by IP,
-  OS from `User-Agent`, per-IP completion state. The portal login page never
-  echoes the submitted key in its confirmation page. Captures call `saveCred()`
-  and `railPush()`. Captive probe paths (`/generate_204`, `/hotspot-detect.html`,
-  `/ncsi.txt`, `/connecttest.txt`, `/success.txt`, and others) answer with the
-  login page before capture and OS-specific success responses afterwards.
-- While the portal is live, `tick()` keeps kicks unicast to real-AP clients
-  even while a guest is associated, adds a broadcast fallback only when no
-  guest is on a non-exact-BSSID clone, and pauses kicks around joins and
-  captures so the phone can complete DHCP and the 4-way handshake. Captured keys appear in the
-  dashboard Saved Credentials list.
+  OS from `User-Agent`, per-IP completion state. Clone portals serve the
+  router firmware-update page (`Firmware Update Required`), `NEW SSID + PAGE`
+  serves provider-styled social pages, and the confirmation page never echoes
+  the submitted key. Invalid WPA2 posts (not 8-63 printable characters) show
+  the error page without consuming the visitor's capture. Captures call
+  `saveCred()` and `railPush()`; the NVS flush is deferred until after the
+  HTTP reply is sent. Captive probe paths (`/generate_204`,
+  `/captiveportal/generate_204`, `/hotspot-detect.html`, `/ncsi.txt`,
+  `/connecttest.txt`, `/success.txt`, and others) answer with the login page
+  before capture and 204 or OS-specific 200 success responses afterwards;
+  `/wpad.dat` and `/favicon.ico` return 404 before capture. Stopping the portal
+  clears visitors, hits and the capture rail.
+- While the portal is live, `tick()` polls the clone station list every 25 ms,
+  remembers every MAC that joined, suppresses kicks during join handshakes and
+  captures, re-polls before every unicast and broadcast send, and never kicks
+  a joined guest. Empty clones kick every 140 ms; occupied clones send at most
+  two unicast kicks to real-AP clients every 240 ms and broadcast only while
+  zero stations are associated and no join hold is active (including
+  exact-BSSID clones). DNS/HTTP are serviced inside the burst loop. Captured
+  keys appear in the dashboard Saved Credentials list.
 
 ### Dashboard Pass Test, WPS, and SD notes
 
@@ -525,7 +593,11 @@ Portal:
 - `sdMount()` lazily initializes VSPI on pins 18, 19, 23, and 5 at 10 MHz, then
   4 MHz, then 1 MHz. It caches mount success. `webui::sdReleased()` clears the
   cached state so the next access (or the device SD browser) remounts the card.
-- `/api/sd` lists at most 100 root entries and sets `more` when truncated.
+- `/api/sd` lists at most 100 directory entries (directories first) and sets
+  `more` when truncated; `/api/sd/file` previews text (first/last 4 KB, binary
+  notice); `/api/sd/raw` downloads with a sanitized ASCII filename. All three
+  canonicalize `path` and reject absolute paths, backslashes, control bytes,
+  `..` segments and paths over 200 characters.
 - `/api/save` writes only a header/marker. `/api/savedLogins?clear=1` clears
   saved NVS credentials as well as the SD session log file.
 
@@ -543,11 +615,14 @@ pressing BOOT exits the effect and repaints the `WEB CTRL` info screen.
 | --- | --- | --- | --- | --- |
 | `cydcal` | calibration fields and `magic` | bytes/u16 | Touch calibration (`magic` = `0xC1D8`, axis swap/invert flags, raw min/max). | `TouchXPT::saveCalibration` |
 | `cydset` | `bright` | u8 | Backlight level (clamped to 24..255 on load/apply). | `cydra.ino` brightness screen, `ui.begin`, `/api/bright` |
+| `cydset` | `idle` | u8 | Screensaver timeout index: 0 off, 1 30 s, 2 1 min, 3 3 min. | `cydra.ino` screensaver menu |
+| `cydset` | `autob` | bool | LDR auto-brightness enable (2.8" CYD only). | `board_io::setAutoBright`, `SYSTEM -> AUTO-BRIGHT` |
+| `cydset` | `led`, `ledbri` | bool, u8 | RGB status LED enable and global brightness scale (2.8" CYD only). | `board_io`, `SYSTEM -> STATUS LED` |
 | `cydlook` | `theme` | u8 | Active theme index (0 to 19); 0-17 keep legacy slots, 18 Dolphin, 19 Shark. | `theme.cpp` |
 | `cydweb` | `pass` | string | Dashboard AP password (default `cydra123`; rule is 8 to 10 printable non-space characters). | `cydra.ino` WEB PASS screen, `/api/pass` |
 | `cydsavedLogins` | `log` | string | Captured and Pass Test credentials as `ssid | value` lines; trimmed to roughly 3500 characters by line. | `wifi_tests::saveCred`, `webui::saveCred` |
 | `cydpasstest` | `fail` | string | Comma-separated failed BSSIDs, capped near 400 characters. | `credTest`, web Pass Test |
-| `cydgame` | `snake`, `orbit`, `react`, `mem2` | u16/u8 | Best scores for Snake, Orbit, Reaction, Memory. | `modules.cpp` games |
+| `cydgame` | `snake`, `orbit`, `react`, `mem2` | u16/u8 | Best scores for Snake, Orbit, Reaction, Memory; also read by the `HIGH SCORES` screen. | `modules.cpp` games, `cydra.ino` high scores |
 
 `modules.cpp` also reads legacy namespace `cydcreds` as a fallback when
 counting saved credentials on the SD screen. Credential values are kept in NVS
@@ -559,7 +634,8 @@ The firmware avoids dynamic allocation in radio and draw hot paths:
 
 - Client table: 80 entries, snapshot copies on stack/static arrays.
 - AP table: 40 entries.
-- Join guard: 6 MACs with 8 second timestamps.
+- Join guard: 6 MACs with 600 ms timestamps, plus an 8-entry recent-join
+  cache with 1.2 s grace so power-saving phones are not kicked mid-join.
 - Portal and dashboard visitors: 6 entries each; capture rail: 4 entries in RAM
   only.
 - Wi-Fi scan tables: 24 networks on device portal/Pass Test and dashboard.

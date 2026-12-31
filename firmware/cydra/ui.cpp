@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "theme.h"
 #include <ctype.h>
+#include <time.h>
 #include <Preferences.h>
 #include <WiFi.h>
 
@@ -9,15 +10,6 @@
 // theme descriptors so every component changes with the skin, not just colour.
 // ---------------------------------------------------------------------------
 namespace {
-
-uint16_t skinMix(uint16_t a, uint16_t b, uint8_t t) {
-  int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
-  int br = (b >> 11) & 0x1F, bg = (b >> 5) & 0x3F, bb = b & 0x1F;
-  int rr = ar + (br - ar) * t / 255;
-  int rg = ag + (bg - ag) * t / 255;
-  int rb = ab + (bb - ab) * t / 255;
-  return (uint16_t)((rr << 11) | (rg << 5) | rb);
-}
 
 int skinRadius(uint8_t shape, int base, int w, int h) {
   if (shape == THEME_SHAPE_SHARP) return 0;
@@ -28,10 +20,12 @@ int skinRadius(uint8_t shape, int base, int w, int h) {
     return r;
   }
   if (shape == THEME_SHAPE_CHAMFER) return 2;
-  int r = base;
+  // Rounded skins spend extra radius so corners read as soft at 320 px too;
+  // themeRadius() shifts the whole set softer (10+) or crisper (6-).
+  int r = base + 2 + (((int)themeRadius() - 8) >> 1);
   if (r * 2 > h) r = h / 2;
   if (r * 2 > w) r = w / 2;
-  if (r < 0) r = 0;
+  if (r < 2) r = 2;
   return r;
 }
 
@@ -94,11 +88,11 @@ void skinBorder(TFT_eSPI &t, int x, int y, int w, int h, int base,
     skinStroke(t, x, y, w, h, base, frame);
     if (w > 10 && h > 10)
       skinStroke(t, x + 3, y + 3, w - 6, h - 6, base > 2 ? base - 2 : 0,
-                 skinMix(frame, accent, 90));
+                 themeMix(frame, accent, 90));
     return;
   }
   skinStroke(t, x, y, w, h, base,
-             st == THEME_BORDER_BRACKET ? skinMix(frame, accent, 70) : frame);
+             st == THEME_BORDER_BRACKET ? themeMix(frame, accent, 70) : frame);
   if (st == THEME_BORDER_BRACKET) {
     int b = 7;
     if (b > w / 3) b = w / 3;
@@ -118,169 +112,104 @@ void skinBorder(TFT_eSPI &t, int x, int y, int w, int h, int base,
                                             : skinRadius(sh, base, w, h);
     if (w > 2 * inset + 4 && h > 8)
       t.drawFastHLine(x + inset + 1, y + 2, w - 2 * inset - 2, accent);
+    if (h > 13 && w > 2 * inset + 10)
+      t.drawFastHLine(x + inset + 3, y + 3, w - 2 * inset - 6,
+                      themeMix(frame, accent, 140));
   }
 }
 
-int skinWave(int x, int period, int amp) {
-  int p = x % period;
-  if (p < 0) p += period;
-  int half = period / 2;
-  int v = (p < half) ? p : (period - p);
-  return (v * (2 * amp)) / half - amp;
+// Brightness shift in 8-bit channel space, packed back to RGB565. Same maths
+// as UI::shade(), free-standing so the skin helpers above can use it.
+uint16_t skinShade(uint16_t c, int d) {
+  int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
+  int rr = r * 255 / 31 + d, gg = g * 255 / 63 + d, bb = b * 255 / 31 + d;
+  if (rr < 0) rr = 0;
+  if (rr > 255) rr = 255;
+  if (gg < 0) gg = 0;
+  if (gg > 255) gg = 255;
+  if (bb < 0) bb = 0;
+  if (bb > 255) bb = 255;
+  return (uint16_t)(((rr >> 3) << 11) | ((gg >> 2) << 5) | (bb >> 3));
 }
 
-// Procedural background patterns. Drawn once per screen repaint directly on
-// the TFT (no framebuffer); panels/cards then cover the interior so text
-// always sits on an opaque surface.
-void skinPattern(TFT_eSPI &t, uint8_t pat, int x, int y, int w, int h,
-                 uint16_t bg, uint16_t pri, uint16_t sec, uint16_t panel2) {
-  if (pat == THEME_PATTERN_NONE || w <= 0 || h <= 0) return;
-  const uint16_t cScan = skinMix(bg, pri, 14);
-  const uint16_t cLine = skinMix(bg, pri, 34);
-  const uint16_t cSoft = skinMix(bg, panel2, 140);
-  const uint16_t cDot = skinMix(bg, sec, 70);
+// Layout rhythm: outer margin, inner padding and compact row height. 320x240
+// uses 6 / 10 / 26 px, 480x320 uses 8 / 14 / 32 px.
+int uiMargin(int W) { return W >= 400 ? 8 : 6; }
+int uiPad(int W) {
+  int v = (int)themePadY() - 8;
+  if (v < -2) v = -2;
+  if (v > 2) v = 2;
+  return (W >= 400 ? 14 : 10) + v;
+}
+int uiGap(int W) {
+  int v = (int)themeGap() - 8;
+  if (v < -2) v = -2;
+  if (v > 2) v = 2;
+  return (W >= 400 ? 12 : 8) + v;
+}
+int uiRow(int W) { return W >= 400 ? 32 : 26; }
 
-  if (pat == THEME_PATTERN_SCANLINES || pat == THEME_PATTERN_SONAR) {
-    for (int yy = 0; yy < h; yy += 4) t.drawFastHLine(x, y + yy, w, cScan);
-  }
+// Readable ink on an arbitrary themed fill: picks whichever of the skin's
+// dark ink (C_BG) or light ink (C_TEXT) contrasts more with the fill.
+uint16_t skinOn(uint16_t bg) {
+  int lum = ((bg >> 11) & 0x1F) * 2 + ((bg >> 5) & 0x3F) + (bg & 0x1F) * 2;
+  int lbg = ((C_BG >> 11) & 0x1F) * 2 + ((C_BG >> 5) & 0x3F) + (C_BG & 0x1F) * 2;
+  int ltx = ((C_TEXT >> 11) & 0x1F) * 2 + ((C_TEXT >> 5) & 0x3F) + (C_TEXT & 0x1F) * 2;
+  return abs(lum - lbg) >= abs(lum - ltx) ? C_BG : C_TEXT;
+}
 
-  if (pat == THEME_PATTERN_SONAR) {
-    int cx = x + w - 28, cy = y + 52;
-    int maxR = min(w, h) / 3;
-    for (int r = 8, k = 0; r < maxR; r += 11, k++)
-      t.drawCircle(cx, cy, r,
-                   (k & 1) ? skinMix(bg, sec, 40) : skinMix(bg, sec, 26));
-    t.drawFastHLine(cx - 4, cy, 9, skinMix(bg, sec, 60));
-    t.drawFastVLine(cx, cy - 4, 9, skinMix(bg, sec, 60));
-    int zy = y + h - FOOTER_H - 12;
-    for (int xx = x + 6; xx + 12 <= x + w - 6; xx += 12) {
-      t.drawLine(xx, zy, xx + 6, zy + 6, cSoft);
-      t.drawLine(xx + 6, zy + 6, xx + 12, zy, cSoft);
-    }
-    return;
+// Soft surface: 1 px drop shadow (2 px below/right of the bounds), skin-shaped
+// fill, top gloss + bottom lip and the active border ornament. The visual box
+// stays exactly (x, y, w, h); accent tints bracket/glow ornaments.
+void skinCard(TFT_eSPI &t, int x, int y, int w, int h, int r, uint16_t fill,
+              uint16_t edge, bool shadow = true, uint16_t accent = 0) {
+  if (w <= 0 || h <= 0) return;
+  if (shadow) skinFill(t, x + 1, y + 2, w, h, r, skinShade(fill, -40));
+  skinFill(t, x, y, w, h, r, fill);
+  uint8_t sh = themeShape();
+  int cut = skinCut(sh, r, w, h);
+  int rr = skinRadius(sh, r, w, h);
+  int in = sh == THEME_SHAPE_CHAMFER ? cut + 1 : (rr > 0 ? rr : 1);
+  uint8_t ed = themeEdge();  // 0 crisp, 1 soft, 2 glow
+  if (w > 2 * in + 2 && h > 6) {
+    uint16_t hi = themeMix(skinShade(fill, 18 + ed * 10), themeGlow(), 56);
+    t.drawFastHLine(x + in, y + 1, w - 2 * in, hi);
+    if (h > 10 && ed > 0)
+      t.drawFastHLine(x + in, y + h - 2, w - 2 * in,
+                      skinShade(fill, -20 - ed * 8));
   }
+  skinBorder(t, x, y, w, h, r, edge, accent ? accent : C_GREEN);
+  if (themeFrameW() >= 2 && themeBorder() != THEME_BORDER_DOUBLE &&
+      w > 60 && h >= 34)
+    skinStroke(t, x + 2, y + 2, w - 4, h - 4, r > 2 ? r - 2 : 0,
+               themeMix(fill, themeFrame(), 110));
+}
 
-  if (pat == THEME_PATTERN_WAVES || pat == THEME_PATTERN_WAVES_BUBBLES) {
-    int rows = (pat == THEME_PATTERN_WAVES_BUBBLES) ? 2 : 4;
-    for (int r = 0; r < rows; r++) {
-      int baseY = (pat == THEME_PATTERN_WAVES_BUBBLES)
-                      ? (y + h - 44 + r * 9)
-                      : (y + h / 2 - 45 + r * 26);
-      if (baseY < y + 4 || baseY > y + h - FOOTER_H - 4) continue;
-      for (int xx = x; xx < x + w; xx += 6)
-        t.drawFastHLine(xx, baseY + skinWave(xx + r * 17, 56, 3), 6,
-                        (r & 1) ? cDot : cLine);
-    }
-    if (pat == THEME_PATTERN_WAVES_BUBBLES) {
-      const int bx[5] = {18, 74, 132, 236, 292};
-      const int by[5] = {52, 118, 68, 142, 84};
-      const int br[5] = {3, 2, 4, 2, 3};
-      for (int i = 0; i < 5; i++) {
-        int px = x + bx[i] + (w > 400 ? 60 : 0);
-        int py = y + by[i];
-        if (px > x + w - 8) px = x + w - 12;
-        if (py > y + h - FOOTER_H - 10) py = y + h - FOOTER_H - 10;
-        t.drawCircle(px, py, br[i], cSoft);
-        t.drawPixel(px - 1, py - 1, cDot);
-      }
-    }
-    return;
+// Inset field (text readout, input): shaded top lip, lit bottom lip and a
+// 1 px frame; everything stays inside (x, y, w, h).
+void skinField(TFT_eSPI &t, int x, int y, int w, int h, int r, uint16_t fill,
+               uint16_t edge) {
+  if (w <= 0 || h <= 0) return;
+  skinFill(t, x, y, w, h, r, fill);
+  uint8_t sh = themeShape();
+  int cut = skinCut(sh, r, w, h);
+  int rr = skinRadius(sh, r, w, h);
+  int in = sh == THEME_SHAPE_CHAMFER ? cut + 1 : (rr > 0 ? rr : 2);
+  if (w > 2 * in + 2 && h > 6) {
+    t.drawFastHLine(x + in, y + 1, w - 2 * in, skinShade(fill, -38));
+    if (h > 10)
+      t.drawFastHLine(x + in, y + h - 2, w - 2 * in, skinShade(fill, 22));
   }
-
-  if (pat == THEME_PATTERN_BUBBLES) {
-    for (int r = 0; r < 6; r++) {
-      for (int c = 0; c < 8; c++) {
-        int px = x + 22 + c * (w - 44) / 7 + ((r * 37 + c * 13) % 15) - 7;
-        int py = y + 48 + r * (h - 60) / 6 + ((r * 19 + c * 29) % 13) - 6;
-        if (py > y + h - FOOTER_H - 8) continue;
-        int rr = 2 + ((r * 7 + c * 3) % 4);
-        t.drawCircle(px, py, rr, cLine);
-        if ((r + c) & 1) t.drawPixel(px - rr / 2, py - rr / 2, cDot);
-      }
-    }
-    return;
-  }
-
-  if (pat == THEME_PATTERN_RADAR) {
-    int cx = x + w / 2, cy = y + h / 2 + 8;
-    int maxR = min(w, h) * 2 / 5;
-    for (int r = 24; r <= maxR; r += 24) t.drawCircle(cx, cy, r, cLine);
-    t.drawFastHLine(cx - maxR, cy, maxR * 2, cSoft);
-    t.drawFastVLine(cx, cy - maxR / 2, maxR, cSoft);
-    for (int s = 0; s < maxR; s += 4) {
-      int xx = cx + (int)(cosf(0.62f) * s);
-      int yy = cy + (int)(sinf(0.62f) * s);
-      if (xx >= x && xx < x + w && yy >= y && yy < y + h - FOOTER_H)
-        t.drawPixel(xx, yy, skinMix(bg, pri, 60));
-    }
-    t.drawCircle(cx, cy, 4, cDot);
-    return;
-  }
-
-  if (pat == THEME_PATTERN_HEX) {
-    const int R = 11, A = 9, dx = 18, dy = 16;
-    int row = 0;
-    for (int cy = y + 30; cy < y + h - FOOTER_H - 10; cy += dy, row++) {
-      int off = (row & 1) ? A : 0;
-      for (int cx = x + 12 + off; cx < x + w - 8; cx += dx) {
-        if (((cx / dx) + row) & 1) continue;
-        t.drawLine(cx, cy - R, cx + A, cy - R / 2, cLine);
-        t.drawLine(cx + A, cy - R / 2, cx + A, cy + R / 2, cLine);
-        t.drawLine(cx + A, cy + R / 2, cx, cy + R, cLine);
-        t.drawLine(cx, cy + R, cx - A, cy + R / 2, cLine);
-        t.drawLine(cx - A, cy + R / 2, cx - A, cy - R / 2, cLine);
-        t.drawLine(cx - A, cy - R / 2, cx, cy - R, cLine);
-      }
-    }
-    return;
-  }
-
-  if (pat == THEME_PATTERN_GRID) {
-    int gy0 = y + HEADER_H + 12;
-    int gy1 = y + h - FOOTER_H;
-    for (int xx = x + 16; xx < x + w; xx += 32)
-      t.drawFastVLine(xx, gy0, gy1 - gy0, cLine);
-    for (int yy = gy0; yy < gy1; yy += 32) t.drawFastHLine(x, yy, w, cLine);
-    for (int yy = gy0; yy < gy1; yy += 32)
-      for (int xx = x + 16; xx < x + w; xx += 32) {
-        t.drawPixel(xx, yy, cDot);
-        t.drawPixel(xx - 1, yy, cDot);
-        t.drawPixel(xx + 1, yy, cDot);
-        t.drawPixel(xx, yy - 1, cDot);
-        t.drawPixel(xx, yy + 1, cDot);
-      }
-    return;
-  }
-
-  if (pat == THEME_PATTERN_STARS) {
-    uint32_t seed = 0x1F123BB5u;
-    int count = (w * h) / 1500;
-    if (count > 140) count = 140;
-    for (int i = 0; i < count; i++) {
-      seed = seed * 1664525u + 1013904223u;
-      int px = x + (int)((seed >> 16) % (uint32_t)w);
-      seed = seed * 1664525u + 1013904223u;
-      int py = y + (int)((seed >> 16) % (uint32_t)h);
-      if (py >= y + HEADER_H && py < y + h - FOOTER_H)
-        t.drawPixel(px, py,
-                    (i % 5 == 0) ? cDot : ((i & 1) ? cLine : cSoft));
-    }
-    for (int k = 0; k < 4; k++) {
-      int px = x + 40 + (k * 97) % (w - 80);
-      int py = y + 52 + (k * 53) % (h - 110);
-      t.drawFastHLine(px - 3, py, 7, cDot);
-      t.drawFastVLine(px, py - 3, 7, cDot);
-    }
-    return;
-  }
+  skinStroke(t, x, y, w, h, r, edge);
 }
 
 }  // namespace
 
 void UI::paintBackground() {
   _tft.fillScreen(C_BG);
-  skinPattern(_tft, themePattern(), 0, 0, _tft.width(), _tft.height(), C_BG,
-              C_GREEN, C_AMBER, C_PANEL2);
+  // Backdrop motif comes from the theme engine: content band only, every
+  // pattern id 0-13, TFT text state saved/restored in one SPI transaction.
+  themePaintBackdrop(_tft, 0, 0, _tft.width(), _tft.height());
 }
 
 bool UI::begin() {
@@ -307,6 +236,10 @@ bool UI::begin() {
 #endif
 
   _touch.begin(_tft.width(), _tft.height());
+  _ssActive = false;
+  _ssJustWoke = false;
+  _ssSwallow = false;
+  _ssLastActivity = millis();
 
   Serial.printf("[UI] panel %dx%d, touch %s\n", _tft.width(), _tft.height(),
                 _touch.cal.valid ? "calibrated" : "uncalibrated");
@@ -332,15 +265,18 @@ void UI::termText(const char *s, int x, int y, uint8_t size, uint16_t fg,
 void UI::textFit(const char *in, char *out, size_t outSize, int maxPx,
                  uint8_t size, const char *suffix) {
   if (outSize == 0) return;
-  out[0] = 0;
-  if (!in) return;
-  // Copy first: callers may pass the same buffer as in and out (e.g.
-  // textFit(buf, buf, ...)), and clearing out must not blank the input.
+  if (!in) {
+    out[0] = 0;
+    return;
+  }
+  // Copy before touching out: callers may pass the same buffer as in and out
+  // (textFit(buf, buf, ...)), so clearing out first would blank the input.
   char src[128];
   size_t sn = 0;
-  while (in[sn] && sn < sizeof(src) - 1) sn++;
+  while (sn < sizeof(src) - 1 && in[sn]) sn++;
   memcpy(src, in, sn);
   src[sn] = 0;
+  out[0] = 0;
   in = src;
   if (size == 0) size = 1;
   const int px = 6 * (int)size;
@@ -370,13 +306,16 @@ void UI::textFit(const char *in, char *out, size_t outSize, int maxPx,
 void UI::header(const char *title, bool back) {
   _backShown = back;
   int W = _tft.width();
-  // Shared header band: panel fill, shape-aware back button and accent rules
-  // tuned by the border style. The right reserve adapts to the active skin's
-  // mascot/mark so long titles are truncated instead of colliding.
+  const int m = uiMargin(W);
+  const int backW = 38, backH = 24;
+  // Shared header band: panel fill, soft top lip, shape-aware back button and
+  // accent rules tuned by the border style. The right reserve adapts to the
+  // active skin's mascot/mark so long titles truncate instead of colliding.
   _tft.fillRect(0, 0, W, HEADER_H, C_PANEL);
   _tft.drawFastHLine(0, 0, W, C_PANEL2);
+  _tft.drawFastHLine(0, 1, W, shade(C_PANEL, 20 + themeEdge() * 8));
   uint8_t hstyle = themeHeader();
-  if (hstyle == 2) {  // wave hem: scalloped aqua crest
+  if (hstyle == 2) {  // wave hem: scalloped aqua crest, kept in the band
     for (int xx = 0; xx < W; xx++) {
       int hgt = 2 + (int)(sinf(xx * 0.0982f + 0.9f) + 0.5f);
       if (hgt < 1) hgt = 1;
@@ -384,23 +323,23 @@ void UI::header(const char *title, bool back) {
       _tft.drawFastVLine(xx, HEADER_H - hgt, hgt, C_SEA);
       _tft.drawPixel(xx, HEADER_H - hgt, C_GREEN);
     }
-  } else if (hstyle == 3) {  // fin hem: bite line + fangs above the menu rows
-    _tft.drawFastHLine(0, HEADER_H - 3, W, C_GREEN_DIM);
-    _tft.drawFastHLine(0, HEADER_H - 2, W, C_MARK);
-    for (int tx = 2; tx + 10 < W; tx += 16)
-      _tft.fillTriangle(tx, HEADER_H - 3, tx + 10, HEADER_H - 3, tx + 5,
-                        HEADER_H + 4, C_FOAM);
+  } else if (hstyle == 3) {  // fin hem: bite line + fangs inside the band
+    _tft.drawFastHLine(0, HEADER_H - 4, W, C_GREEN_DIM);
+    _tft.drawFastHLine(0, HEADER_H - 3, W, C_MARK);
+    for (int tx = 2; tx + 12 < W; tx += 16)
+      _tft.fillTriangle(tx, HEADER_H - 4, tx + 10, HEADER_H - 4, tx + 5,
+                        HEADER_H, C_FOAM);
   }
   uint8_t bst = themeBorder();
   if (bst == THEME_BORDER_DOUBLE) {
-    _tft.drawFastHLine(0, 1, W, C_GREEN_DIM);
+    _tft.drawFastHLine(0, 2, W, C_GREEN_DIM);
     _tft.drawFastHLine(0, HEADER_H - 3, W, C_PANEL2);
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN);
     _tft.drawFastHLine(0, HEADER_H - 1, W, C_GREEN_DIM);
   } else if (bst == THEME_BORDER_BRACKET) {
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_PANEL2);
-    _tft.drawFastHLine(4, HEADER_H - 1, 26, C_GREEN);
-    _tft.drawFastHLine(W - 30, HEADER_H - 1, 26, C_AMBER);
+    _tft.drawFastHLine(m, HEADER_H - 1, 26, C_GREEN);
+    _tft.drawFastHLine(W - m - 26, HEADER_H - 1, 26, C_AMBER);
   } else if (bst == THEME_BORDER_GLOW) {
     _tft.drawFastHLine(0, HEADER_H - 3, W, C_PANEL2);
     _tft.drawFastHLine(0, HEADER_H - 2, W, C_GREEN_DIM);
@@ -411,77 +350,76 @@ void UI::header(const char *title, bool back) {
   }
 
   _tft.setTextDatum(TL_DATUM);
-  int x = 8;
+  int x = m;
   if (back) {
-    // Button occupies x 6..42, y 4..28; isBack() accepts the whole header band
+    // Button occupies (m, 4, 38, 24); isBack() accepts the whole header band
     // so the hitbox always covers what is drawn.
-    if (hstyle == 2) {  // porthole ring with sonar dots
-      _tft.fillCircle(24, 16, 12, C_PANEL2);
-      _tft.drawCircle(24, 16, 12, C_GREEN_DIM);
+    const int bcx = m + backW / 2;
+    if (hstyle == 2) {  // porthole ring with sonar dots + soft under-shadow
+      _tft.fillCircle(bcx, 17, 12, shade(C_PANEL, -40));
+      _tft.fillCircle(bcx, 16, 12, C_PANEL2);
+      _tft.drawCircle(bcx, 16, 12, C_GREEN_DIM);
+      _tft.drawCircle(bcx, 16, 11, shade(C_PANEL2, 26));
       for (int k = 0; k < 5; k++) {
         float a = (205 + k * 32) * PI / 180.0f;
-        _tft.fillCircle(24 + (int)(cosf(a) * 9), 16 + (int)(sinf(a) * 9), 1,
+        _tft.fillCircle(bcx + (int)(cosf(a) * 9), 16 + (int)(sinf(a) * 9), 1,
                         C_GREEN);
       }
     } else {
-      skinFill(_tft, 6, 4, 36, 24, 6, C_PANEL2);
-      skinStroke(_tft, 6, 4, 36, 24, 6, C_GREEN_DIM);
-      uint8_t sh = themeShape();
-      if (sh == THEME_SHAPE_ROUNDED || sh == THEME_SHAPE_PILL) {
-        _tft.drawFastHLine(11, 26, 26, shade(C_PANEL2, -34));
-        _tft.drawFastHLine(11, 5, 26, shade(C_PANEL2, 34));
-      } else {
-        _tft.drawFastHLine(9, 26, 30, shade(C_PANEL2, -34));
-      }
-      if (hstyle == 3) _tft.drawFastHLine(13, 25, 19, C_MARK);
+      skinCard(_tft, m, 4, backW, backH, 6, C_PANEL2, C_GREEN_DIM);
+      if (hstyle == 3) _tft.drawFastHLine(m + 7, 25, 20, C_MARK);
     }
-    int cx = 24, cy = 16;
     for (int d = 0; d < 2; d++) {
-      _tft.drawLine(cx - 5 + d, cy - 5, cx + 5 + d, cy + 5, C_AMBER);
-      _tft.drawLine(cx - 5 + d, cy + 5, cx + 5 + d, cy - 5, C_AMBER);
+      _tft.drawLine(bcx - 5 + d, 11, bcx + 5 + d, 21, C_AMBER);
+      _tft.drawLine(bcx - 5 + d, 21, bcx + 5 + d, 11, C_AMBER);
     }
-    x = 50;
+    x = m + backW + 6;
   }
 
+  // Mascot boxes: dolphin 44x28, shark 52x28, penguin 16x22, all at s=1 with
+  // their ink inside rows 2..27, so 4 px of header clearance stays free.
   uint8_t ms = themeMascot();
-  int rightReserve = 24;
-  if (ms == THEME_MASCOT_PENGUIN || ms == THEME_MASCOT_DOLPHIN ||
-      ms == THEME_MASCOT_SHARK)
-    rightReserve = 60;
+  int rightReserve;
+  if (ms == THEME_MASCOT_DOLPHIN)
+    rightReserve = m + 48;
+  else if (ms == THEME_MASCOT_SHARK)
+    rightReserve = m + 56;
+  else if (ms == THEME_MASCOT_PENGUIN)
+    rightReserve = m + 26;
   else if (ms == THEME_MASCOT_GLOBE)
-    rightReserve = 34;
-  else if (ms == THEME_MASCOT_APERTURE)
-    rightReserve = 30;
+    rightReserve = m + 28;
+  else
+    rightReserve = m + 18;  // aperture mark (12 px + air)
   int maxW = W - x - rightReserve;
   uint8_t sz = 3;
   if ((int)strlen(title) * 18 > maxW) sz = 2;
   if ((int)strlen(title) * 12 > maxW) sz = 1;
-  char fit[40];
+  char fit[96];
   textFit(title, fit, sizeof(fit), maxW, sz);
   termText(fit, x, sz == 3 ? 4 : (sz == 2 ? 8 : 12), sz, C_GREEN, C_PANEL,
            TL_DATUM);
   if (ms == THEME_MASCOT_PENGUIN) {
-    drawPenguin(W - 52, 6, 1);
+    drawPenguin(W - m - 18, 6, 1);
   } else if (ms == THEME_MASCOT_DOLPHIN) {
-    drawDolphin(W - 50, 8, 1, 0);
+    drawDolphin(W - m - 44, 1, 1, 0);
   } else if (ms == THEME_MASCOT_SHARK) {
-    drawShark(W - 50, 12, 1, 0);
+    drawShark(W - m - 52, 1, 1, 0);
   } else if (ms == THEME_MASCOT_GLOBE) {
-    globe(W - 22, 16, 10, 0.6f, C_GREEN);
-  } else if (ms == THEME_MASCOT_APERTURE) {
-    drawAperture(W - 26, 10, 1);
+    globe(W - m - 11, 16, 10, 0.6f, C_GREEN);
   } else {
-    drawAperture(W - 24, 10, 1);
+    drawAperture(W - m - 12, 10, 1);
   }
 }
 
 void UI::footer(const char *hint) {
   int W = _tft.width();
   int H = _tft.height();
+  const int m = uiMargin(W);
   int y = H - FOOTER_H;
   _tft.fillRect(0, y, W, FOOTER_H, C_PANEL);
+  _tft.drawFastHLine(0, y + FOOTER_H - 1, W, shade(C_PANEL, -30));
   uint8_t fstyle = themeFooter();
-  if (fstyle == 1) {  // wave hem + bubble triad
+  if (fstyle == 1) {  // wave hem + bubble triad on the margin rail
     for (int xx = 0; xx < W; xx++) {
       int hgt = 1 + (int)(sinf(xx * 0.1208f + 2.2f) + 0.5f);
       if (hgt < 1) hgt = 1;
@@ -489,9 +427,9 @@ void UI::footer(const char *hint) {
       _tft.drawFastVLine(xx, y, hgt, C_SEA);
       _tft.drawPixel(xx, y, C_GREEN);
     }
-    _tft.fillCircle(9, y + 13, 2, C_SEA);
-    _tft.fillCircle(11, y + 8, 1, C_GREEN);
-    _tft.fillCircle(13, y + 5, 1, C_AMBER);
+    _tft.fillCircle(m + 1, y + 13, 2, C_SEA);
+    _tft.fillCircle(m + 3, y + 8, 1, C_GREEN);
+    _tft.fillCircle(m + 5, y + 5, 1, C_AMBER);
   } else if (fstyle == 2) {  // hazard strip replaces tick
     for (int xx = 0; xx < W; xx += 8) {
       _tft.fillRect(xx, y, 4, 2, C_MARK);
@@ -501,26 +439,26 @@ void UI::footer(const char *hint) {
   } else {
     _tft.drawFastHLine(0, y, W, C_PANEL2);
     if (themeBorder() == THEME_BORDER_DOUBLE)
-      _tft.drawFastHLine(0, y + 2, W, skinMix(C_PANEL, C_GREEN, 70));
-    // Accent tick follows the active shape language.
+      _tft.drawFastHLine(0, y + 2, W, themeMix(C_PANEL, C_GREEN, 40));
+    // Accent tick follows the active shape language, aligned to the margin.
     uint8_t sh = themeShape();
     if (sh == THEME_SHAPE_PILL) {
-      _tft.fillCircle(9, y + 9, 4, C_AMBER);
+      _tft.fillCircle(m + 4, y + 9, 4, C_AMBER);
     } else if (sh == THEME_SHAPE_CHAMFER) {
-      _tft.fillTriangle(8, y + 5, 15, y + 5, 8, y + 12, C_AMBER);
-      _tft.fillTriangle(8, y + 13, 15, y + 13, 15, y + 6, C_GREEN);
+      _tft.fillTriangle(m, y + 5, m + 7, y + 5, m, y + 12, C_AMBER);
+      _tft.fillTriangle(m, y + 13, m + 7, y + 13, m + 7, y + 6, C_GREEN);
     } else if (sh == THEME_SHAPE_SHARP) {
-      _tft.fillRect(8, y + 5, 4, 8, C_AMBER);
-      _tft.drawFastHLine(13, y + 5, 5, C_GREEN_DIM);
+      _tft.fillRect(m, y + 5, 4, 8, C_AMBER);
+      _tft.drawFastHLine(m + 5, y + 5, 5, C_GREEN_DIM);
     } else {
-      _tft.fillRect(8, y + 5, 3, 8, C_AMBER);
+      _tft.fillRect(m, y + 5, 3, 8, C_AMBER);
     }
   }
   _tft.setTextDatum(TL_DATUM);
   _tft.setTextColor(C_MUTED, C_PANEL);
   char fit[72];
-  textFit(hint, fit, sizeof(fit), W - 32, 1);
-  _tft.drawString(fit, 16, y + 5, 1);
+  textFit(hint, fit, sizeof(fit), W - 2 * (m + 11), 1);
+  _tft.drawString(fit, m + 11, y + 5, 1);
 }
 
 void UI::button(int x, int y, int w, int h, const char *label, uint8_t state,
@@ -529,90 +467,99 @@ void UI::button(int x, int y, int w, int h, const char *label, uint8_t state,
   uint16_t edge = state == 2 ? C_GREEN_DIM : (state == 1 ? C_GREEN : C_GREEN_DIM);
   uint16_t fg = state == 1 ? C_TEXT : (state == 2 ? C_MUTED : C_TEXT);
   int base = min(8, h / 2);
-  skinFill(_tft, x + 1, y + 2, w, h, base, shade(fill, -34));
-  skinFill(_tft, x, y, w, h, base, fill);
-  uint8_t sh = themeShape();
-  if (sh == THEME_SHAPE_ROUNDED || sh == THEME_SHAPE_PILL) {
-    int r = skinRadius(sh, base, w, h);
-    _tft.drawFastHLine(x + r, y + 1, w - 2 * r, shade(fill, state == 1 ? 46 : 28));
-  } else {
-    _tft.drawFastHLine(x + 3, y + 1, w - 6, shade(fill, state == 1 ? 46 : 24));
-  }
-  skinBorder(_tft, x, y, w, h, base, edge, state == 1 ? C_GREEN : C_AMBER);
+  // Soft card with shadow, gloss and border; the shadow drops away while
+  // pressed so the cap visibly sinks into the panel.
+  skinCard(_tft, x, y, w, h, base, fill, edge, state != 1);
   if (state == 1)
-    skinStroke(_tft, x + 1, y + 1, w - 2, h - 2, base > 1 ? base - 1 : 0, C_GREEN);
-  uint8_t sz = textSize;
-  if ((int)strlen(label) * 6 * sz > w - 10) sz = 1;
+    skinStroke(_tft, x + 1, y + 1, w - 2, h - 2, max(0, base - 1), C_GREEN);
+  uint8_t sz = textSize ? textSize : 2;
+  while (sz > 1 && (int)strlen(label) * 6 * sz > w - 10) sz--;
+  char fit[96];
+  textFit(label, fit, sizeof(fit), w - 10, sz);
   _tft.setTextDatum(MC_DATUM);
   _tft.setTextColor(fg, fill);
-  _tft.drawString(label, x + w / 2, y + h / 2, sz);
+  _tft.drawString(fit, x + w / 2, y + h / 2, sz);
 }
 
 void UI::pill(int x, int y, int w, int h, const char *text, uint16_t fg,
               uint16_t bg) {
-  int r = h / 2;
-  skinFill(_tft, x, y, w, h, r, bg);
-  skinStroke(_tft, x, y, w, h, r, shade(bg, 44));
+  skinCard(_tft, x, y, w, h, h / 2, bg, shade(bg, 44), false);
+  char fit[24];
+  textFit(text, fit, sizeof(fit), w - 8, 1);
   _tft.setTextDatum(MC_DATUM);
   _tft.setTextColor(fg, bg);
-  _tft.drawString(text, x + w / 2, y + h / 2, 1);
+  _tft.drawString(fit, x + w / 2, y + h / 2, 1);
 }
 
 bool UI::intro(const char *title, const char *body) {
   int W = _tft.width();
   int H = _tft.height();
-  paintBackground();
-  header(title, true);
+  const int m = uiMargin(W);
+  for (;;) {
+    while (screensaverTick()) delay(8);
+    (void)screensaverJustWoke();
+    paintBackground();
+    header(title, true);
 
-  _tft.setTextDatum(TL_DATUM);
-  _tft.setTextColor(C_TEXT, C_BG);
+    // Explainer modal: soft themed card over the painted backdrop with an 8 px
+    // inner gutter so copy never touches the rounded border.
+    const int cx = m, cw = W - 2 * m;
+    const int cy = HEADER_H + 8;
+    const int ch = H - FOOTER_H - 8 - cy;
+    glassPanel(cx, cy, cw, ch, 10, C_PANEL);
+    const int pad = uiPad(W);
+    const int tx = cx + pad;
+    const int innerW = cw - 2 * pad;
+    const int y0 = cy + pad;
+    const int bottom = cy + ch - pad - 1;
+    uint8_t size = 2;
+    int maxc = innerW / 12;
+    int step = 19;
 
-  const int y0 = HEADER_H + 12;
-  const int bottom = H - FOOTER_H - 6;
-  uint8_t size = 2;
-  int maxc = (W - 24) / 12;
-  int step = 19;
-
-  // Pick the largest text size whose wrapped body still fits the page. Long
-  // intros drop to size 1 instead of silently losing their last lines.
-  for (int pass = 0; pass < 2; pass++) {
-    int lines = 1, col = 0;
-    for (const char *q = body; *q; q++) {
-      if (*q == '\n') { lines++; col = 0; continue; }
-      if (col >= maxc) { lines++; col = 0; }
-      col++;
-    }
-    if (lines <= (bottom - y0) / step + 1) break;
-    size = 1;
-    maxc = (W - 24) / 6;
-    step = 12;
-  }
-
-  int y = y0;
-  char line[96];
-  const char *p = body;
-  while (*p && y <= bottom) {
-    int n = 0;
-    while (*p && n < maxc) {
-      if (*p == '\n') { p++; break; }
-      line[n++] = *p++;
-    }
-    if (n == maxc && *p) {
-      int brk = n;
-      while (brk > 0 && line[brk - 1] != ' ') brk--;
-      if (brk > 1) {
-        p -= (n - brk);
-        n = brk - 1;
+    // Pick the largest text size whose wrapped body still fits the page. Long
+    // intros drop to size 1 instead of silently losing their last lines.
+    for (int pass = 0; pass < 2; pass++) {
+      int lines = 1, col = 0;
+      for (const char *q = body; *q; q++) {
+        if (*q == '\n') { lines++; col = 0; continue; }
+        if (col >= maxc) { lines++; col = 0; }
+        col++;
       }
+      if (lines <= (bottom - y0) / step + 1) break;
+      size = 1;
+      maxc = innerW / 6;
+      step = 12;
     }
-    line[n] = 0;
-    _tft.drawString(line, 12, y, size);
-    y += step;
-  }
 
-  footer("TAP = START    BOOT = BACK");
-  int x, ty;
-  return waitTap(x, ty, true);
+    _tft.setTextDatum(TL_DATUM);
+    _tft.setTextColor(C_TEXT, C_PANEL);
+    int y = y0;
+    char line[96];
+    const char *p = body;
+    while (*p && y <= bottom) {
+      int n = 0;
+      while (*p && n < maxc) {
+        if (*p == '\n') { p++; break; }
+        line[n++] = *p++;
+      }
+      if (n == maxc && *p) {
+        int brk = n;
+        while (brk > 0 && line[brk - 1] != ' ') brk--;
+        if (brk > 1) {
+          p -= (n - brk);
+          n = brk - 1;
+        }
+      }
+      line[n] = 0;
+      _tft.drawString(line, tx, y, size);
+      y += step;
+    }
+
+    footer("TAP = START    BOOT = BACK");
+    int x, ty;
+    if (waitTap(x, ty, true)) return true;
+    if (!screensaverJustWoke()) return false;
+  }
 }
 
 void UI::setBrightness(uint8_t level) {
@@ -666,100 +613,138 @@ void UI::drawPenguin(int x, int y, int s) {
 }
 
 void UI::drawDolphin(int x, int y, int s, int phase) {
-  // Original cyber dolphin sprite (26x18 at s=1): slate-blue back, pearl
-  // belly, aqua fins, sonar arcs off the nose. phase bit0 = tail beat,
-  // bit1 = blink + splash. Procedural only, no bitmaps.
-  int cx = x + 12 * s;
-  int cy = y + 9 * s;
-  uint16_t back = C_SEA;
-  uint16_t fin = C_GREEN;
-  uint16_t belly = C_FOAM;
-
-  int td = (phase & 1) ? s : 0;
-  // tail flukes
-  _tft.fillTriangle(x + 4 * s, cy, x - 1 * s, cy - 4 * s - td, x + 1 * s,
-                    cy + s, fin);
-  _tft.fillTriangle(x + 4 * s, cy + s, x - 1 * s, cy + 4 * s + td, x + 1 * s,
-                    cy, fin);
-  // dorsal fin
-  _tft.fillTriangle(cx - 1 * s, cy - 3 * s, cx - 4 * s, cy - 8 * s,
-                    cx - 7 * s, cy - 2 * s, fin);
-  // body + belly
-  _tft.fillEllipse(cx, cy, 9 * s, 4 * s, back);
-  _tft.fillEllipse(cx + s, cy + 2 * s, 6 * s, 2 * s, belly);
-  // beak / rostrum
-  _tft.fillTriangle(cx + 7 * s, cy - s, cx + 15 * s, cy + s, cx + 7 * s,
-                    cy + 2 * s, back);
-  _tft.drawLine(cx + 8 * s, cy + 2 * s, cx + 14 * s, cy + 2 * s, C_AMBER);
-  // pectoral fin
-  _tft.fillTriangle(cx - 1 * s, cy + 3 * s, cx - 5 * s, cy + 7 * s,
-                    cx + 2 * s, cy + 4 * s, fin);
-  // eye
-  if (phase & 2) {
-    _tft.drawFastHLine(cx + 4 * s, cy - 1 * s, 2 * s, C_BG);
-    _tft.drawPixel(x + 3 * s, cy - 7 * s, C_CYAN);
-    _tft.drawPixel(x + 6 * s, cy - 9 * s, C_CYAN);
+  // Streamlined dolphin on a 44x28 unit box (s=2 -> 88x56): swept tail
+  // flukes, tall dorsal fin, pearl belly, amber smile and sonar chevrons.
+  // Ink stays inside u 1..42, v 1..26. phase bit0 = tail beat + body arch,
+  // bit1 = chirp + blowhole splash (blinks at the same time). Four frames:
+  // 0 glide, 1 beat, 2 chirp, 3 beat + chirp.
+  const uint16_t back = C_SEA, fin = C_GREEN, belly = C_FOAM;
+  const int lift = (phase & 1) ? 1 : 0;  // units the body arches up
+  const int beat = (phase & 1) ? 2 : 0;  // fluke spread on the beat
+  const bool chirp = (phase & 2) != 0;
+  // tail flukes + stock
+  _tft.fillTriangle(x + 10 * s, y + (15 - lift) * s, x + 1 * s,
+                    y + (7 - beat) * s, x + 6 * s, y + (13 - lift) * s, fin);
+  _tft.fillTriangle(x + 9 * s, y + (16 - lift) * s, x + 2 * s,
+                    y + (23 + beat) * s, x + 6 * s, y + (16 - lift) * s, fin);
+  _tft.fillTriangle(x + 6 * s, y + (13 - lift) * s, x + 13 * s,
+                    y + (13 - lift) * s, x + 8 * s, y + (18 - lift) * s, back);
+  // swept dorsal fin
+  _tft.fillTriangle(x + 21 * s, y + (9 - lift) * s, x + 17 * s,
+                    y + (2 - lift) * s, x + 12 * s, y + (10 - lift) * s, fin);
+  // arched body, melon head, pearl belly
+  _tft.fillEllipse(x + 21 * s, y + (15 - lift) * s, 12 * s, 6 * s, back);
+  _tft.fillCircle(x + 30 * s, y + (14 - lift) * s, 5 * s, back);
+  _tft.fillEllipse(x + 22 * s, y + (17 - lift) * s, 9 * s, 3 * s, belly);
+  // rostrum beak + amber smile line
+  _tft.fillTriangle(x + 31 * s, y + (12 - lift) * s, x + 42 * s,
+                    y + (16 - lift) * s, x + 31 * s, y + (18 - lift) * s, back);
+  _tft.drawLine(x + 32 * s, y + (18 - lift) * s, x + 41 * s,
+                y + (17 - lift) * s, C_AMBER);
+  // pectoral fin with amber ray
+  _tft.fillTriangle(x + 20 * s, y + (18 - lift) * s, x + 12 * s,
+                    y + 26 * s, x + 23 * s, y + (20 - lift) * s, fin);
+  _tft.drawLine(x + 19 * s, y + (19 - lift) * s, x + 14 * s, y + 24 * s,
+                C_AMBER);
+  // eye: pearl ring, dark pupil, glint; closed line while chirping
+  const int ex = x + 32 * s, ey = y + (11 - lift) * s;
+  if (chirp) {
+    _tft.drawFastHLine(ex - (s + 1), ey, 2 * s + 2, C_BG);
   } else {
-    _tft.fillCircle(cx + 4 * s, cy - 1 * s, max(1, s), C_TEXT);
-    _tft.fillCircle(cx + 5 * s, cy - 1 * s, max(1, s - 1), C_BG);
+    _tft.fillCircle(ex, ey, s + 1, belly);
+    _tft.fillCircle(ex, ey, s, C_BG);
+    _tft.drawPixel(ex - s, ey - s, C_TEXT);
   }
-  // sonar arc + bubble
-  int bx = cx + 17 * s, by = cy - s;
-  _tft.drawCircle(bx, by, 2 * s, C_CYAN);
-  _tft.drawPixel(bx + 3 * s, by - 2 * s, C_AMBER);
+  // sonar chirp chevrons off the melon
+  for (int k = 0; k < 2; k++) {
+    int u0 = 35 + k * 3, v0 = 5 + k - lift;
+    uint16_t cc = k ? C_AMBER : C_CYAN;
+    _tft.drawLine(x + u0 * s, y + v0 * s, x + (u0 + 3) * s, y + (v0 + 3) * s,
+                  cc);
+    _tft.drawLine(x + (u0 + 3) * s, y + (v0 + 3) * s, x + u0 * s,
+                  y + (v0 + 6) * s, cc);
+  }
+  // blowhole splash droplets while chirping
+  if (chirp) {
+    _tft.fillCircle(x + 26 * s, y + (5 - lift) * s, s, belly);
+    _tft.fillCircle(x + 31 * s, y + (4 - lift) * s, s, C_CYAN);
+    _tft.drawPixel(x + 23 * s, y + (6 - lift) * s, C_CYAN);
+    _tft.drawPixel(x + 34 * s, y + (6 - lift) * s, belly);
+  }
+  // wake dash kicked up on the beat
+  if (phase & 1)
+    _tft.drawFastHLine(x + 4 * s, y + 25 * s, 5 * s, C_CYAN);
 }
 
 void UI::drawShark(int x, int y, int s, int phase) {
-  // Original apex-shark sprite (30x20 at s=1): steel body, tooth-white belly,
-  // amber/red eye, blood-red bite. phase bit0 = tail frame, bit1 = jaw chomp.
-  int cx = x + 12 * s;
-  int cy = y + 9 * s;
-  uint16_t body = C_SEA;
-  uint16_t belly = C_FOAM;
-  uint16_t ink = C_BG;
-  bool open = (phase & 2) != 0;
-  int td = (phase & 1) ? s : -s;
-
+  // Apex shark on a 52x28 unit box (s=2 -> 104x56): crescent tail, second
+  // dorsal + tall main fin, steel body, foam belly, gill slits, red eye and
+  // fanged jaws. Ink stays inside u 1..50, v 1..26. phase bit0 = tail-beat +
+  // bubble rise, bit1 = jaws open on a red throat. Ripple dashes under the
+  // belly sell the swim. Four frames: 0 cruise, 1 beat, 2 chomp, 3 beat+chomp.
+  const uint16_t body = C_SEA, belly = C_FOAM, ink = C_BG;
+  const bool open = (phase & 2) != 0;
+  const int tb = (phase & 1) ? 1 : -2;     // tail tip offset, units
+  const int bob = (phase & 1) ? 0 : 1;     // bubble rise, units
   // tail crescent
-  _tft.fillTriangle(x + 3 * s, cy, x - 2 * s, cy - 5 * s + td, x + 1 * s, cy,
-                    body);
-  _tft.fillTriangle(x + 3 * s, cy + s, x - 2 * s, cy + 5 * s + td, x + 1 * s,
-                    cy + s, body);
-  // dorsal fin
-  _tft.fillTriangle(cx - 2 * s, cy - 4 * s, cx - 1 * s, cy - 10 * s,
-                    cx - 7 * s, cy - 4 * s, body);
-  // body + belly
-  _tft.fillEllipse(cx, cy, 10 * s, 4 * s, body);
-  _tft.fillEllipse(cx + s, cy + 2 * s, 7 * s, 2 * s, belly);
+  _tft.fillTriangle(x + 11 * s, y + 15 * s, x + 1 * s, y + (4 + tb) * s,
+                    x + 6 * s, y + 12 * s, body);
+  _tft.fillTriangle(x + 11 * s, y + 16 * s, x + 2 * s, y + (23 + tb) * s,
+                    x + 7 * s, y + 16 * s, body);
+  // second dorsal + tall main dorsal fin
+  _tft.fillTriangle(x + 16 * s, y + 12 * s, x + 12 * s, y + 7 * s,
+                    x + 11 * s, y + 12 * s, body);
+  _tft.fillTriangle(x + 26 * s, y + 11 * s, x + 19 * s, y + 1 * s,
+                    x + 14 * s, y + 11 * s, body);
+  // body, head, foam belly
+  _tft.fillEllipse(x + 25 * s, y + 15 * s, 16 * s, 6 * s, body);
+  _tft.fillCircle(x + 34 * s, y + 15 * s, 5 * s, body);
+  _tft.fillEllipse(x + 26 * s, y + 18 * s, 13 * s, 3 * s, belly);
   // gill slits
   for (int g = 0; g < 3; g++)
-    _tft.drawFastVLine(cx - 2 * s + g * 2 * s, cy - 2 * s, 4 * s,
-                       skinMix(body, C_BG, 150));
-  // snout + jaw
+    _tft.drawFastVLine(x + (25 + g * 2) * s, y + 11 * s, 5 * s,
+                       themeMix(body, ink, 150));
   if (open) {
-    _tft.fillTriangle(cx + 7 * s, cy - 2 * s, cx + 16 * s, cy - 3 * s,
-                      cx + 8 * s, cy + s, body);
-    _tft.fillTriangle(cx + 7 * s, cy + 2 * s, cx + 15 * s, cy + 4 * s,
-                      cx + 8 * s, cy + s, belly);
-    _tft.fillTriangle(cx + 7 * s, cy - s, cx + 12 * s, cy, cx + 7 * s,
-                      cy + 2 * s, C_BG);
-    for (int t2 = 0; t2 < 4; t2++) {
-      int tx = cx + (8 + t2 * 2) * s;
-      _tft.drawPixel(tx, cy + 1, C_FOAM);
-      _tft.drawPixel(tx, cy + 3 * s - 1, C_FOAM);
+    // throat cavity, raised snout, dropped jaw, red gullet, foam fangs
+    _tft.fillTriangle(x + 34 * s, y + 15 * s, x + 49 * s, y + 17 * s,
+                      x + 34 * s, y + 22 * s, ink);
+    _tft.fillTriangle(x + 34 * s, y + 8 * s, x + 49 * s, y + 15 * s,
+                      x + 34 * s, y + 16 * s, body);
+    _tft.fillTriangle(x + 34 * s, y + 19 * s, x + 45 * s, y + 23 * s,
+                      x + 34 * s, y + 23 * s, belly);
+    _tft.fillTriangle(x + 35 * s, y + 17 * s, x + 39 * s, y + 17 * s,
+                      x + 35 * s, y + 20 * s, C_MARK);
+    for (int t = 0; t < 3; t++) {
+      int tx = 36 + t * 4, ty = 16 - (t == 1 ? 1 : 0);
+      _tft.fillTriangle(x + tx * s, y + ty * s, x + (tx + 2) * s,
+                        y + ty * s, x + (tx + 1) * s, y + (ty + 2) * s, belly);
     }
-    _tft.drawPixel(cx + 12 * s, cy - 2 * s, C_FOAM);
+    _tft.fillTriangle(x + 37 * s, y + 22 * s, x + 39 * s, y + 22 * s,
+                      x + 38 * s, y + 19 * s, belly);
+    _tft.fillTriangle(x + 41 * s, y + 23 * s, x + 43 * s, y + 23 * s,
+                      x + 42 * s, y + 20 * s, belly);
   } else {
-    _tft.fillTriangle(cx + 7 * s, cy - s, cx + 17 * s, cy + s, cx + 7 * s,
-                      cy + 3 * s, body);
-    _tft.drawLine(cx + 8 * s, cy + 2 * s, cx + 15 * s, cy + 2 * s, ink);
+    // closed snout, foam chin and dark jaw crease
+    _tft.fillTriangle(x + 34 * s, y + 9 * s, x + 49 * s, y + 17 * s,
+                      x + 34 * s, y + 20 * s, body);
+    _tft.fillTriangle(x + 34 * s, y + 17 * s, x + 44 * s, y + 19 * s,
+                      x + 34 * s, y + 21 * s, belly);
+    _tft.drawLine(x + 36 * s, y + 19 * s, x + 44 * s, y + 19 * s, ink);
   }
   // pectoral fin
-  _tft.fillTriangle(cx - 1 * s, cy + 3 * s, cx - 4 * s, cy + 8 * s,
-                    cx + 3 * s, cy + 4 * s, body);
-  // eye
-  _tft.fillCircle(cx + 5 * s, cy - 1 * s, max(1, s), C_MARK);
-  _tft.drawPixel(cx + 5 * s, cy - 1 * s, C_FOAM);
+  _tft.fillTriangle(x + 26 * s, y + 19 * s, x + 19 * s, y + 26 * s,
+                    x + 32 * s, y + 21 * s, body);
+  // red eye with foam glint
+  _tft.fillCircle(x + 38 * s, y + 13 * s, s, C_MARK);
+  _tft.drawPixel(x + 38 * s, y + 13 * s, belly);
+  // bubbles trailing behind the gills
+  _tft.drawCircle(x + 6 * s, y + (5 - bob) * s, s, C_CYAN);
+  _tft.drawCircle(x + 2 * s, y + (11 - bob) * s, s, C_FOAM);
+  _tft.fillCircle(x + 10 * s, y + (3 + bob) * s, s, C_CYAN);
+  // water ripples under the belly, alternating with the tail beat
+  int rp = (phase & 1) ? 0 : 3;
+  _tft.drawFastHLine(x + (8 + rp) * s, y + 26 * s, 6 * s, C_CYAN);
+  _tft.drawFastHLine(x + (34 - rp) * s, y + 26 * s, 5 * s, C_CYAN);
 }
 
 void UI::drawBrand(int x, int y, bool big) {
@@ -846,6 +831,20 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
   _touch.clearLatch();
 
   for (;;) {
+    // Service the idle screensaver while this wait blocks. A wake tap is
+    // swallowed there; return false with screensaverJustWoke() left for the
+    // caller to repaint (the wake tap never becomes a button press).
+    bool ss = screensaverActive();
+    if (screensaverTick()) {
+      delay(8);
+      continue;
+    }
+    if (ss) {
+      waitRelease(1500);
+      _touch.clearLatch();
+      return false;
+    }
+
     if (allowBoot && digitalRead(0) == LOW) {
       delay(25);
       if (digitalRead(0) == LOW) {
@@ -926,13 +925,12 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
   int W = _tft.width();
   int H = _tft.height();
   if (maxLen < 2) return false;
-  if (maxLen > 33) maxLen = 33;
+  if (maxLen > 64) maxLen = 64;
 
-  char buf[33] = "";
+  char buf[64] = "";
   // 0 = lowercase, 1 = uppercase, 2 = symbols. One grid, three layers, so
   // every printable ASCII password character is reachable on the device.
   uint8_t layer = 0;
-
   static const char *rows[4] = {
       "1234567890",
       "qwertyuiop",
@@ -946,98 +944,110 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
       "`~        "
   };
 
-  const int keyH = 27;
-  const int gap = 2;
-  const int x0 = 6;
-  const int keyW = (W - 2 * x0 - 9 * gap) / 10;
-  const int y0 = 72;
-  const int bottomY = 190;
-  const int spX = 72;
-  const int spW = W - spX - 94;
-  const int delX = W - 94;
-  const int okX = W - 46;
+  // Rhythm: outer margin 6/8, inner padding 10/14, action row 26/32. The key
+  // grid stretches vertically so 480x320 has no dead band above the footer.
+  const bool tall = H >= 300;
+  const int m = uiMargin(W);
+  const int pad = uiPad(W);
+  const int gap = tall ? 4 : 2;
+  const int fieldY = HEADER_H + 6;
+  const int fieldH = tall ? 32 : 28;
+  const int y0 = fieldY + fieldH + 6;
+  const int btnH = uiRow(W);
+  const int btnY = H - FOOTER_H - m - btnH;
+  const int keyH = (btnY - 6 - y0 - 3 * gap) / 4;
+  const int keyW = (W - 2 * m - 9 * gap) / 10;
+  const int x0 = (W - (10 * keyW + 9 * gap)) / 2;
+  const int bgap = tall ? 6 : 4;
+  const int lw = tall ? 84 : 58, dw = tall ? 64 : 42, ow = tall ? 72 : 48;
+  const int layX = m;
+  const int okX = W - m - ow;
+  const int delX = okX - bgap - dw;
+  const int spX = layX + lw + bgap;
+  const int spW = delX - bgap - spX;
+
+  auto capText = [&](int x, int y, int w, int h, const char *s, uint16_t fg,
+                     uint16_t bg, uint8_t want) {
+    uint8_t sz = want;
+    while (sz > 1 && (int)strlen(s) * 6 * sz > w - 6) sz--;
+    _tft.setTextDatum(MC_DATUM);
+    _tft.setTextColor(fg, bg);
+    _tft.drawString(s, x + w / 2, y + h / 2, sz);
+  };
 
   auto draw = [&]() {
     paintBackground();
     header(title, true);
 
-    _tft.fillRoundRect(8, 38, W - 16, 26, 6, C_PANEL);
-    _tft.drawRoundRect(8, 38, W - 16, 26, 6, C_GREEN);
-    _tft.drawFastHLine(14, 40, W - 28, shade(C_PANEL, 22));
+    // Readout: soft inset field, padded text, tail-scrolling buffer, counter.
+    const uint16_t ffill = C_PANEL;
+    skinField(_tft, m, fieldY, W - 2 * m, fieldH, 7, ffill, C_GREEN);
     _tft.setTextDatum(TL_DATUM);
-    _tft.setTextColor(C_TEXT, C_PANEL);
-    // Keep the tail of the buffer visible: the field is 302 px wide and the
-    // counter owns the right edge. Scroll one codepoint at a time so a long
-    // SSID never paints over the counter or runs off the panel.
-    const int maxTextW = W - 12 - 12 - 46;
+    _tft.setTextColor(C_TEXT, ffill);
+    const int tx = m + pad;
+    const int maxTextW = W - 2 * m - 2 * pad - 46;
     size_t blen = strlen(buf);
     size_t start = 0;
     while (start < blen && (int)((blen - start) * 12) > maxTextW) {
       start++;
       while (start < blen && ((uint8_t)buf[start] & 0xC0) == 0x80) start++;
     }
-    _tft.drawString(buf + start, 12, 44, 2);
-
-    int cx = 12 + (int)((blen - start) * 12);
-    int cxMax = W - 56;
+    _tft.drawString(buf + start, tx, fieldY + (fieldH - 16) / 2, 2);
+    int cx = tx + (int)((blen - start) * 12);
+    int cxMax = W - m - pad - 40;
     if (cx > cxMax) cx = cxMax;
-    if (cx < W - 30) _tft.drawFastHLine(cx, 58, 8, C_AMBER);
-
+    if (cx < W - m - pad - 34)
+      _tft.drawFastHLine(cx, fieldY + fieldH - 7, 8, C_AMBER);
     char cnt[12];
     snprintf(cnt, sizeof(cnt), "%u/%u", (unsigned)strlen(buf),
              (unsigned)(maxLen - 1));
     _tft.setTextDatum(TR_DATUM);
-    _tft.setTextColor(C_MUTED, C_PANEL);
-    _tft.drawString(cnt, W - 12, 54, 1);
+    _tft.setTextColor(C_MUTED, ffill);
+    _tft.drawString(cnt, W - m - pad, fieldY + (fieldH - 7) / 2, 1);
 
+    // Keys: each key is a soft themed card; gaps show the painted backdrop
+    // so every skin pattern stays visible behind the keyboard.
+    const uint8_t ksz = (keyW >= 24) ? 2 : 1;
     for (int r = 0; r < 4; r++) {
       for (int c = 0; c < 10; c++) {
         int x = x0 + c * (keyW + gap);
         int y = y0 + r * (keyH + gap);
-        _tft.fillRoundRect(x + 1, y + 1, keyW, keyH - 1, 4, shade(C_PANEL, -30));
-        _tft.fillRoundRect(x, y, keyW, keyH, 4, C_PANEL);
-        _tft.drawRoundRect(x, y, keyW, keyH, 4, C_GREEN_DIM);
-        _tft.drawFastHLine(x + 4, y + 2, keyW - 8, shade(C_PANEL, 28));
+        skinCard(_tft, x, y, keyW, keyH, 5, C_PANEL, C_GREEN_DIM);
         char label[2] = {layer == 2 ? symRows[r][c] : rows[r][c], 0};
         if (layer == 1) label[0] = (char)toupper((unsigned char)label[0]);
-        _tft.setTextDatum(MC_DATUM);
-        _tft.setTextColor(C_TEXT, C_PANEL);
-        if (label[0] != ' ') _tft.drawString(label, x + keyW / 2, y + keyH / 2, 2);
+        if (label[0] != ' ')
+          capText(x, y, keyW, keyH, label, C_TEXT, C_PANEL, ksz);
       }
     }
 
-    _tft.fillRoundRect(6, bottomY, 62, 30, 6, layer ? C_GREEN : C_PANEL2);
-    _tft.drawRoundRect(6, bottomY, 62, 30, 6, layer ? shade(C_GREEN, 46) : C_GREEN_DIM);
-    _tft.setTextDatum(MC_DATUM);
-    _tft.setTextColor(layer ? C_BG : C_TEXT, layer ? C_GREEN : C_PANEL2);
-    _tft.drawString(layer == 0 ? "abc" : (layer == 1 ? "ABC" : "#+="), 37,
-                    bottomY + 15, 1);
-
-    _tft.fillRoundRect(spX, bottomY, spW, 30, 6, C_PANEL);
-    _tft.drawRoundRect(spX, bottomY, spW, 30, 6, C_GREEN_DIM);
-    _tft.setTextColor(C_TEXT, C_PANEL);
-    _tft.drawString("SPACE", spX + spW / 2, bottomY + 15, 1);
-
-    _tft.fillRoundRect(delX, bottomY, 42, 30, 6, C_PANEL);
-    _tft.drawRoundRect(delX, bottomY, 42, 30, 6, C_AMBER);
-    _tft.setTextColor(C_TEXT, C_PANEL);
-    _tft.drawString("DEL", delX + 21, bottomY + 15, 1);
-
-    _tft.fillRoundRect(okX, bottomY, 42, 30, 6, C_GREEN);
-    _tft.drawRoundRect(okX, bottomY, 42, 30, 6, shade(C_GREEN, 50));
-    _tft.drawFastHLine(okX + 6, bottomY + 2, 30, shade(C_GREEN, 46));
-    _tft.setTextColor(C_BG, C_GREEN);
-    _tft.drawString("OK", okX + 21, bottomY + 15, 2);
+    // Action row: layer toggle, space bar, delete, OK.
+    const uint16_t layFill = layer ? C_GREEN : C_PANEL2;
+    skinCard(_tft, layX, btnY, lw, btnH, 8, layFill,
+             layer ? C_GREEN : C_GREEN_DIM);
+    capText(layX, btnY, lw, btnH,
+            layer == 0 ? "abc" : (layer == 1 ? "ABC" : "#+="),
+            layer ? skinOn(C_GREEN) : C_TEXT, layFill, 2);
+    skinCard(_tft, spX, btnY, spW, btnH, 8, C_PANEL, C_GREEN_DIM);
+    capText(spX, btnY, spW, btnH, "SPACE", C_TEXT, C_PANEL, 2);
+    skinCard(_tft, delX, btnY, dw, btnH, 8, C_PANEL, C_AMBER);
+    capText(delX, btnY, dw, btnH, "DEL", C_TEXT, C_PANEL, 2);
+    skinCard(_tft, okX, btnY, ow, btnH, 8, C_GREEN, C_GREEN);
+    capText(okX, btnY, ow, btnH, "OK", skinOn(C_GREEN), C_GREEN, 2);
   };
 
   for (;;) {
+    // Let an active screensaver wake first; this loop repaints the keyboard.
+    while (screensaverTick()) delay(8);
+    (void)screensaverJustWoke();
     draw();
     int x, y;
-    if (!waitTap(x, y, true)) return false;
-    if (x < 48 && y < HEADER_H) return false;
+    if (!waitTap(x, y, true)) {
+      if (screensaverJustWoke()) continue;  // woke: repaint, keep buffer
+      return false;
+    }
 
-    if (y >= bottomY && y < bottomY + 30) {
-      if (x >= 6 && x < 68) {
+    if (y >= btnY && y < btnY + btnH) {
+      if (x >= layX && x < layX + lw) {
         layer = (layer + 1) % 3;
         continue;
       }
@@ -1049,12 +1059,12 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
         }
         continue;
       }
-      if (x >= delX && x < delX + 42) {
+      if (x >= delX && x < delX + dw) {
         size_t n = strlen(buf);
         if (n > 0) buf[n - 1] = 0;
         continue;
       }
-      if (x >= okX && x < okX + 42) {
+      if (x >= okX && x < okX + ow) {
         strncpy(out, buf, maxLen - 1);
         out[maxLen - 1] = 0;
         return true;
@@ -1062,7 +1072,7 @@ bool UI::textInput(const char *title, char *out, size_t maxLen) {
       continue;
     }
 
-    if (y >= y0 && y < y0 + 4 * (keyH + gap)) {
+    if (y >= y0 && y < y0 + 4 * keyH + 3 * gap) {
       int r = (y - y0) / (keyH + gap);
       int c = (x - x0) / (keyW + gap);
       if (r >= 0 && r < 4 && c >= 0 && c < 10) {
@@ -1230,14 +1240,7 @@ void UI::drawChevron(int x, int y, uint16_t color) {
   }
 }
 
-uint16_t UI::shade(uint16_t c, int d) {
-  int r = (c >> 11) & 0x1F, g = (c >> 5) & 0x3F, b = c & 0x1F;
-  int rr = r * 255 / 31 + d, gg = g * 255 / 63 + d, bb = b * 255 / 31 + d;
-  if (rr < 0) rr = 0; if (rr > 255) rr = 255;
-  if (gg < 0) gg = 0; if (gg > 255) gg = 255;
-  if (bb < 0) bb = 0; if (bb > 255) bb = 255;
-  return _tft.color565(rr, gg, bb);
-}
+uint16_t UI::shade(uint16_t c, int d) { return skinShade(c, d); }
 
 void UI::glassPanel(int x, int y, int w, int h, int r, uint16_t base) {
   uint8_t sh = themeShape();
@@ -1263,9 +1266,10 @@ void UI::glassPanel(int x, int y, int w, int h, int r, uint16_t base) {
     _tft.drawFastHLine(x + 1, y + 2, w - 2, shade(base, 12));
     _tft.drawFastHLine(x + 1, y + h - 2, w - 2, shade(base, -46));
   }
-  skinBorder(_tft, x, y, w, h, r, skinMix(base, C_GREEN_DIM, 220), C_GREEN);
+  skinBorder(_tft, x, y, w, h, r, themeMix(base, themeFrame(), 160),
+             themeAccent2());
   _tft.fillRect(x + (sh == THEME_SHAPE_CHAMFER ? cut + 2 : 3), y + 2, 2, 2,
-                shade(base, 90));
+                themeMix(shade(base, 90), themeGlow(), 70));
 }
 
 void UI::waitRelease(uint32_t maxMs) {
@@ -1289,7 +1293,7 @@ void UI::drawTile(int x, int y, int w, int h, int index,
   uint8_t tile = themeTile();
   glassPanel(x, y, w, h, 10, C_PANEL);
   if (tile != 2)
-    skinStroke(_tft, x + 2, y + 2, w - 4, h - 4, 6, skinMix(C_PANEL, C_GREEN_DIM, 110));
+    skinStroke(_tft, x + 2, y + 2, w - 4, h - 4, 6, themeMix(C_PANEL, C_GREEN_DIM, 110));
 
   // left accent notch / fin wedge
   if (tile == 1) {
@@ -1337,8 +1341,8 @@ void UI::drawTile(int x, int y, int w, int h, int index,
   int lw = w - 24;
   while (lsz > 1 && (int)strlen(label) * 6 * lsz > lw) lsz--;
   textFit(label, fitLabel, sizeof(fitLabel), lw, lsz);
-  int ly = y + 32 + (h - 53 - 8 * (int)lsz) / 2;
-  if (ly < y + 32) ly = y + 32;
+  int ly = y + 30 + (h - 53 - 8 * (int)lsz) / 2;
+  if (ly < y + 30) ly = y + 30;
   termText(fitLabel, x + 12, ly, lsz, C_TEXT, C_PANEL, TL_DATUM);
 
   // divider with accent ticks (wave / tooth variants per skin)
@@ -1384,27 +1388,28 @@ int UI::home(const char *title, const char *const *labels,
   if (count > 4) count = 4;
 
   // Hero band: lens mark + wordmark/tagline left, animated globe or mascot
-  // in the gap, mode pill + version right. Same layout on 320x240 and
-  // 480x320; the band only grows a little on the taller panel.
+  // in the gap, mode pill + version right. Margins, padding and gaps follow
+  // the layout rhythm and the active skin's spacing metadata.
   const bool flip = themeLayout() == 1;
-  const bool peng = themePenguin();
   const bool big = H >= 300;
+  const int msc = big ? 2 : 1;  // mascots double to 88x56 / 104x56 on 480x320
+  const int m = uiMargin(W);
+  const int pad = uiPad(W);
+  const int gap = uiGap(W);
   const int heroH = big ? 66 : 52;
-  const int heroX = 4, heroY = 3;
-  const int heroW = W - 8, heroBH = heroH - 8;
+  const int heroX = m, heroY = 4;
+  const int heroW = W - 2 * m, heroBH = heroH - 8;
   const int panelCY = heroY + heroBH / 2;
-  const int m = 8;
-  const int gap = 8;
   const int top = heroH + 6;
-  int tileW = (W - m * 2 - gap) / 2;
-  int tileH = (H - top - FOOTER_H - 6 - gap) / 2;
+  int tileW = (W - 2 * m - gap) / 2;
+  int tileH = (H - top - FOOTER_H - m - gap) / 2;
   const int lTop = heroH + 6;
-  const int lGap = 6;
-  int lH = (H - lTop - FOOTER_H - 6 - (count - 1) * lGap) / count;
+  const int lGap = gap;
+  int lH = (H - lTop - FOOTER_H - m - (count - 1) * lGap) / count;
 
   auto rectOf = [&](int i, int &x, int &y, int &w, int &h) {
     if (flip) {
-      x = 8; y = lTop + i * (lH + lGap); w = W - 16; h = lH;
+      x = m; y = lTop + i * (lH + lGap); w = W - 2 * m; h = lH;
     } else {
       x = m + (i % 2) * (tileW + gap); y = top + (i / 2) * (tileH + gap);
       w = tileW; h = tileH;
@@ -1420,8 +1425,9 @@ int UI::home(const char *title, const char *const *labels,
   const char *word = "CYDRA";
   const char *tag = themeTag();
   const int brandEnd = brandX + (int)strlen(word) * 6 * wordSz;
+  const int rightEdge = heroX + heroW - pad;
   const int pillW = 54, pillH = 16;
-  const int pillX = W - 8 - pillW;
+  const int pillX = rightEdge - pillW;
   const int blockTop = heroY + (heroBH - 28) / 2;
   const int pillY = blockTop;
   const int verY = blockTop + 20;
@@ -1431,11 +1437,12 @@ int UI::home(const char *title, const char *const *labels,
   const int globeX = (midL + midR) / 2;
   const int globeY = panelCY;
   const int walkMin = midL + 2;
-  const int walkMax = midR - 20;
-  const int pengY = panelCY - 11;
+  int walkMax = midR - 16 * msc - 4;
+  if (walkMax - walkMin < 20) walkMax = walkMin + 20;
+  const int pengY = panelCY - 11 * msc;
   const int ruleY = heroH - 2;
   const int pulseW = big ? 26 : 18;
-  const int pulseMax = W - 28 - pulseW;
+  const int pulseMax = W - m - pulseW;
 
   auto capSub = [&](char *cap, size_t capSize, const char *sub) {
     size_t n = strlen(sub);
@@ -1448,13 +1455,12 @@ int UI::home(const char *title, const char *const *labels,
     int x, y, w, h;
     rectOf(i, x, y, w, h);
     if (flip) {
-      skinFill(_tft, x + 1, y + 2, w, h, 8, shade(C_PANEL, -34));
-      skinFill(_tft, x, y, w, h, 8, C_PANEL);
-      _tft.fillRect(x, y + 5, 4, h - 10, C_GREEN);
-      skinBorder(_tft, x, y, w, h, 8, C_GREEN_DIM, C_AMBER);
+      skinCard(_tft, x, y, w, h, 10, C_PANEL, C_GREEN_DIM, true, C_AMBER);
+      _tft.fillRect(x + 2, y + 6, 4, h - 12, C_GREEN);
       char num[4];
       snprintf(num, sizeof(num), "%02d", i + 1);
-      int ty = y + (h - 27) / 2;
+      int ty = y + (h - 26) / 2;
+      if (ty < y + 2) ty = y + 2;
       termText(num, x + 14, ty + 1, 2, C_GREEN, C_PANEL, TL_DATUM);
       char fitL[32];
       textFit(labels[i], fitL, sizeof(fitL), w - 96, 2);
@@ -1472,8 +1478,7 @@ int UI::home(const char *title, const char *const *labels,
   };
 
   // CYDRA lens mark: concentric rings, an amber iris of six blades and a
-  // specular glint. Painted once per home repaint, so the animation loop
-  // never touches it.
+  // specular glint. Also used as the live hero spinner on aperture skins.
   auto drawLens = [&](int cx, int cy, int r, float spin) {
     _tft.fillCircle(cx, cy, r, C_PANEL2);
     _tft.drawCircle(cx, cy, r, C_GREEN);
@@ -1491,12 +1496,14 @@ int UI::home(const char *title, const char *const *labels,
     _tft.drawPixel(cx - r / 3, cy - r / 3, C_TEXT);
   };
 
+  // Hero painter: lens mark beside the wordmark and
+  // tagline. Pill and version share the right inset. Painted once per home
+  // repaint; the animation loop only touches the globe/mascot and pulse.
   auto drawHero = [&]() {
-    skinFill(_tft, heroX + 2, heroY + 3, heroW, heroBH, 8, shade(C_PANEL, -34));
-    skinFill(_tft, heroX, heroY, heroW, heroBH, 8, C_PANEL);
-    skinBorder(_tft, heroX, heroY, heroW, heroBH, 8, shade(C_PANEL, 55), C_AMBER);
+    skinCard(_tft, heroX, heroY, heroW, heroBH, 10, C_PANEL, themeFrame(),
+             true, C_AMBER);
     uint8_t hdr = themeHeader();
-    if (hdr == 2) {  // sonar arcs on the left inner edge
+    if (hdr == 2) {
       for (int k = 0; k < 2; k++) {
         int rr = 8 + k * 4;
         for (int a = -70; a <= 70; a += 14) {
@@ -1509,23 +1516,21 @@ int UI::home(const char *title, const char *const *labels,
           _tft.drawLine(x1, y1, x2, y2, k ? C_GREEN_DIM : C_SEA);
         }
       }
-    } else if (hdr == 3) {  // fin brackets + red bite corner marks
+    } else if (hdr == 3) {
       _tft.drawFastHLine(heroX + 3, heroY + 3, 10, C_GREEN_DIM);
       _tft.drawFastVLine(heroX + 3, heroY + 3, 8, C_GREEN_DIM);
       _tft.drawFastHLine(heroX + heroW - 13, heroY + heroBH - 4, 10, C_GREEN_DIM);
       _tft.drawFastVLine(heroX + heroW - 4, heroY + heroBH - 11, 8, C_GREEN_DIM);
       _tft.drawFastHLine(heroX + heroW - 13, heroY + 3, 10, C_MARK);
       _tft.drawFastHLine(heroX + 3, heroY + heroBH - 4, 10, C_MARK);
-    } else {
-      if (themeShape() == THEME_SHAPE_ROUNDED || themeShape() == THEME_SHAPE_PILL)
-        _tft.drawFastHLine(heroX + 8, heroY + 1, heroW - 16, shade(C_PANEL, 28));
-      // viewfinder corner ticks on the open left edge
+    }
+
+    if (hdr != 2 && hdr != 3) {  // viewfinder corner ticks on the open edge
       _tft.drawFastHLine(heroX + 4, heroY + 4, 8, C_AMBER);
       _tft.drawFastVLine(heroX + 4, heroY + 4, 8, C_AMBER);
       _tft.drawFastHLine(heroX + 4, heroY + heroBH - 5, 8, C_AMBER);
       _tft.drawFastVLine(heroX + 4, heroY + heroBH - 12, 8, C_AMBER);
     }
-
     drawLens(markCX, panelCY, markR, 0.35f);
 
     int wordH = 8 * (int)wordSz;
@@ -1535,16 +1540,16 @@ int UI::home(const char *title, const char *const *labels,
     termText(word, brandX, wy, wordSz, C_GREEN, C_PANEL, TL_DATUM);
     termText(tag, brandX + 1, wy + wordH + gapY, tagSz, C_AMBER, C_PANEL, TL_DATUM);
 
-    // Mode pill + firmware version, right-aligned inside the hero panel.
+    // Mode pill + firmware version, right-aligned inside the hero padding.
     bool apOn = (WiFi.getMode() & WIFI_AP) != 0;
     bool staOn = WiFi.status() == WL_CONNECTED;
     const char *mode = apOn ? "AP ON" : (staOn ? "STA" : "LOCAL");
     uint16_t pbg = apOn ? C_AMBER : (staOn ? C_GREEN : C_PANEL2);
-    uint16_t pfg = (apOn || staOn) ? C_BG : C_MUTED;
+    uint16_t pfg = (apOn || staOn) ? skinOn(pbg) : C_MUTED;
     pill(pillX, pillY, pillW, pillH, mode, pfg, pbg);
     _tft.setTextDatum(TR_DATUM);
     _tft.setTextColor(C_MUTED, C_PANEL);
-    _tft.drawString("v" CYDRA_VERSION, W - 10, verY, 1);
+    _tft.drawString("v" CYDRA_VERSION, rightEdge, verY, 1);
     _tft.setTextDatum(TL_DATUM);
 
     // Accent rules under the panel; the pulse dash rides the green rule.
@@ -1562,10 +1567,11 @@ int UI::home(const char *title, const char *const *labels,
       _tft.drawFastHLine(0, heroH - 3, W, C_PANEL2);
       _tft.drawFastHLine(0, heroH - 2, W, C_GREEN);
     }
-    _tft.drawFastHLine(8, ruleY, pulseW, C_AMBER);
+    _tft.drawFastHLine(m, ruleY, pulseW, C_AMBER);
   };
 
   for (;;) {
+    while (screensaverTick()) delay(8);  // let screensaver wake before repaint
     paintBackground();
     _backShown = false;
     drawHero();
@@ -1579,20 +1585,34 @@ int UI::home(const char *title, const char *const *labels,
     float ang = 0.0f;
     uint32_t spin = 0;
     uint32_t mascTick = 0;
-    int pulseX = 8;
+    int pulseX = m;
     int tick = 0;
     uint8_t ms = themeMascot();
     bool swimmer = ms == THEME_MASCOT_DOLPHIN || ms == THEME_MASCOT_SHARK;
-    bool peng = ms == THEME_MASCOT_PENGUIN;
+    bool penguin = ms == THEME_MASCOT_PENGUIN;
     bool apertureAnim = ms == THEME_MASCOT_APERTURE;
+    const int boxW = (ms == THEME_MASCOT_SHARK) ? 52 : 44;
+    const int swimY = panelCY - 14 * msc;
+    int swimMax = midR - boxW * msc - 2;
+    if (swimMax < walkMin) swimMax = walkMin;
     static int pengX = 0;
     static int swimX = 0;
     if (pengX < walkMin || pengX > walkMax) pengX = walkMin;
-    int swimMax = walkMax - 14;
-    if (swimMax < walkMin) swimMax = walkMin;
     if (swimX < walkMin || swimX > swimMax) swimX = walkMin;
     bool got = false;
+    bool woke = false;
     for (;;) {
+      bool ss = screensaverActive();
+      if (screensaverTick()) {
+        delay(8);
+        continue;
+      }
+      if (ss) {
+        woke = true;
+        waitRelease(1500);
+        _touch.clearLatch();
+        break;
+      }
       if (digitalRead(0) == LOW) {
         delay(25);
         if (digitalRead(0) == LOW) {
@@ -1608,7 +1628,7 @@ int UI::home(const char *title, const char *const *labels,
         spin = millis();
         _tft.drawFastHLine(pulseX, ruleY, pulseW, C_GREEN);
         pulseX += 6;
-        if (pulseX > pulseMax) pulseX = 8;
+        if (pulseX > pulseMax) pulseX = m;
         _tft.drawFastHLine(pulseX, ruleY, pulseW, C_AMBER);
         tick++;
       }
@@ -1616,17 +1636,20 @@ int UI::home(const char *title, const char *const *labels,
       if (step < 90) step = 90;
       if (millis() - mascTick > step) {
         mascTick = millis();
-        if (peng) {
-          _tft.fillRect(pengX - 4, pengY - 3, 24, 29, C_PANEL);
-          drawPenguin(pengX, pengY, 1);
+        if (penguin) {
+          _tft.fillRect(pengX - 3, pengY - 3, 16 * msc + 8, 22 * msc + 7,
+                        C_PANEL);
+          drawPenguin(pengX, pengY - (tick & 1) * msc, msc);
           pengX += 4;
           if (pengX > walkMax) pengX = walkMin;
         } else if (swimmer) {
-          _tft.fillRect(swimX - 5, globeY - 14, 44, 28, C_PANEL);
+          // Erase only the sprite box interior so the hero gloss and lip
+          // lines stay untouched; four phase frames, none wasted.
+          _tft.fillRect(swimX, swimY + 1, boxW * msc, 28 * msc - 2, C_PANEL);
           if (ms == THEME_MASCOT_DOLPHIN)
-            drawDolphin(swimX, globeY - 10 + (tick & 1), 1, tick % 6);
+            drawDolphin(swimX, swimY, msc, tick & 3);
           else
-            drawShark(swimX, globeY - 8, 1, tick % 8);
+            drawShark(swimX, swimY, msc, tick & 3);
           swimX += 3;
           if (swimX > swimMax) swimX = walkMin;
         } else if (apertureAnim) {
@@ -1643,6 +1666,7 @@ int UI::home(const char *title, const char *const *labels,
       }
       delay(8);
     }
+    if (woke) continue;  // screensaver woke: repaint the home screen
     if (!got) return -1;
 
     int hit = -1;
@@ -1656,17 +1680,17 @@ int UI::home(const char *title, const char *const *labels,
       int tx, ty, tw, th;
       rectOf(hit, tx, ty, tw, th);
       if (flip) {
-        skinStroke(_tft, tx, ty, tw, th, 8, C_AMBER);
-        skinStroke(_tft, tx + 1, ty + 1, tw - 2, th - 2, 7, C_AMBER);
-        _tft.fillRect(tx, ty + 5, 4, th - 10, C_AMBER);
+        skinStroke(_tft, tx, ty, tw, th, 10, C_AMBER);
+        skinStroke(_tft, tx + 1, ty + 1, tw - 2, th - 2, 9, C_AMBER);
+        _tft.fillRect(tx + 2, ty + 6, 4, th - 12, C_AMBER);
       } else {
         skinStroke(_tft, tx, ty, tw, th, 10, C_AMBER);
         skinStroke(_tft, tx + 2, ty + 2, tw - 4, th - 4, 8, C_AMBER);
-        skinFill(_tft, tx + 12, ty + 6, 26, 13, 3, C_AMBER);
+        skinFill(_tft, tx + 12, ty + 6, 26, 13, 5, C_AMBER);
         char idx[4];
         snprintf(idx, sizeof(idx), "%02d", hit + 1);
-        termText(idx, tx + 25, ty + 9, 1, C_BG, C_AMBER, TC_DATUM);
-        skinFill(_tft, tx + 6, ty + 9, 4, 18, 2, C_AMBER);
+        termText(idx, tx + 25, ty + 9, 1, skinOn(C_AMBER), C_AMBER, TC_DATUM);
+        skinFill(_tft, tx + 6, ty + 9, 4, 18, 3, C_AMBER);
         _tft.drawCircle(tx + tw - 22, ty + 17, 14, C_AMBER);
       }
     }
@@ -1682,60 +1706,71 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
   int W = _tft.width();
   int H = _tft.height();
   const bool flip = themeLayout() == 1;
-  int visible = (H - MENU_TOP - FOOTER_H) / MENU_ROW_H;
+  const int m = uiMargin(W);
+  const int pad = uiPad(W);
+  const int rowMin = uiRow(W);
+  // Rows keep finger height; pitch stretches on the taller 480x320 panel and
+  // leaves margin + footer clearance at the bottom on both sizes.
+  const int pitch = (H >= 300) ? 51 : 44;
+  int visible = (H - MENU_TOP - FOOTER_H - m) / pitch;
   if (visible < 1) visible = 1;
   int first = 0;
   const int GUT = UI_GUTTER;
-  const int rx = 4;
+  const int rx = m;
   const int rw = W - rx - GUT;   // rows end where the gutter band begins
-  const int bh = MENU_ROW_H - 6;
+  int bh = pitch - 5;
+  if (bh < rowMin) bh = rowMin;
 
   auto drawRow = [&](int i, bool hot) {
-    int y = MENU_TOP + i * MENU_ROW_H + 2;
+    int y = MENU_TOP + i * pitch + 2;
     int idx = first + i + 1;
     char num[4];
     snprintf(num, sizeof(num), "%02d", idx);
+    const uint16_t rfill = hot ? C_SEL : C_PANEL;
     if (flip) {
-      skinFill(_tft, rx, y, rw, bh, 3, hot ? C_SEL : C_PANEL);
-      skinStroke(_tft, rx, y, rw, bh, 3, hot ? C_AMBER : C_GREEN_DIM);
-      _tft.fillRect(rx, y, 4, bh, hot ? C_AMBER : C_GREEN);
+      skinCard(_tft, rx, y, rw, bh, 10, rfill, hot ? C_AMBER : C_GREEN_DIM,
+               true, C_AMBER);
+      _tft.fillRect(rx + 2, y + 6, 4, bh - 12, hot ? C_AMBER : C_GREEN);
       int iw = rw - 92;
       uint8_t isz = 3;
       if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
-      char fitItem[48];
+      char fitItem[64];
       textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
-      termText(fitItem, rx + 16,
-               isz == 3 ? y + 6 : (isz == 2 ? y + 10 : y + 14), isz,
-               hot ? C_AMBER : C_TEXT, C_PANEL, TL_DATUM);
-      termText(num, rx + rw - 46, y + 11, 2, hot ? C_AMBER : C_GREEN_DIM,
-               C_PANEL, TR_DATUM);
+      termText(fitItem, rx + 16, y + (bh - 7 * (int)isz) / 2, isz,
+               hot ? C_AMBER : C_TEXT, rfill, TL_DATUM);
+      termText(num, rx + rw - 46, y + (bh - 14) / 2, 2,
+               hot ? C_AMBER : C_GREEN_DIM, rfill, TR_DATUM);
       drawChevron(rx + rw - 24, y + bh / 2 - 6, hot ? C_AMBER : C_GREEN);
     } else {
-      glassPanel(rx, y, rw, bh, 8, hot ? C_SEL : C_PANEL);
-      skinStroke(_tft, rx, y, rw, bh, 8, hot ? C_AMBER : C_GREEN_DIM);
-      if (hot) _tft.fillRect(rx + 2, y + 8, 3, bh - 16, C_AMBER);
-      int cx0 = rx + 8, cy0 = y + (bh - 26) / 2;
-      if (themeShape() == THEME_SHAPE_PILL || (themeShape() == THEME_SHAPE_ROUNDED && themeHeader() == 2)) {
-        _tft.fillCircle(cx0 + 15, cy0 + 13, 13, hot ? C_AMBER : C_PANEL2);
+      glassPanel(rx, y, rw, bh, 10, rfill);
+      skinStroke(_tft, rx, y, rw, bh, 10, hot ? C_AMBER : C_GREEN_DIM);
+      if (hot) _tft.fillRect(rx + 4, y + 8, 3, bh - 16, C_AMBER);
+      int cx0 = rx + pad, cy0 = y + (bh - 26) / 2;
+      const uint16_t chipFill = hot ? C_AMBER : C_PANEL2;
+      if (themeShape() == THEME_SHAPE_PILL ||
+          (themeShape() == THEME_SHAPE_ROUNDED && themeHeader() == 2)) {
+        _tft.fillCircle(cx0 + 15, cy0 + 13, 13, chipFill);
         if (!hot) _tft.drawCircle(cx0 + 15, cy0 + 13, 13, C_GREEN_DIM);
       } else {
-        skinFill(_tft, cx0, cy0, 30, 26, 6, hot ? C_AMBER : C_PANEL2);
+        skinFill(_tft, cx0, cy0, 30, 26, 6, chipFill);
         if (!hot) skinStroke(_tft, cx0, cy0, 30, 26, 6, C_GREEN_DIM);
       }
-      termText(num, cx0 + 15, cy0 + 6, 2, hot ? C_BG : C_GREEN,
-               hot ? C_AMBER : C_PANEL2, TC_DATUM);
-      int iw = rw - 48 - 34;
+      termText(num, cx0 + 15, cy0 + 6, 2,
+               hot ? skinOn(C_AMBER) : C_GREEN, chipFill, TC_DATUM);
+      int lx = cx0 + 38;
+      int iw = rx + rw - 28 - lx;
       uint8_t isz = 3;
       if ((int)strlen(items[first + i]) * 18 > iw) isz = 2;
-      char fitItem[48];
+      char fitItem[64];
       textFit(items[first + i], fitItem, sizeof(fitItem), iw, isz);
-      termText(fitItem, rx + 48, isz == 3 ? y + 8 : y + 12, isz,
-               hot ? C_AMBER : C_TEXT, C_PANEL, TL_DATUM);
+      termText(fitItem, lx, y + (bh - 7 * (int)isz) / 2, isz,
+               hot ? C_AMBER : C_TEXT, rfill, TL_DATUM);
       drawChevron(rx + rw - 22, y + bh / 2 - 6, hot ? C_AMBER : C_GREEN);
     }
   };
 
   for (;;) {
+    while (screensaverTick()) delay(8);  // let screensaver wake before repaint
     paintBackground();
     header(title, back);
 
@@ -1745,21 +1780,24 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     // [W - GUT, W), so row taps near the edge never trigger paging.
     int cxg = W - GUT / 2;
     if (count > visible) {
+      int upTip = MENU_TOP + 1, upBase = upTip + 9;
+      int botLim = H - FOOTER_H - m;
+      int dnTip = botLim - 4, dnBase = dnTip - 9;
       int trackX = cxg - 2;
-      int trackY = MENU_TOP + 14;
-      int trackH = visible * MENU_ROW_H - 28;
+      int trackY = upBase + 6;
+      int trackH = (dnBase - 6) - trackY;
+      if (trackH < 20) trackH = 20;
       skinFill(_tft, trackX, trackY, 4, trackH, 2, C_PANEL2);
       int knobH = trackH * visible / count;
       if (knobH < 14) knobH = 14;
+      if (knobH > trackH) knobH = trackH;
       int span = count - visible;
-      int knobY = trackY + (trackH - knobH) * (span > 0 ? first / span : 0);
+      int knobY = span > 0 ? trackY + (trackH - knobH) * first / span : trackY;
       skinFill(_tft, trackX, knobY, 4, knobH, 2, C_AMBER);
       uint16_t upC = first > 0 ? C_AMBER : C_GREEN_DIM;
-      _tft.fillTriangle(cxg - 5, MENU_TOP + 11, cxg + 5, MENU_TOP + 11, cxg,
-                        MENU_TOP + 2, upC);
+      _tft.fillTriangle(cxg - 5, upBase, cxg + 5, upBase, cxg, upTip, upC);
       uint16_t dnC = (first + visible < count) ? C_AMBER : C_GREEN_DIM;
-      _tft.fillTriangle(cxg - 5, H - FOOTER_H - 12, cxg + 5, H - FOOTER_H - 12,
-                        cxg, H - FOOTER_H - 3, dnC);
+      _tft.fillTriangle(cxg - 5, dnBase, cxg + 5, dnBase, cxg, dnTip, dnC);
     }
 
     char foot[64];
@@ -1776,9 +1814,21 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
 
     int x = 0, y = 0;
     bool got = false;
+    bool woke = false;
     uint32_t anim = millis();
     int phase = 0;
     for (;;) {
+      bool ss = screensaverActive();
+      if (screensaverTick()) {
+        delay(8);
+        continue;
+      }
+      if (ss) {
+        woke = true;
+        waitRelease(1500);
+        _touch.clearLatch();
+        break;
+      }
       if (digitalRead(0) == LOW) {
         delay(25);
         if (digitalRead(0) == LOW) {
@@ -1796,14 +1846,24 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       if (headMove && millis() - anim > 170) {
         anim = millis();
         phase ^= 1;
-        _tft.fillRect(W - 58, 1, 54, 29, C_PANEL);
-        if (mms == THEME_MASCOT_PENGUIN) drawPenguin(W - 52, phase ? 4 : 6, 1);
-        else if (mms == THEME_MASCOT_DOLPHIN)
-          drawDolphin(W - 52, phase ? 3 : 4, 1, phase ? 1 : 0);
-        else drawShark(W - 54, phase ? 2 : 1, 1, phase ? 5 : 0);
+        if (mms == THEME_MASCOT_PENGUIN) {
+          _tft.fillRect(W - m - 20, 3, 20, 26, C_PANEL);
+          drawPenguin(W - m - 18, phase ? 4 : 5, 1);
+        } else {
+          int mw = (mms == THEME_MASCOT_SHARK) ? 52 : 44;
+          int mx = W - m - mw;
+          // Sprite ink sits in cols mx+1..mx+mw-2, rows 2..27; erasing only
+          // that box keeps the header gloss and 4 px bottom clearance.
+          _tft.fillRect(mx, 2, mw, 26, C_PANEL);
+          if (mms == THEME_MASCOT_DOLPHIN)
+            drawDolphin(mx, 1, 1, phase ? 1 : 0);
+          else
+            drawShark(mx, 1, 1, phase ? 1 : 0);
+        }
       }
       delay(6);
     }
+    if (woke) continue;  // screensaver woke: repaint the menu
     if (!got) {
       if (back) return -1;
       continue;
@@ -1816,9 +1876,9 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     // Light the pressed row immediately.
     auto rowAt = [&](int px, int py) -> int {
       if (px < rx || px >= W - GUT || py < MENU_TOP + 2) return -1;
-      int row = (py - (MENU_TOP + 2)) / MENU_ROW_H;
+      int row = (py - (MENU_TOP + 2)) / pitch;
       if (row < 0 || row >= visible || first + row >= count) return -1;
-      int ry = MENU_TOP + row * MENU_ROW_H + 2;
+      int ry = MENU_TOP + row * pitch + 2;
       if (py >= ry + bh) return -1;
       return row;
     };
@@ -1836,12 +1896,12 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
     for (int i = 0; i < 200; i++) {
       int cx, cy;
       if (!_touch.read(cx, cy)) { lifted = true; break; }
-      if (abs(cy - startY) > MENU_ROW_H / 2 || abs(cx - startX) > 24) moved = true;
+      if (abs(cy - startY) > pitch / 2 || abs(cx - startX) > 24) moved = true;
       int dy = cy - dragY;
-      if (dy >= MENU_ROW_H) {
+      if (dy >= pitch) {
         if (first > 0) { first--; dragged = true; }
         dragY = cy;
-      } else if (dy <= -MENU_ROW_H) {
+      } else if (dy <= -pitch) {
         if (first + visible < count) { first++; dragged = true; }
         dragY = cy;
       }
@@ -2102,14 +2162,14 @@ void UI::calibrateTouch() {
 }
 
 void UI::splash() {
-  
   int W = _tft.width();
   int H = _tft.height();
-  const int barY = H - 24;
-  int y = barY - 100;
+  const int m = uiMargin(W);
   paintBackground();
+
+  // Header strip: wave / hazard / plain rule tuned to the active skin.
   uint8_t hdr = themeHeader();
-  if (hdr == 2) {  // wave strip
+  if (hdr == 2) {
     for (int xx = 0; xx < W; xx++) {
       int hgt = 2 + (int)(sinf(xx * 0.0873f + 0.5f) + 0.5f);
       if (hgt < 1) hgt = 2;
@@ -2117,42 +2177,93 @@ void UI::splash() {
       _tft.drawFastVLine(xx, 0, hgt, C_SEA);
       _tft.drawPixel(xx, 0, C_GREEN);
     }
-  } else if (hdr == 3) {  // hazard strip
+  } else if (hdr == 3) {
     for (int xx = 0; xx < W; xx += 8) {
       _tft.fillRect(xx, 0, 4, 3, C_MARK);
       _tft.fillRect(xx + 4, 2, 4, 2, C_MARK);
     }
-    _tft.drawFastHLine(0, 4, W, C_GREEN_DIM);
+    _tft.drawFastHLine(0, 5, W, C_GREEN_DIM);
   } else {
     _tft.fillRect(0, 0, W, 3, C_GREEN);
     _tft.drawFastHLine(0, 3, W, C_PANEL2);
   }
   _tft.setTextDatum(TL_DATUM);
+  drawBrand(m + 2, 10, true);
 
-  drawBrand(12, 10, true);
-  uint8_t ms = themeMascot();
-  if (ms == THEME_MASCOT_DOLPHIN) drawDolphin(W - 100, 10, 2, 0);
-  else if (ms == THEME_MASCOT_SHARK) drawShark(W - 114, 10, 2, 1);
-  else if (ms == THEME_MASCOT_PENGUIN) drawPenguin(W - 78, 28, 2);
-  else if (ms == THEME_MASCOT_GLOBE) globe(W - 62, 52, 22, 0.8f, C_GREEN);
-  else drawAperture(W - 84, 34, 3);
-
-  const int barW = W - 24;
-  skinFill(_tft, 12, barY, barW, 8, 4, C_PANEL);
-  skinStroke(_tft, 12, barY, barW, 8, 4, C_PANEL2);
-  int filled = 0;
-  auto line = [&](const char *s, uint16_t col) {
-    termText(s, 12, y, 2, col, C_BG, TL_DATUM);
-    y += 16;
-    filled += barW / 5;
-    int fw = filled - 8;
-    if (fw > 0) {
-      if (fw > barW - 8) fw = barW - 8;
-      skinFill(_tft, 14, barY + 2, fw, 4, 2, C_GREEN);
+  // Flagship mascot stage: the active skin's mascot at 2x (dolphin 88x56,
+  // shark 104x56, penguin 32x44) on a soft stage card. One cheap new frame
+  // per boot line; the stage interior is refilled so frames never smear.
+  const uint8_t ms = themeMascot();
+  int stageW, stageH;
+  if (ms == THEME_MASCOT_DOLPHIN || ms == THEME_MASCOT_SHARK) {
+    stageW = (ms == THEME_MASCOT_SHARK ? 52 : 44) * 2 + 8;
+    stageH = 28 * 2 + 8;
+  } else if (ms == THEME_MASCOT_PENGUIN) {
+    stageW = 16 * 2 + 8;
+    stageH = 22 * 2 + 8;
+  } else if (ms == THEME_MASCOT_GLOBE) {
+    stageW = 64;
+    stageH = 64;
+  } else {
+    stageW = 48;
+    stageH = 48;
+  }
+  const int cardX = m, cardW = W - 2 * m, cardH = 124;
+  const int cardY = H - 16 - cardH;
+  const int stageX = W - m - stageW;
+  int stageY = 8;
+  if (stageY + stageH > cardY - 6) stageY = cardY - 6 - stageH;
+  if (stageY < 8) stageY = 8;
+  skinCard(_tft, stageX, stageY, stageW, stageH, 10, C_PANEL, themeFrame(),
+           true, C_AMBER);
+  int frame = 0;
+  auto paintMascot = [&]() {
+    skinFill(_tft, stageX + 2, stageY + 2, stageW - 4, stageH - 4, 8, C_PANEL);
+    if (ms == THEME_MASCOT_DOLPHIN) {
+      drawDolphin(stageX + 4, stageY + 4, 2, frame & 3);
+    } else if (ms == THEME_MASCOT_SHARK) {
+      drawShark(stageX + 4, stageY + 4, 2, frame & 3);
+    } else if (ms == THEME_MASCOT_PENGUIN) {
+      drawPenguin(stageX + 4, stageY + 4 + (frame & 1) * 3, 2);
+    } else if (ms == THEME_MASCOT_GLOBE) {
+      globe(stageX + stageW / 2, stageY + stageH / 2, 24,
+            0.4f + frame * 0.5f, C_GREEN);
+    } else {
+      drawAperture(stageX + 6, stageY + 6, 3);
     }
+  };
+
+  // Boot log card: soft panel over the painted backdrop, READY chip, log
+  // lines and progress bar all inside the border with 8 px padding.
+  skinCard(_tft, cardX, cardY, cardW, cardH, 10, C_PANEL, themeFrame(),
+           true, C_AMBER);
+  const int lx = cardX + 8;
+  const int barX = cardX + 10, barW = cardW - 20;
+  const int barY = cardY + cardH - 15;
+  skinCard(_tft, barX, cardY + 88, 72, 16, 5, C_PANEL2, C_GREEN, false);
+  termText("READY", barX + 36, cardY + 96, 2, C_GREEN, C_PANEL2, MC_DATUM);
+  _tft.setTextDatum(TR_DATUM);
+  _tft.setTextColor(C_MUTED, C_PANEL);
+  _tft.drawString("100%", cardX + cardW - 10, cardY + 92, 1);
+  _tft.setTextDatum(TL_DATUM);
+
+  int filled = 0;
+  int lineY = cardY + 6;
+  auto line = [&](const char *s, uint16_t col) {
+    frame++;
+    paintMascot();
+    termText(s, lx, lineY, 2, col, C_PANEL, TL_DATUM);
+    lineY += 16;
+    filled += barW / 5;
+    if (filled > barW) filled = barW;
+    skinFill(_tft, barX, barY, barW, 8, 4, C_TRACK);
+    skinStroke(_tft, barX, barY, barW, 8, 4, C_PANEL2);
+    if (filled > 4)
+      skinFill(_tft, barX + 2, barY + 2, filled - 4, 4, 2, C_GREEN);
     delay(110);
   };
 
+  paintMascot();
   line("> boot / self test .. OK", C_TEXT);
   char pb[44];
   snprintf(pb, sizeof(pb), "> panel %dx%d ... OK", W, H);
@@ -2160,20 +2271,14 @@ void UI::splash() {
   snprintf(pb, sizeof(pb), "> touch cal .. %s",
            _touch.cal.valid ? "stored" : "fallback");
   line(pb, C_TEXT);
-  line("> storage ... unchecked", C_TEXT);
-  line("> radios ... unchecked", C_TEXT);
+  line("> storage ... unchecked", C_MUTED);
+  line("> radios ... unchecked", C_MUTED);
 
-  skinFill(_tft, 12, y + 1, 80, 16, 5, C_PANEL2);
-  skinStroke(_tft, 12, y + 1, 80, 16, 5, C_GREEN);
-  termText("READY", 52, y + 5, 2, C_GREEN, C_PANEL2, TC_DATUM);
   _tft.setTextDatum(TL_DATUM);
   _tft.setTextColor(C_MUTED, C_BG);
-  _tft.drawRightString("100%", W - 12, y + 5, 1);
-
-  _tft.setTextColor(C_MUTED, C_BG);
-  _tft.drawString("hold BOOT: touch cal", 12, H - 11, 1);
+  _tft.drawString("hold BOOT: touch cal", m, H - 11, 1);
   _tft.setTextColor(C_GREEN_DIM, C_BG);
-  _tft.drawRightString("v" CYDRA_VERSION, W - 10, H - 11, 1);
+  _tft.drawRightString("v" CYDRA_VERSION, W - m, H - 11, 1);
 
   delay(450);
 }
@@ -2215,6 +2320,21 @@ void UI::smiley(int holdMs) {
   bool blink = false;
 
   while (millis() - start < (uint32_t)holdMs) {
+    bool ss = screensaverActive();
+    if (screensaverTick()) {
+      delay(15);
+      continue;
+    }
+    if (ss) {
+      // Screensaver woke: swallow the wake tap, repaint and restart hold.
+      waitRelease(1500);
+      _touch.clearLatch();
+      drawFace(false);
+      start = millis();
+      lastBlink = millis();
+      blink = false;
+      continue;
+    }
     if (digitalRead(0) == LOW) {
       delay(25);
       if (digitalRead(0) == LOW) {
@@ -2238,6 +2358,160 @@ void UI::smiley(int holdMs) {
     delay(15);
   }
 }
+
+namespace {
+
+struct SsTextState {
+  uint8_t datum, font, size;
+  uint16_t fg, bg, pad;
+};
+
+void ssSaveText(TFT_eSPI &t, SsTextState &s) {
+  s.datum = t.getTextDatum();
+  s.font = t.textfont;
+  s.size = t.textsize;
+  s.fg = (uint16_t)t.textcolor;
+  s.bg = (uint16_t)t.textbgcolor;
+  s.pad = t.getTextPadding();
+}
+
+void ssRestoreText(TFT_eSPI &t, const SsTextState &s) {
+  t.setTextColor(s.fg, s.bg);
+  t.setTextSize(s.size);
+  t.setTextFont(s.font);
+  t.setTextDatum(s.datum);
+  t.setTextPadding(s.pad);
+}
+
+// 60x36 px white/cyan dolphin facing right, drawn inside the box at (x, y).
+void ssDrawDolphin(TFT_eSPI &t, int x, int y) {
+  // tail flukes
+  t.fillTriangle(x + 16, y + 18, x + 2, y + 6, x + 11, y + 21, TFT_WHITE);
+  t.fillTriangle(x + 14, y + 23, x + 4, y + 33, x + 20, y + 24, TFT_WHITE);
+  // swept dorsal fin
+  t.fillTriangle(x + 35, y + 14, x + 25, y + 3, x + 43, y + 13, TFT_WHITE);
+  // body, melon head, rostrum
+  t.fillEllipse(x + 33, y + 20, 21, 9, TFT_WHITE);
+  t.fillCircle(x + 50, y + 18, 7, TFT_WHITE);
+  t.fillTriangle(x + 55, y + 14, x + 60, y + 22, x + 53, y + 24, TFT_WHITE);
+  // cyan belly and pectoral fin
+  t.fillEllipse(x + 35, y + 25, 15, 4, TFT_CYAN);
+  t.fillTriangle(x + 34, y + 26, x + 23, y + 35, x + 42, y + 29, TFT_CYAN);
+  // eye and smile
+  t.fillCircle(x + 51, y + 16, 2, TFT_BLACK);
+  t.drawPixel(x + 50, y + 15, TFT_CYAN);
+  t.drawLine(x + 52, y + 22, x + 58, y + 21, TFT_CYAN);
+  // water dashes
+  t.drawFastHLine(x + 2, y + 34, 10, TFT_CYAN);
+  t.drawFastHLine(x + 14, y + 35, 5, TFT_CYAN);
+  t.drawFastHLine(x + 46, y + 34, 12, TFT_CYAN);
+}
+
+void ssFormatTime(char *out, size_t n) {
+  time_t now = time(nullptr);
+  if (now >= (time_t)1609459200) {  // 2021-01-01 UTC
+    struct tm tmv;
+    if (localtime_r(&now, &tmv) && tmv.tm_year + 1900 > 2020) {
+      snprintf(out, n, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min,
+               tmv.tm_sec);
+      return;
+    }
+  }
+  uint32_t sec = millis() / 1000UL;
+  snprintf(out, n, "%02lu:%02lu:%02lu", (unsigned long)(sec / 3600UL),
+           (unsigned long)((sec / 60UL) % 60UL),
+           (unsigned long)(sec % 60UL));
+}
+
+void ssDrawTime(TFT_eSPI &t, int cx, int cy, const char *s) {
+  t.fillRect(0, cy - 16, t.width(), 32, TFT_BLACK);
+  t.setTextColor(TFT_WHITE, TFT_BLACK);
+  t.setTextFont(4);
+  t.setTextSize(1);
+  t.setTextPadding(0);
+  t.setTextDatum(MC_DATUM);
+  t.drawString(s, cx, cy);
+}
+
+}  // namespace
+
+bool UI::screensaverTick() {
+  uint32_t now = millis();
+  int tx, ty;
+  bool down = _touch.read(tx, ty);  // refreshes latch without consuming it
+
+  // Swallow the rest of the press that woke the screensaver.
+  if (_ssSwallow) {
+    _touch.clearLatch();
+    if (down) {
+      _ssLastActivity = now;
+    } else {
+      _ssSwallow = false;
+    }
+    return false;
+  }
+
+  if (_ssActive) {
+    uint32_t held = (uint32_t)(now - _ssLastActivity);
+    if (down || _touch.hasLatch() || _touch.idleMs() < held) {
+      _touch.clearLatch();
+      _ssSwallow = down;
+      _ssActive = false;
+      _ssLastActivity = now;
+      _ssJustWoke = true;
+      // Exact pre-screensaver level: backlightOff leaves 0, setBrightness
+      // would clamp it up to 24.
+      _brightness = _ssSavedBright;
+#ifdef TFT_BL
+      ledcWrite(7, _ssSavedBright);
+#endif
+      return false;
+    }
+    if ((uint32_t)(now - _ssLastDraw) >= 1000UL) {
+      _ssLastDraw = now;
+      SsTextState save;
+      ssSaveText(_tft, save);
+      char ts[16];
+      ssFormatTime(ts, sizeof(ts));
+      ssDrawTime(_tft, _tft.width() / 2, _tft.height() / 2 + 20, ts);
+      ssRestoreText(_tft, save);
+    }
+    return true;
+  }
+
+  // Track touch activity without eating latches meant for other screens.
+  if (down || _touch.hasLatch()) _ssLastActivity = now;
+  uint32_t act = now - _touch.idleMs();
+  if ((int32_t)(act - _ssLastActivity) > 0) _ssLastActivity = act;
+
+  if ((uint32_t)(now - _ssLastActivity) < 10000UL) return false;
+
+  _ssActive = true;
+  _ssJustWoke = false;
+  _ssSavedBright = _brightness;
+  _ssLastDraw = now;
+  _touch.clearLatch();
+  SsTextState save;
+  ssSaveText(_tft, save);
+  _tft.fillScreen(TFT_BLACK);
+  int W = _tft.width();
+  int H = _tft.height();
+  int logoY = H / 2 - 44;
+  ssDrawDolphin(_tft, W / 2 - 30, logoY);
+  char ts[16];
+  ssFormatTime(ts, sizeof(ts));
+  ssDrawTime(_tft, W / 2, logoY + 64, ts);
+  ssRestoreText(_tft, save);
+  return true;
+}
+
+bool UI::screensaverJustWoke() {
+  if (!_ssJustWoke) return false;
+  _ssJustWoke = false;
+  return true;
+}
+
+void UI::screensaverReset() { _ssLastActivity = millis(); }
 
 void uiPolishPalette(uint16_t p[11]) { (void)p; }
 void uiPolishPalette() {}

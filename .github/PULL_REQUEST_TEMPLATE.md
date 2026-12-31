@@ -30,7 +30,7 @@
 
 - [ ] `pio run -e cyd28` passes
 - [ ] `pio run -e cyd35` passes
-- [ ] Relevant checks in `docs/TESTING.md` were run and results are reported honestly
+- [ ] Relevant checks in `docs/TESTING.md` were run and results are reported honestly (including YAML parse for `.github/` changes, dashboard JS syntax for `webui.cpp`, and relative-link / no em-or-en-dash checks for docs)
 - [ ] `CHANGELOG.md` updated for user-visible changes
 - [ ] `README.md` or the relevant `docs/` file updated when behavior, setup, or limits change
 - [ ] Screenshots or a short clip attached for visual changes (with no captured values or personal data)

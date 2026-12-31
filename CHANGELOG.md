@@ -1,5 +1,179 @@
 # Changelog
 
+## [0.5.0] - 2027-01-01
+
+### Added
+- Field apps under `TOOLS -> FIELD APPS`: `STOPWATCH` (millis-based
+  centisecond timing, START/STOP, LAP, RESET, 99:59.99 cap), `TIMER`
+  (1/3/5/10 minute presets, tap pause/resume, TIME UP state), `DICE`
+  (eased roll animation, 8-roll history) and `PASSWORD GEN` (8/12/16/24
+  characters, LETTERS / LTR+DIG / ALL+SYM presets, guaranteed character
+  classes, shuffled output and strength rating).
+- `HIGH SCORES` screen in `GAMES`: six cards reading the saved `cydgame`
+  bests (Snake and Orbit points, Reaction ms, Memory moves; Matrix and
+  Pong show `--` until they store a score).
+- Onboard extras for the confirmed 2.8" CYD (ESP32-2432S028R): RGB status
+  LED on GPIO 4/16/17 (common anode, active low) with boot rainbow fade,
+  idle breathing, scan sweep, portal pulse and error flash patterns,
+  global brightness and enable/disable stored in `cydset`; LDR
+  auto-brightness on GPIO 34 (smoothed, mapped 40..255, stored in
+  `cydset`). New `SYSTEM -> STATUS LED` and `SYSTEM -> AUTO-BRIGHT`
+  entries; both compile out on the 3.5" build (`CYD_HAS_RGB_LED` /
+  `CYD_HAS_LDR` are 0).
+- `SYSTEM -> SCREENSAVER`: OFF / 30 SECONDS / 1 MINUTE / 3 MINUTES
+  timeout that dims the backlight to 24; the first tap or BOOT wakes the
+  screen and is swallowed; the choice is stored as `cydset/idle` and
+  panel loops, module screens and field apps poll the screensaver.
+- On-device SD card manager: long-press a row (or empty space for
+  NEW FOLDER) for the INFO / RENAME / DELETE / NEW FOLDER action sheet.
+  Delete asks CANCEL/DELETE and refuses non-empty folders; rename and
+  new folder require a single safe path component; INFO wraps the full
+  name, type, size and path.
+- Phone dashboard mobile layout: bottom tab bar (Scan / Attack / Portal /
+  Tools / Device), responsive cards, pair and hotspot-password modals,
+  confirm dialogs, toasts and a brightness slider.
+- Dashboard SD file browser: `GET /api/sd` listing (directories first,
+  100-entry cap, `more` flag, free/total bytes), `GET /api/sd/file` text
+  preview (first and last 4 KB, binary files return a size notice),
+  `GET /api/sd/raw` download with sanitized ASCII filename. All three
+  are pair-gated.
+- Router-update captive theme for clone portals: `Firmware Update
+  Required` page with `INSTALL UPDATE` state and `Firmware update
+  complete / Router reconnecting` success page. WPA2 passphrases must be
+  8-63 printable characters; invalid posts show the error page without
+  consuming the visitor's capture or writing NVS; the confirmation page
+  never echoes the password.
+- Provider-styled social login pages in `NEW SSID + PAGE` for Google,
+  Instagram, Facebook, Microsoft, Apple and Email with per-provider
+  layout, colors, logos and error copy, posting to `/social`.
+- iOS-friendly `BEACON SPAM` engine: `NAME SET` menu (ALL, ARABIC ONLY,
+  ENGLISH ONLY, REALISTIC, RANDOM MIX) over Arabic, English and
+  real-world SSID pools; up to 30 visible names, parked on channels
+  6/1/11 for 2.8 s each, three copies per name, WPA2-PSK/CCMP RSN IE,
+  ESS+privacy+short-slot capabilities, 100 TU beacons, rising TSF and a
+  stable FNV-1a BSSID per SSID (locally administered unicast). The web
+  beacon engine uses the same hashed BSSID and RSN IE and parks on
+  6/1/11 when no phone is on the control AP.
+- Wi-Fi scan row detail overlay (full SSID, BSSID, channel, auth, RSSI,
+  band) and BLE scan device detail overlay (name, address + type, RSSI,
+  service UUIDs and manufacturer data hex, all bounded).
+- `SYSTEM INFO` page 2: PSRAM, flash/partition sizes, STA/AP MAC, die
+  temperature, NVS entry stats and SD mount status; right-rail pager
+  switches pages.
+- Touch gestures and diagnostics: `longPress()` and `swipe()` helpers,
+  `TouchStats` counters (samples, raw/Z values, rejects) shown in
+  `TOUCH READ`, and `calibrationSane()` validation of stored calibration.
+- Theme picker rebuilt as preview cards with mini-skin samples and
+  palette dots (Dolphin and Shark listed first, stored indices
+  unchanged), tap-to-preview the full UI and KEEP/CANCEL. Theme table
+  gains layered surface colors (`card`, `frame`, `glow`, `accent2`)
+  and spacing/radius/edge/frame/density/ink metadata for every palette.
+
+### Changed
+- Themes and UI: soft layered surfaces with 1 px drop shadow, gloss and
+  lip; shaped panels, buttons, inset readout fields and cards; shape-aware
+  headers and footers with wave/fin hems, aperture/porthole brand marks
+  and four-frame dolphin and shark mascots; redesigned boot splash with
+  log card, READY chip and mascot stage; home hero with mode pill and
+  version; theme motifs painted in the content band only at reduced
+  contrast.
+- Device Evil Portal clone auth: a secured target with a valid saved
+  WPA2 key now lists `WPA2 SAVED KEY` first with `OPEN AP` as the
+  explicit fallback; a target with no valid saved key offers `OPEN AP -
+  NO KEY` or `ENTER WPA2 KEY` (8-63 printable). Dashboard style 4
+  accepts a typed passphrase or the saved key and falls back to the
+  open full clone when neither is valid. Full clone still aborts and
+  restores the control AP if the target MAC cannot be set and verified.
+- Evil Portal networking: DNS setup stops the DHCP server, writes DNS,
+  applies DHCP option 6 and restarts the server; portal start fails
+  cleanly when `softAPIP()` is 0.0.0.0; handlers register and DNS/HTTP
+  start before DHCP option 6; DNS TTL raised from 2 s to 60 s so iOS
+  does not expire the resolved address mid-request; clone client
+  timeout raised to 300 s.
+- Evil Portal deauth continuity: 1.2 s recent-join protection for
+  power-saving phones that briefly vanish from the softAP station
+  list, 600 ms association/auth guard, fresh station poll before every
+  unicast and broadcast burst, joined guests never kicked, and DNS/HTTP
+  plus touch/BOOT serviced inside bursts. Dashboard polls the clone
+  station list every 25 ms, kicks every 140 ms while empty and 240 ms
+  while occupied (two unicast kicks per burst), remembers every MAC that
+  ever joined and arms broadcast only when empty and unguarded.
+- Portal capture flow: credential NVS writes are deferred until after
+  the HTTP response is sent; per-visitor completion keeps a completed
+  phone on success replies while a second phone still gets the login
+  page.
+- BLE keyboard gains a shift/caps layer: long-press a letter row to
+  toggle caps, shifted symbols resolve to their base HID usage with the
+  shift modifier, and key rows size to span both panels.
+- Touch driver: polling throttled to about 83 Hz, median-of-three axis
+  reads with retry on noisy spread (>500), pressure Z1/Z2 sanity gate,
+  raw window 80..4015, 24 ms release debounce, 80 ms dropout bridge,
+  3 px jitter hysteresis and 18 px drag threshold.
+- Modules use the shared screensaver-aware wait helpers, park radios
+  off between tool screens and repaint after a screensaver wake.
+- Web beacon start/stop defers to the control loop after the reply;
+  dashboard hopping parks on 6/1/11 for beacon mode when no phone is
+  connected and keeps brief peeks when one is.
+
+### Fixed
+- Evil Portal DNS/DHCP ordering: DNS is written and DHCP restart errors
+  are logged instead of aborting the portal; a failed lease no longer
+  points clients at an unbound resolver; channel 12/13 country override
+  and TX/power/AP MAC restore on exit remain intact.
+- Evil Portal join and kick races: phones in association/auth/EAPOL or
+  recently seen on the clone are never kicked or caught in broadcast
+  bursts, including exact-BSSID clones; real-AP clients keep receiving
+  unicast kicks while a guest is associated.
+- Dashboard and portal HTTP handling: the stock WebServer stalls were
+  replaced with a buffered reader that parses only complete headers and
+  body, drops silent or partial sockets after 700 ms, rejects request
+  bodies over 1536 bytes, bounds response writes to 180 ms and replies
+  before radio/NVS work; `/login` and STOP taps no longer freeze the
+  loop.
+- Captive portal validation: invalid password posts show the error page
+  without writing a hit or NVS entry; post-capture probes stay success
+  replies for completed visitors only; `/wpad.dat` and `/favicon.ico`
+  remain 404 before capture.
+- Touch driver: rejects rail reads and spurious pressure samples,
+  validates calibration spans and axis flags (TOUCH READ warns when
+  uncalibrated), bridges brief dropouts and filters jitter so taps no
+  longer stick or ghost-drag.
+- Wi-Fi scan: blocking sweep clears `WIFI_SCANNING_BIT` and resets the
+  radio on retry; scan rows and detail overlays fit long SSIDs and
+  right-hand labels on both panels.
+- SD browser and SD APIs: canonical path checks reject absolute paths,
+  backslashes, control bytes, `..` segments and paths over 200 chars;
+  directories sort first; delete accepts empty folders only; rename and
+  new folder reject unsafe names; binary previews return a size notice
+  instead of garbage.
+- Stability/hardening: Wi-Fi sniffer callback mux protected by critical
+  section, client/AP snapshots moved off the loop stack, raw TX retries
+  stop on low heap and are bounded for latency, NVS credential writes
+  deferred out of HTTP handlers, pairing lockout state reset after a
+  valid code, brightness and LED/auto-bright prefs persisted safely, and
+  `paintBackground` recursion fixed.
+- Documentation and templates updated for v0.5.0 (FAQ, security
+  policy, contributing guide, architecture/hardware notes, issue and PR
+  templates, CI).
+
+### Security
+- Dashboard pairing now enforces exponential lockout on wrong codes:
+  8 failures cost 30 s, then 60, 120, 240, 480 and 900 s (15 min cap).
+  Each lockout rotates the 4-digit pair code and refreshes the panel.
+- Pair-gated SD endpoints (`/api/sd`, `/api/sd/file`, `/api/sd/raw`)
+  sanitize relative paths, reject oversized or invalid requests, send
+  `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and
+  `Referrer-Policy: no-referrer`, and sanitize download filenames.
+- Dashboard and portal HTTP server buffers complete requests before
+  parsing, caps request body size, bounds socket reads/writes with
+  timeouts and drops slow or partial clients so one client cannot
+  freeze the UI.
+- Captive portal WPA2 posts validate 8-63 printable characters and
+  reject invalid input without consuming a capture; confirmation pages
+  never echo submitted passwords; HTML/JSON escaping stays UTF-8-safe;
+  captured values stay in local NVS and are not printed unless
+  `CYD_DEBUG` is defined.
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
@@ -36,23 +210,36 @@
   width clamp, OPEN WIFI naming, deep sleep BOOT cancel check, SD log reads
   the newest 260 lines, `waitTap()` waits for a held finger to release,
   `CYDRA_VERSION` used in About, splash skip fixed.
-- Device Evil Portal cloning and radio tuning: a stored valid key now raises
-  a WPA2 clone with the exact SSID and target BSSID (saved profiles
-  auto-join); open targets get an exact open clone, hidden targets with a
-  typed name stay hidden on their own BSSID, and other targets without a
-  stored key fall back to an open AP named `<SSID> Guest` with its own BSSID.
+- Device Evil Portal full clone: CAPTIVE CLONE and DEAUTH CLONE use the
+  exact target SSID and exact target BSSID for every non-hidden target, open
+  and WPA2 alike, so identical SSID and BSSID merge with the real AP into one
+  scan entry and the original is not listed separately. Secured targets with
+  a valid saved WPA2 key (8-63 printable ASCII) show the restored `CLONE AUTH`
+  menu: `OPEN AP` (index 0 default, empty pass) or `WPA2 (<key>)`; open targets
+  and targets with no valid saved key stay open. If the target MAC cannot be
+  set or verified, the clone aborts. Hidden targets with a typed name stay
+  hidden, open, with the exact typed SSID on our own BSSID. Serial prints
+  `[PORTAL] full clone choice ...`.
   Adds a 2 s calm start, 8 s quiet after a
   join or auth/assoc frame, 6 s after capture, 500 ms channel re-pin, 100 TU
   beacon interval, raw beacon supplement for open non-hidden clones, max TX
   power restored on exit, DNS TTL 2 s, and direct 200 login HTML for
   iOS/Android/Windows captive probes.
-- Phone dashboard Evil Portal: stored-key WPA2 clone with exact SSID; open
-  styles remain same-name, zero-width, `_Guest` and clone BSSID. Adds a
-  2.5 s calm start, join pause on STA-list changes, AP station events and
-  auth/assoc frames, unicast kicks to real-AP clients with a broadcast fallback only while no guest is on a non-exact-BSSID clone,
-  channel / 100 TU beacon / max TX power pinning restored on stop, DHCP DNS
-  option 6 set before DNS/HTTP, DNS TTL 2 s, and a deferred `/api/portal`
-  reply so the clone starts after the response is sent.
+- Phone dashboard Evil Portal: open and secured targets default to style 0
+  `Open full clone (exact name + BSSID)` with OPEN auth, using the exact
+  target SSID and exact target BSSID so the clone merges with the real AP into
+  one scan entry and the original is not listed separately. Styles: 0 `Open
+  full clone (exact name + BSSID)`, 1 `Open clone (zero-width copy)`, 2 `Open
+  clone (name + _Guest)`, 3 `Open clone (own BSSID)`, and 4 `WPA2 exact clone
+  (saved key)` (requires a secured target and a valid saved key). Styles 0
+  and 4 abort the clone and restore the control AP if the target MAC cannot be
+  set or verified. Adds a 2.5 s calm start, join pause on STA-list changes, AP
+  station events and auth/assoc frames, unicast kicks to real-AP clients plus
+  a broadcast fallback when no guest is on the clone and no unicast client was
+  kicked (including exact-BSSID clones), channel / 100 TU beacon / max TX
+  power pinning restored on stop, DNS/HTTP started before DHCP option 6, DNS
+  TTL 2 s, and a deferred `/api/portal` reply so the clone starts after the
+  response is sent.
 - Games: Pong rewritten with a drag-anywhere touch paddle and tap
   serve/pause; Snake (two-turn input buffer, tap pause, saved best), Orbit
   (tap-to-reverse satellite, nodes and mines, saved best), Matrix (tap-column
@@ -64,9 +251,9 @@
   helper for header X / BOOT checks in tool loops, on both builds.
 
 ### Fixed
-- Web Evil Portal: added the `CLONE BSSID` twin (exact SSID + cloned BSSID),
-  with the stop/set_mac/start/verify sequence, post-softAP channel force, and
-  control-AP MAC restore on portal stop.
+- Web Evil Portal: added the full clone (exact SSID + target BSSID) as
+  default style 0, with the stop/set_mac/start/verify sequence, post-softAP
+  channel force, and control-AP MAC restore on portal stop.
 - Web dashboard hopping while a phone is associated: home-channel park with
   40 ms off-channel peeks for deauth-all, beacon, probe load and recon; live
   channel in DS parameters for web beacons and probe-load frames.
@@ -89,6 +276,25 @@
 - Boot splash: boot lines, READY and progress bar stack cleanly on both
   240 px and 320 px panels. Menu taps tolerate finger jitter up to half a row
   (`MENU_ROW_H / 2` vertical, 24 px horizontal).
+- Scan reliability: device WI-FI SCAN now uses a blocking 2.4 GHz sweep with
+  retry and radio reset, an explicit `Scan failed` / tap-to-retry screen,
+  `chN RSSI` row labels and a `2.4G ONLY` footer; web `/api/scan` runs the
+  blocking sweep in `tick()` (~3 s at 200 ms/channel) and returns the list.
+- Evil Portal captive fixes: full clone (exact target SSID + BSSID) is the
+  default for open and secured non-hidden targets on device and dashboard, so
+  the clone merges with the real AP into one scan entry and the original is
+  not listed separately; hidden typed-name targets stay hidden open on our
+  own BSSID. `/captiveportal/generate_204` added,
+  `/wpad.dat` and `/favicon.ico` return 404 before capture, post-capture
+  probes return 204 or the matching OS 200 success response, DNS/HTTP start
+  before DHCP option 6, channels 12/13 use a country override restored on
+  exit, and portal cleanup clears visitors and the capture rail. Dashboard
+  portal offers style 4 WPA2 exact clone using a valid saved key and shows
+  `portalAuth` (`open`/`wpa2`) on the portal card.
+- Theme UI: background patterns use lower-contrast ink clipped to the content
+  band between header and footer so scan rows and chrome stay readable on
+  every palette; theme debug log prints the explicit text/muted/accent
+  colours.
 
 ## [0.3.16] - 2026-12-30
 

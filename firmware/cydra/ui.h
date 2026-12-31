@@ -70,6 +70,14 @@ public:
   uint8_t brightness() const { return _brightness; }
   void backlightOff();
 
+  // Idle screensaver: 10 s without touch enters a black screen with a small
+  // white/cyan dolphin mark and clock. Returns true while active; any touch
+  // wakes it, restores brightness, consumes the tap and sets justWoke once.
+  bool screensaverTick();
+  bool screensaverJustWoke();
+  bool screensaverActive() const { return _ssActive; }
+  void screensaverReset();
+
   void drawPenguin(int x, int y, int scale = 1);
   void drawDolphin(int x, int y, int scale = 1, int phase = 0);
   void drawShark(int x, int y, int scale = 1, int phase = 0);
@@ -100,6 +108,12 @@ private:
   int32_t _bootLowAt = -1;
   bool _bootFired = false;
   uint8_t _brightness = 255;
+  bool _ssActive = false;
+  bool _ssJustWoke = false;
+  bool _ssSwallow = false;
+  uint32_t _ssLastActivity = 0;
+  uint32_t _ssLastDraw = 0;
+  uint8_t _ssSavedBright = 255;
 };
 
 // Palette hook kept for API compatibility. Themes now carry explicit,

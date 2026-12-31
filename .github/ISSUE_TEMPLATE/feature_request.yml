@@ -32,10 +32,12 @@ body:
         - Wireless testing
         - BLE survey and keyboard
         - Touch / display
-        - System
-        - Storage
+        - System / board extras
+        - Screensaver / auto-brightness / status LED
+        - Storage / SD file manager
         - Phone dashboard
-        - Arcade
+        - Field apps
+        - Arcade / high scores
         - UI / theme
         - Build / docs
     validations:
