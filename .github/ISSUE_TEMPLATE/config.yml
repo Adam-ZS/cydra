@@ -1,5 +1,11 @@
 blank_issues_enabled: false
 contact_links:
+  - name: FAQ and documentation
+    url: https://github.com/Adam-ZS/cydra/blob/main/docs/FAQ.md
+    about: Answers to common questions about setup, portals, pairing, SD cards, and BLE.
+  - name: Contributing guide
+    url: https://github.com/Adam-ZS/cydra/blob/main/CONTRIBUTING.md
+    about: Build steps, coding style, public-tree hygiene, and the pull request checklist.
   - name: Security report
     url: https://github.com/Adam-ZS/cydra/security/advisories/new
     about: Report a vulnerability privately instead of opening a public issue.

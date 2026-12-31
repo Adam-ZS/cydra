@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 114 28" width="114" height="28" role="img" aria-label="license: MIT">
+  <title>license: MIT</title>
+  <defs>
+    <style>
+      .m { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+  <rect x=".75" y=".75" width="112.5" height="26.5" rx="6" fill="#0B1512"/>
+  <path d="M71 1H108a5 5 0 0 1 5 5v16a5 5 0 0 1 -5 5H71z" fill="#0D2218"/>
+  <rect x=".75" y=".75" width="112.5" height="26.5" rx="6" fill="none" stroke="#1E7A45" stroke-width="1.5"/>
+  <line x1="71" y1="4" x2="71" y2="24" stroke="#1E7A45" stroke-width="1"/>
+  <text x="35.5" y="18.5" class="m" text-anchor="middle" fill="#9FB8AA">license</text>
+  <text x="92.5" y="18.5" class="m" text-anchor="middle" fill="#48FF9E">MIT</text>
+</svg>

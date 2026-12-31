@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-labelledby="wfTitle wfDesc">
+  <title id="wfTitle">Field workflow</title>
+  <desc id="wfDesc">Five step Cydra workflow: power on, calibrate, survey, assess permitted targets, record results, on device or from a phone dashboard.</desc>
+  <defs>
+    <pattern id="wfGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#102019" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="wfGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#35E07A" stop-opacity=".12"/>
+      <stop offset="100%" stop-color="#35E07A" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="wfArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9 Z" fill="#FFB020"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="420" fill="#05090A"/>
+  <rect width="1200" height="420" fill="url(#wfGrid)"/>
+  <ellipse cx="600" cy="200" rx="540" ry="200" fill="url(#wfGlow)"/>
+
+  <!-- Header -->
+  <text x="56" y="58" class="mono" font-size="24" font-weight="700" letter-spacing="3" fill="#48FF9E">FIELD WORKFLOW</text>
+  <text x="56" y="84" class="sans" font-size="13" fill="#8FA89A">From power-on to results in five steps, on the board or from a phone.</text>
+  <rect x="964" y="40" width="180" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+  <text x="1054" y="57" class="mono" font-size="10" font-weight="700" letter-spacing="1.2" text-anchor="middle" fill="#48FF9E">NO ACCOUNT NEEDED</text>
+
+  <!-- STEP 1 -->
+  <rect x="56" y="116" width="198" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="72" y="158" class="mono" font-size="26" font-weight="700" fill="#48FF9E">01</text>
+  <text x="238" y="152" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">BOOT</text>
+  <line x1="72" y1="172" x2="238" y2="172" stroke="#1C2B2F"/>
+  <text x="72" y="200" class="mono" font-size="13.5" font-weight="700" fill="#E0FAEC">POWER ON</text>
+  <text x="72" y="224" class="sans" font-size="10.5" fill="#8FA89A">Splash shows panel size and</text>
+  <text x="72" y="239" class="sans" font-size="10.5" fill="#8FA89A">touch cal state; storage and</text>
+  <text x="72" y="254" class="sans" font-size="10.5" fill="#8FA89A">radios stay unchecked, then</text>
+  <text x="72" y="269" class="sans" font-size="10.5" fill="#8FA89A">the home grid loads.</text>
+
+  <!-- STEP 2 -->
+  <rect x="278" y="116" width="198" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="294" y="158" class="mono" font-size="26" font-weight="700" fill="#48FF9E">02</text>
+  <text x="460" y="152" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">TOUCH</text>
+  <line x1="294" y1="172" x2="460" y2="172" stroke="#1C2B2F"/>
+  <text x="294" y="200" class="mono" font-size="13.5" font-weight="700" fill="#E0FAEC">CALIBRATE</text>
+  <text x="294" y="224" class="sans" font-size="10.5" fill="#8FA89A">First boot, or hold BOOT:</text>
+  <text x="294" y="239" class="sans" font-size="10.5" fill="#8FA89A">tap the corner targets and</text>
+  <text x="294" y="254" class="sans" font-size="10.5" fill="#8FA89A">finish the tap battery.</text>
+  <text x="294" y="269" class="sans" font-size="10.5" fill="#8FA89A">Stored in NVS.</text>
+
+  <!-- STEP 3 -->
+  <rect x="500" y="116" width="198" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="516" y="158" class="mono" font-size="26" font-weight="700" fill="#48FF9E">03</text>
+  <text x="682" y="152" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">PASSIVE</text>
+  <line x1="516" y1="172" x2="682" y2="172" stroke="#1C2B2F"/>
+  <text x="516" y="200" class="mono" font-size="13.5" font-weight="700" fill="#E0FAEC">SURVEY</text>
+  <text x="516" y="224" class="sans" font-size="10.5" fill="#8FA89A">WI-FI SCAN, PROBE SNIFF,</text>
+  <text x="516" y="239" class="sans" font-size="10.5" fill="#8FA89A">CHANNEL MAP and DEAUTH</text>
+  <text x="516" y="254" class="sans" font-size="10.5" fill="#8FA89A">IDS show what is around</text>
+  <text x="516" y="269" class="sans" font-size="10.5" fill="#8FA89A">before you touch it.</text>
+
+  <!-- STEP 4 -->
+  <rect x="722" y="116" width="198" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="738" y="158" class="mono" font-size="26" font-weight="700" fill="#48FF9E">04</text>
+  <text x="904" y="152" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">PERMITTED</text>
+  <line x1="738" y1="172" x2="904" y2="172" stroke="#1C2B2F"/>
+  <text x="738" y="200" class="mono" font-size="13.5" font-weight="700" fill="#E0FAEC">ASSESS</text>
+  <text x="738" y="224" class="sans" font-size="10.5" fill="#8FA89A">Permitted targets only:</text>
+  <text x="738" y="239" class="sans" font-size="10.5" fill="#8FA89A">deauth, beacon, portal,</text>
+  <text x="738" y="254" class="sans" font-size="10.5" fill="#8FA89A">WPS, floods, Pass Test.</text>
+  <text x="738" y="269" class="sans" font-size="10.5" fill="#8FA89A">X or BOOT exits every tool.</text>
+
+  <!-- STEP 5 -->
+  <rect x="946" y="116" width="198" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="962" y="158" class="mono" font-size="26" font-weight="700" fill="#48FF9E">05</text>
+  <text x="1128" y="152" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">RECORD</text>
+  <line x1="962" y1="172" x2="1128" y2="172" stroke="#1C2B2F"/>
+  <text x="962" y="200" class="mono" font-size="13.5" font-weight="700" fill="#E0FAEC">RECORD</text>
+  <text x="962" y="224" class="sans" font-size="10.5" fill="#8FA89A">Saved Creds in NVS, live</text>
+  <text x="962" y="239" class="sans" font-size="10.5" fill="#8FA89A">rail on device, dashboard</text>
+  <text x="962" y="254" class="sans" font-size="10.5" fill="#8FA89A">cards, session marker in</text>
+  <text x="962" y="269" class="sans" font-size="10.5" fill="#8FA89A">/cyd-log.txt on SD.</text>
+
+  <!-- Arrows -->
+  <g stroke="#FFB020" stroke-width="2" marker-end="url(#wfArrow)">
+    <line x1="258" y1="212" x2="272" y2="212"/>
+    <line x1="480" y1="212" x2="494" y2="212"/>
+    <line x1="702" y1="212" x2="716" y2="212"/>
+    <line x1="924" y1="212" x2="940" y2="212"/>
+  </g>
+
+  <!-- Bottom strip -->
+  <rect x="56" y="330" width="528" height="66" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="76" y="355" class="mono" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#48FF9E">ON DEVICE</text>
+  <text x="76" y="376" class="sans" font-size="10.5" fill="#C4D8CA">320x240 or 480x320 touch UI. No phone, no laptop, no account.</text>
+
+  <circle cx="600" cy="363" r="13" fill="#0C1517" stroke="#1E7A45"/>
+  <text x="600" y="366.5" class="mono" font-size="8" font-weight="700" text-anchor="middle" fill="#FFB020">OR</text>
+
+  <rect x="616" y="330" width="528" height="66" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="636" y="355" class="mono" font-size="9.5" font-weight="700" letter-spacing="1.2" fill="#FFB020">FROM YOUR PHONE</text>
+  <text x="636" y="376" class="sans" font-size="10.5" fill="#C4D8CA">SYSTEM -&gt; WEB CTRL, join CYDRA-CONTROL, open 192.168.4.1:8080, pair.</text>
+</svg>

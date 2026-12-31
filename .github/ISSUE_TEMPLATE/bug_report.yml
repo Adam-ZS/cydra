@@ -6,22 +6,69 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. Please include enough detail that the issue can
-        be reproduced without guessing.
-  - type: input
+        Thanks for the report. Please include enough detail to reproduce the
+        issue without guessing. Check the FAQ (`docs/FAQ.md`), the hardware
+        guide (`docs/HARDWARE.md`), and the testing notes (`docs/TESTING.md`)
+        first.
+
+        Use only your own equipment or networks you are authorized to test, and
+        remove real captured credentials, real SSIDs or BSSIDs, personal data,
+        and local file paths from logs and screenshots before posting.
+  - type: dropdown
     id: board
     attributes:
       label: Board
       description: Which CYD variant are you using?
-      placeholder: ESP32-2432S028R (2.8") / ESP32-3248S035 (3.5")
+      options:
+        - ESP32-2432S028R (2.8")
+        - ESP32-3248S035 (3.5")
+        - Other CYD-like board (not covered by the build flags)
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: Environment and panel driver
+      description: Which PlatformIO environment and driver flag match the build you flashed?
+      placeholder: cyd28 / ILI9341_2_DRIVER, or cyd35 / ST7796_DRIVER
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Cydra version
-      description: Shown in SYSTEM → ABOUT.
-      placeholder: v0.2.0
+      description: Shown in SYSTEM -> ABOUT and in the serial boot banner.
+      placeholder: "0.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How was the firmware installed?
+      options:
+        - PlatformIO upload (pio run -e cyd28 / cyd35 -t upload)
+        - Prebuilt merged image flashed at offset 0x0
+        - Arduino IDE
+        - Other or not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Build / flashing / boot
+        - Touch / display / themes
+        - Wi-Fi scan / recon
+        - Deauth / beacon / floods
+        - Evil Portal / captive portal
+        - Pass Test / Saved Creds / WPS
+        - Phone dashboard / pairing / hotspot
+        - SD card
+        - BLE scan / BLE spam / BLE keyboard
+        - Arcade games
+        - System / deep sleep / brightness
+        - Documentation
     validations:
       required: true
   - type: textarea
@@ -34,7 +81,7 @@ body:
     id: actual
     attributes:
       label: What happened?
-      description: Include the serial log if there is one.
+      description: Include exact on-screen text if there is one.
     validations:
       required: true
   - type: textarea
@@ -46,8 +93,30 @@ body:
         2. Open WI-FI
         3. Tap WI-FI SCAN
         4. ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: PlatformIO version and host OS
+      placeholder: PlatformIO 6.x on Linux / macOS / Windows
+  - type: textarea
+    id: serial
+    attributes:
+      label: Serial log or decoded backtrace
+      description: Optional. Paste lines from pio device monitor at 115200. Remove credentials, real SSIDs or BSSIDs, and personal data.
+      render: shell
   - type: textarea
     id: extra
     attributes:
       label: Anything else?
-      description: Photos of the screen help with visual issues.
+      description: Photos of the screen help with visual issues. Remove any captured values or personal data before uploading.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and read the FAQ and testing docs.
+          required: true
+        - label: I tested only on equipment and networks I own or am authorized to test, and I removed real credentials and personal data from this report.
+          required: true

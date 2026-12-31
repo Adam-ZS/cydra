@@ -8,6 +8,7 @@ namespace modules {
 void smiley(UI &ui);
 void wifiScan(UI &ui);
 void bleScan(UI &ui);
+void bleSpam(UI &ui);
 void systemInfo(UI &ui);
 void touchTest(UI &ui);
 void colorTest(UI &ui);

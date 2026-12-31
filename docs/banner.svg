@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" role="img" aria-labelledby="bannerTitle bannerDesc">
+  <title id="bannerTitle">Cydra Field Lens</title>
+  <desc id="bannerDesc">Cydra: pocket wireless assessment console for the ESP32 Cheap Yellow Display. 16 tools (14 radio tools + 2 touch diagnostics), BLE, Evil Portal, 20 themes, phone dashboard.</desc>
+  <defs>
+    <pattern id="bGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#102019" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="bGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#35E07A" stop-opacity=".24"/>
+      <stop offset="55%" stop-color="#35E07A" stop-opacity=".07"/>
+      <stop offset="100%" stop-color="#35E07A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bMark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#48FF9E"/>
+      <stop offset="100%" stop-color="#22B8CF"/>
+    </linearGradient>
+    <filter id="bBlur" x="-20%" y="-40%" width="140%" height="180%">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <style>
+      .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="360" fill="#05090A"/>
+  <rect width="1200" height="360" fill="url(#bGrid)"/>
+  <ellipse cx="1000" cy="190" rx="360" ry="240" fill="url(#bGlow)"/>
+
+  <!-- Left: wordmark block -->
+  <text x="64" y="66" class="mono" font-size="11" font-weight="700" letter-spacing="2.2" fill="#48FF9E" fill-opacity=".9">ESP32 CHEAP YELLOW DISPLAY  //  FIELD TOOL</text>
+
+  <text x="60" y="184" class="mono" font-size="118" font-weight="700" letter-spacing="4" fill="#35E07A" fill-opacity=".55" filter="url(#bBlur)">CYDRA</text>
+  <text x="60" y="184" class="mono" font-size="118" font-weight="700" letter-spacing="4" fill="#48FF9E">CYDRA</text>
+
+  <line x1="64" y1="208" x2="470" y2="208" stroke="#1E7A45" stroke-width="2"/>
+  <line x1="64" y1="208" x2="142" y2="208" stroke="#FFB020" stroke-width="3"/>
+
+  <text x="64" y="242" class="mono" font-size="24" font-weight="700" letter-spacing="4" fill="#FFB020">FIELD LENS</text>
+  <text x="64" y="274" class="sans" font-size="18" fill="#D7E4DA">Pocket wireless assessment console for the ESP32 CYD.</text>
+
+  <!-- Feature chips -->
+  <g class="mono" font-size="11" font-weight="700" fill="#48FF9E">
+    <rect x="64" y="292" width="210" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+    <text x="76" y="309">16 TOOLS: 14 RADIO + 2 TOUCH</text>
+    <rect x="282" y="292" width="98" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+    <text x="294" y="309">EVIL PORTAL</text>
+    <rect x="388" y="292" width="48" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+    <text x="400" y="309">BLE</text>
+    <rect x="444" y="292" width="86" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+    <text x="456" y="309">20 THEMES</text>
+    <rect x="538" y="292" width="126" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+    <text x="550" y="309">PHONE DASHBOARD</text>
+  </g>
+
+  <text x="64" y="343" class="mono" font-size="10" letter-spacing="1.4" fill="#7E9A8B">OPEN SOURCE  //  MIT LICENSE  //  AUTHORIZED TESTING ONLY</text>
+
+  <!-- Right: lens emblem above the board -->
+  <g>
+    <circle cx="1086" cy="82" r="58" fill="#35E07A" fill-opacity=".07"/>
+    <circle cx="1086" cy="82" r="42" fill="#07110D" stroke="#48FF9E" stroke-width="2.5"/>
+    <polygon points="1086,55 1109.4,68.5 1109.4,95.5 1086,109 1062.6,95.5 1062.6,68.5" fill="none" stroke="#268458" stroke-width="1.6"/>
+    <g stroke="#268458" stroke-width="1.6" stroke-linecap="round">
+      <line x1="1086" y1="55" x2="1095.5" y2="76.5"/>
+      <line x1="1109.4" y1="68.5" x2="1095.5" y2="87.5"/>
+      <line x1="1109.4" y1="95.5" x2="1086" y2="93"/>
+      <line x1="1086" y1="109" x2="1076.5" y2="87.5"/>
+      <line x1="1062.6" y1="95.5" x2="1076.5" y2="76.5"/>
+      <line x1="1062.6" y1="68.5" x2="1086" y2="71"/>
+    </g>
+    <circle cx="1086" cy="82" r="11" fill="#0A1A13" stroke="#FFB020" stroke-opacity=".6" stroke-width="1.4"/>
+    <circle cx="1086" cy="82" r="4.5" fill="#FFB020"/>
+  </g>
+
+  <!-- Board silhouette -->
+  <g>
+    <rect x="774" y="176" width="20" height="26" rx="4" fill="#172629" stroke="#2F4448"/>
+    <rect x="774" y="212" width="20" height="26" rx="4" fill="#172629" stroke="#2F4448"/>
+
+    <rect x="790" y="130" width="330" height="204" rx="14" fill="#0D1719" stroke="#9A6416" stroke-width="2"/>
+
+    <!-- header pins -->
+    <g fill="#C98A22">
+      <rect x="812" y="119" width="12" height="14" rx="2"/>
+      <rect x="834" y="119" width="12" height="14" rx="2"/>
+      <rect x="856" y="119" width="12" height="14" rx="2"/>
+      <rect x="878" y="119" width="12" height="14" rx="2"/>
+      <rect x="900" y="119" width="12" height="14" rx="2"/>
+      <rect x="922" y="119" width="12" height="14" rx="2"/>
+      <rect x="944" y="119" width="12" height="14" rx="2"/>
+      <rect x="966" y="119" width="12" height="14" rx="2"/>
+      <rect x="988" y="119" width="12" height="14" rx="2"/>
+      <rect x="1010" y="119" width="12" height="14" rx="2"/>
+    </g>
+
+    <!-- screen -->
+    <rect x="810" y="148" width="290" height="166" rx="6" fill="#05090A" stroke="#268458" stroke-width="1.5"/>
+
+    <g class="mono">
+      <text x="822" y="168" font-size="13" font-weight="700" fill="#48FF9E">CYDRA</text>
+      <text x="870" y="168" font-size="10" fill="#7E9A8B">/ LENS</text>
+      <line x1="810" y1="176" x2="1100" y2="176" stroke="#48FF9E" stroke-opacity=".55"/>
+    </g>
+
+    <!-- screen tiles -->
+    <g>
+      <rect x="818" y="184" width="133" height="50" rx="6" fill="#0D181A" stroke="#1C2B2F"/>
+      <rect x="826" y="191" width="22" height="13" rx="3" fill="#FFB020"/>
+      <text x="829.5" y="200.5" class="mono" font-size="8" font-weight="700" fill="#05090A">01</text>
+      <text x="826" y="219" class="mono" font-size="12" font-weight="700" fill="#E0FAEC">WI-FI</text>
+      <text x="826" y="229" class="mono" font-size="7" fill="#7E9A8B">16 tools</text>
+
+      <rect x="959" y="184" width="133" height="50" rx="6" fill="#0D181A" stroke="#1C2B2F"/>
+      <rect x="967" y="191" width="22" height="13" rx="3" fill="#FFB020"/>
+      <text x="970.5" y="200.5" class="mono" font-size="8" font-weight="700" fill="#05090A">02</text>
+      <text x="967" y="219" class="mono" font-size="12" font-weight="700" fill="#E0FAEC">BLE</text>
+      <text x="967" y="229" class="mono" font-size="7" fill="#7E9A8B">advert scan</text>
+
+      <rect x="818" y="240" width="133" height="50" rx="6" fill="#0D181A" stroke="#1C2B2F"/>
+      <rect x="826" y="247" width="22" height="13" rx="3" fill="#FFB020"/>
+      <text x="829.5" y="256.5" class="mono" font-size="8" font-weight="700" fill="#05090A">03</text>
+      <text x="826" y="275" class="mono" font-size="12" font-weight="700" fill="#E0FAEC">TOOLS</text>
+      <text x="826" y="285" class="mono" font-size="7" fill="#7E9A8B">games + SD</text>
+
+      <rect x="959" y="240" width="133" height="50" rx="6" fill="#0D181A" stroke="#1C2B2F"/>
+      <rect x="967" y="247" width="22" height="13" rx="3" fill="#FFB020"/>
+      <text x="970.5" y="256.5" class="mono" font-size="8" font-weight="700" fill="#05090A">04</text>
+      <text x="967" y="275" class="mono" font-size="12" font-weight="700" fill="#E0FAEC">SYSTEM</text>
+      <text x="967" y="285" class="mono" font-size="7" fill="#7E9A8B">themes + web</text>
+    </g>
+
+    <text x="818" y="305" class="mono" font-size="7" fill="#7E9A8B">TAP A PANEL</text>
+
+    <!-- board markings + USB -->
+    <text x="822" y="327" class="mono" font-size="7" fill="#9A6416">ESP32-2432S028R</text>
+    <rect x="918" y="330" width="74" height="16" rx="4" fill="#16221F" stroke="#2B3A35"/>
+  </g>
+</svg>

@@ -17,6 +17,20 @@ bool TouchXPT::begin(int screenW, int screenH) {
   pinMode(TOUCH_IRQ, INPUT);
 
   loadCalibration();
+  // Sync with the panel: drop any stale latch/bridge state and sample a few
+  // times so a floating TOUCH_IRQ (GPIO36 has no pull-up) cannot seed a ghost
+  // press through the 80 ms bridge.
+  _hasLatch = false;
+  _wasDown = false;
+  _latchReleasedAt = 0;
+  _lastSeen = 0;
+  _lastX = _lastY = 0;
+  int rx, ry;
+  for (int i = 0; i < 3; i++) {
+    readRaw(rx, ry);
+    delay(2);
+  }
+  _lastSeen = 0;
   return true;
 }
 
@@ -94,7 +108,13 @@ bool TouchXPT::readRaw(int &rx, int &ry) {
 
 bool TouchXPT::read(int &sx, int &sy) {
   int rx, ry;
-  if (!readRaw(rx, ry)) return false;
+  if (!readRaw(rx, ry)) {
+    if (_wasDown) {
+      _wasDown = false;
+      if (_hasLatch && !_latchReleasedAt) _latchReleasedAt = millis();
+    }
+    return false;
+  }
 
   if (!cal.valid) {
     int x = rx, y = ry;
@@ -131,7 +151,46 @@ bool TouchXPT::read(int &sx, int &sy) {
   if (sx >= _w) sx = _w - 1;
   if (sy < 0) sy = 0;
   if (sy >= _h) sy = _h - 1;
+
+  if (!_wasDown) {
+    _wasDown = true;
+    if (!_hasLatch || _latchReleasedAt) {
+      _latchX = sx;
+      _latchY = sy;
+      _hasLatch = true;
+      _latchReleasedAt = 0;
+    }
+  }
   return true;
+}
+
+bool TouchXPT::hasLatch() const {
+  constexpr uint32_t kLatchMs = 50;
+  if (!_hasLatch) return false;
+  return !(_latchReleasedAt && millis() - _latchReleasedAt > kLatchMs);
+}
+
+bool TouchXPT::peekLatch(int &x, int &y) const {
+  if (!hasLatch()) return false;
+  x = _latchX;
+  y = _latchY;
+  return true;
+}
+
+bool TouchXPT::takeTap(int &x, int &y) {
+  int rx, ry;
+  read(rx, ry);  // sample, so taps are caught even if the caller never reads
+  if (!peekLatch(x, y)) {
+    if (_hasLatch) clearLatch();
+    return false;
+  }
+  clearLatch();
+  return true;
+}
+
+void TouchXPT::clearLatch() {
+  _hasLatch = false;
+  _latchReleasedAt = 0;
 }
 
 bool TouchXPT::readSmooth(int &sx, int &sy) {

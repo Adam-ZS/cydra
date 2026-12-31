@@ -30,6 +30,14 @@ public:
   bool readSmooth(int &sx, int &sy); // EMA-filtered, for drags and paddles
   bool pressed();
 
+  // Latched-tap API: a valid down edge is remembered until consumed, so a
+  // slow loop still sees the tap even after the finger has lifted. Drag reads
+  // (read/readSmooth/pressed) are unaffected.
+  bool takeTap(int &x, int &y);       // true once per tap; consumes the latch
+  bool peekLatch(int &x, int &y) const;
+  bool hasLatch() const;
+  void clearLatch();
+
   int rawX() const { return _rawX; }
   int rawY() const { return _rawY; }
 
@@ -50,4 +58,8 @@ private:
   int _lastY = 0;
   uint32_t _lastSeen = 0;
   float _emaX = -1, _emaY = -1;
+  bool _hasLatch = false;
+  bool _wasDown = false;
+  int _latchX = 0, _latchY = 0;
+  uint32_t _latchReleasedAt = 0;
 };

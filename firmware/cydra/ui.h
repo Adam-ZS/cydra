@@ -5,6 +5,10 @@
 #include "config.h"
 #include "touch.h"
 
+// Right-hand rail: every list/menu draws its pager inside this band and only
+// taps that land inside it page, so row hitboxes never collide with the rail.
+#define UI_GUTTER 24
+
 class UI {
 public:
   bool begin();
@@ -12,7 +16,9 @@ public:
   TouchXPT &touch() { return _touch; }
 
   void splash();
-  void janeSplash();
+  // Fills the screen with C_BG and paints the active theme's background
+  // pattern. Screens that used fillScreen(C_BG) can call this instead.
+  void paintBackground();
   void header(const char *title, bool back = true);
   void footer(const char *hint);
   void termText(const char *s, int x, int y, uint8_t size, uint16_t fg,
@@ -32,10 +38,24 @@ public:
   int menu(const char *title, const char *const *items, int count,
            bool back = false);
 
+  // Shared rounded button: state 0 = normal, 1 = hot/pressed, 2 = disabled.
+  // Drawn bounds are exactly (x, y, w, h).
+  void button(int x, int y, int w, int h, const char *label,
+              uint8_t state = 0, uint8_t textSize = 2);
+  // Small rounded status pill (headers, badges).
+  void pill(int x, int y, int w, int h, const char *text, uint16_t fg,
+            uint16_t bg);
+
   bool waitTap(int &x, int &y, bool allowBoot = true);
   bool backTapped();
+  // Non-blocking exit poll for long-running loops: debounced BOOT hold OR a
+  // latched tap in the header band (y < HEADER_H + 8, whole width). With
+  // anyTap=true any latched tap counts. Consumes the latch when it returns
+  // true; draws nothing.
+  bool exitRequested(bool anyTap = false);
   bool isBack(int x, int y) const {
-    return _backShown && y < HEADER_H;  // any tap in the header band leaves
+    // Any tap in the header band (plus a little finger slop) leaves.
+    return _backShown && y >= 0 && y < HEADER_H + 8;
   }
   // Full screen explainer. Returns false when BOOT asks to go back.
   bool intro(const char *title, const char *body);
@@ -51,10 +71,15 @@ public:
   void backlightOff();
 
   void drawPenguin(int x, int y, int scale = 1);
+  void drawDolphin(int x, int y, int scale = 1, int phase = 0);
+  void drawShark(int x, int y, int scale = 1, int phase = 0);
   void drawBrand(int x, int y, bool big);
-  void drawAfMark(int x, int y, int scale = 1);
+  void drawAperture(int x, int y, int scale = 1);
   void glassPanel(int x, int y, int w, int h, int r, uint16_t base);
   void waitRelease(uint32_t maxMs = 400);
+  // Drain a held touch and (bounded) a held BOOT before an exiting screen
+  // hands control back, so the same press cannot land on the next screen.
+  void settleExit(uint32_t ms = 400);
   uint16_t shade(uint16_t c, int d);
   // Wireframe sphere. ang rotates the meridians; cheap enough to animate.
   void globe(int cx, int cy, int r, float ang, uint16_t col = C_GREEN);
@@ -64,14 +89,23 @@ public:
 private:
   bool waitRawPress(int &rx, int &ry);
   void drawCalTarget(int x, int y);
-  void drawHeart(int x, int y, int scale, uint16_t color);
   void drawTile(int x, int y, int w, int h, int index,
                 const char *label, const char *sub);
-  void drawIcon(int kind, int cx, int cy, uint16_t color);
+  void drawIcon(int kind, int cx, int cy, uint16_t color, uint16_t bg);
   void drawChevron(int x, int y, uint16_t color);
 
   TFT_eSPI _tft;
   TouchXPT _touch;
   bool _backShown = false;
+  int32_t _bootLowAt = -1;
+  bool _bootFired = false;
   uint8_t _brightness = 255;
 };
+
+// Palette hook kept for API compatibility. Themes now carry explicit,
+// contrast-checked colours, so polish is a no-op (it must never overwrite a
+// skin's explicit surfaces/accents).
+void uiPolishPalette(uint16_t p[11]);
+void uiPolishPalette();
+// Picker swatches: exact colours that themeApply() will install.
+void themePreviewColors(uint8_t i, uint16_t out[11]);

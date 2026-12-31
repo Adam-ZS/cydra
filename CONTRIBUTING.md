@@ -2,11 +2,12 @@
 
 Thanks for taking a look. Cydra is a small project, so the rules are short.
 
-## Scope
+## Scope and authorized use
 
 Cydra is an **authorized-testing toolkit** for the ESP32 Cheap Yellow Display.
-It includes passive survey tools and active wireless assessment tools. Keep
-contributions inside that documented scope:
+It includes passive survey tools and active wireless assessment tools. Use it
+only on networks and devices you own or have explicit, written permission to
+assess. Keep contributions inside that documented scope:
 
 - No hidden network activity, telemetry, or remote control.
 - No personal data collection, exfiltration, or bundled credentials.
@@ -15,32 +16,87 @@ contributions inside that documented scope:
   to test.
 - Keep the `CYDRA-CONTROL` dashboard local to the board's hotspot.
 
-Display, touch, storage, system, UI, and documentation improvements are always
+Display, touch, storage, system, radio, UI, and documentation improvements are
 welcome.
 
-## Before you open a PR
+## Public repository hygiene
 
-1. Build both targets:
+Everything in this repository is public. Before you push:
 
-   ```bash
-   pio run -e cyd28
-   pio run -e cyd35
-   ```
+- Do not include real captured credentials, real SSIDs or BSSIDs, tokens,
+  personal data, or local absolute paths in code, docs, issues, or screenshots.
+- Do not include private-build labels, personal marks or names, crude text, or
+  development-chat exports in the public tree. Keep private notes and tooling
+  blocklists outside the repository.
+- Keep the authorized-testing disclaimer intact in the README and docs. Do not
+  water down warnings about using the tools only on authorized systems.
+- Use plain ASCII punctuation in documentation: no em dashes or en dashes.
+- Do not commit build output, editor folders, or binaries; release images are
+  handled separately.
 
-2. Keep the diff focused. One topic per pull request.
-3. Match the existing style: two-space indent, `C_*` palette constants, no
-   dynamic allocation in hot paths.
-4. Test on real hardware when you can, and say which board and panel you used.
-5. Update `CHANGELOG.md` for user-visible changes.
+## Build
 
-## Reporting bugs
+PlatformIO is the supported build path. From the repository root:
 
-Include:
+```bash
+pio run -e cyd28
+pio run -e cyd35
+```
+
+If `pio` is not on your `PATH`, use your virtualenv binary (for example
+`.venv/bin/pio`). To keep PlatformIO's package cache inside the project:
+
+```bash
+PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd28
+PLATFORMIO_CORE_DIR="$PWD/.pio-core" pio run -e cyd35
+```
+
+Both environments must build for a pull request. For flashing, serial capture,
+static checks, and the manual hardware matrix, see [docs/TESTING.md](docs/TESTING.md).
+
+## Style
+
+- Follow `.editorconfig`: UTF-8, LF line endings, two-space indentation, no
+  trailing whitespace.
+- Match the surrounding C++ style and naming. Use the `C_*` palette globals for
+  colors so themes keep working; use `UI` helpers for headers, footers, buttons,
+  and text fitting.
+- Avoid dynamic allocation in radio and draw hot paths. Wi-Fi and NimBLE
+  callbacks use fixed buffers, critical sections where needed, and no heap
+  allocation.
+- Check layout on both panel widths (320 px and 480 px landscape) when a change
+  touches geometry, splash, menus, or overlays.
+- Keep comments accurate. If code changes behavior, update its comment in the
+  same diff.
+- Keep documentation factual and consistent with the code. Public docs must not
+  claim hardware verification for something that was not observed on hardware.
+
+## Testing and pull requests
+
+- Keep the diff focused: one topic per pull request.
+- Update `CHANGELOG.md` for user-visible changes, and update `README.md` or the
+  relevant `docs/` file when behavior or setup changes.
+- Run the build matrix and the checks in [docs/TESTING.md](docs/TESTING.md) that
+  apply to your change.
+- Test on real hardware when you can, and say which board and panel you used.
+  Report results as **hardware-verified**, **untested**, or **failed** with
+  steps and serial output. Use the pull request template checklist.
+- Do not include screenshots that show real credentials or unrelated personal
+  information.
+
+## Reporting bugs and requesting features
+
+Use the GitHub issue templates. For a bug report, include:
 
 - Board variant (2.8" or 3.5") and panel driver.
+- Cydra version from `SYSTEM -> ABOUT` and how you flashed it.
 - PlatformIO or Arduino IDE version.
 - What you expected, what happened, and the serial log if there is one.
-- A photo of the screen when the issue is visual.
+- A photo of the screen when the issue is visual, with any captured values
+  removed.
+
+For security issues in Cydra itself, do not open a public issue. Follow
+[SECURITY.md](SECURITY.md) and report privately.
 
 ## Code of conduct
 

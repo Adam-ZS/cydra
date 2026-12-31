@@ -1,3 +1,94 @@
+# Changelog
+
+## [0.4.0] - 2026-12-31
+
+### Added
+- Theme engine with 20 full-skin themes. Themes 0-17 keep their NVS
+  indices and layouts with upgraded explicit 15-colour contrast-checked
+  palettes (White remains the light theme); new theme 18 Dolphin (ocean
+  palette, waves and bubbles, pill shapes, wave header/footer, original
+  procedural dolphin) and 19 Shark (deep-sea sonar palette, sonar rings,
+  teeth and scanlines, chamfer shapes, fin header, hazard footer, original
+  procedural shark). Skin hooks cover background patterns, panel/button
+  shapes, border ornaments, icon glyphs, header/footer/tile styles, brand
+  tag and animated mascots. `uiPolishPalette()` is now an explicit-palette
+  no-op override so saved skins are never recoloured.
+
+### Changed
+- Phone dashboard redesigned: sticky status header (mode, frames, channel),
+  grouped cards, confirm modals, toast feedback, 13-channel bars, dedicated
+  Pass Test / WPS scan+capture / Saved Credentials / SD cards, and
+  `SAVE SESSION MARKER` wording (`/cyd-log.txt` stores a timestamp, firmware
+  and credential count, never credential values).
+- Device Evil Portal: Android/iOS/Windows captive probe paths with per-probe
+  form posts, DHCP DNS option 6, hidden clone SSID entry, capture
+  confirmation no longer echoes the key, visitor IP and OS rows in the
+  dashboard portal card.
+- Device deauth: unicast kicks use client channel from RX metadata, reason
+  codes rotate, Target Deauth disables probe learning; WPS back exits cleanly
+  and Pixie skips hidden targets; Probe Sniff list pages.
+- Web/API: `/api/save` reports the marker-only result, WPS stop/start
+  validation, WPS scan parks on the control channel while a phone is
+  associated, UTF-8-safe JSON escaping, `sdReleased()` remount helper,
+  `saveCred()` append-then-newline trim.
+- UI/BLE/System: BLE HID server callback handling fixed, brightness label
+  width clamp, OPEN WIFI naming, deep sleep BOOT cancel check, SD log reads
+  the newest 260 lines, `waitTap()` waits for a held finger to release,
+  `CYDRA_VERSION` used in About, splash skip fixed.
+- Device Evil Portal cloning and radio tuning: a stored valid key now raises
+  a WPA2 clone with the exact SSID and target BSSID (saved profiles
+  auto-join); open targets get an exact open clone, hidden targets with a
+  typed name stay hidden on their own BSSID, and other targets without a
+  stored key fall back to an open AP named `<SSID> Guest` with its own BSSID.
+  Adds a 2 s calm start, 8 s quiet after a
+  join or auth/assoc frame, 6 s after capture, 500 ms channel re-pin, 100 TU
+  beacon interval, raw beacon supplement for open non-hidden clones, max TX
+  power restored on exit, DNS TTL 2 s, and direct 200 login HTML for
+  iOS/Android/Windows captive probes.
+- Phone dashboard Evil Portal: stored-key WPA2 clone with exact SSID; open
+  styles remain same-name, zero-width, `_Guest` and clone BSSID. Adds a
+  2.5 s calm start, join pause on STA-list changes, AP station events and
+  auth/assoc frames, unicast kicks to real-AP clients with a broadcast fallback only while no guest is on a non-exact-BSSID clone,
+  channel / 100 TU beacon / max TX power pinning restored on stop, DHCP DNS
+  option 6 set before DNS/HTTP, DNS TTL 2 s, and a deferred `/api/portal`
+  reply so the clone starts after the response is sent.
+- Games: Pong rewritten with a drag-anywhere touch paddle and tap
+  serve/pause; Snake (two-turn input buffer, tap pause, saved best), Orbit
+  (tap-to-reverse satellite, nodes and mines, saved best), Matrix (tap-column
+  surges), Reaction (session and all-time best) and Memory (4x4 tile match,
+  saved best) upgraded.
+- Build: `cyd35` now sets `-DUSE_HSPI_PORT=1` to match `cyd28`, keeping
+  TFT_eSPI on HSPI so the SD slot's VSPI bus is free.
+- Touch/UI: shared tap latch (`TouchXPT::takeTap()`) and `UI::exitRequested()`
+  helper for header X / BOOT checks in tool loops, on both builds.
+
+### Fixed
+- Web Evil Portal: added the `CLONE BSSID` twin (exact SSID + cloned BSSID),
+  with the stop/set_mac/start/verify sequence, post-softAP channel force, and
+  control-AP MAC restore on portal stop.
+- Web dashboard hopping while a phone is associated: home-channel park with
+  40 ms off-channel peeks for deauth-all, beacon, probe load and recon; live
+  channel in DS parameters for web beacons and probe-load frames.
+- Web Pass Test: open APs now wait 3.5 s for association, secured keys take
+  6.5 s each across the 12-key list, hits are saved to Saved Creds and the
+  captured rail.
+- Web visitor IP list: octets print in the correct order.
+- Hotspot password: removed the 8-character truncation from `readWebPass()`;
+  short stored values are only padded to the 8-character minimum. `/api/pass`
+  now matches the device rule (8-10 printable non-space characters).
+- Pass Test failed-BSSID cache: failures are recorded to NVS under
+  `cydpasstest/fail`, skipped on later sweeps, counted as `skipped` in the
+  results, and wiped by `CLEAR FAILED`.
+- Probe Flood: random MAC + fresh random SSID per frame, DS parameter set to
+  the current channel, little-endian sequence fields. Auth Flood sequence
+  fields fixed to little-endian as well (both firmwares).
+- WPS survey: results now paginate with the right-gutter arrows.
+- BLE keyboard: `NimBLEHIDDevice` is freed before recreating and before
+  `NimBLEDevice::deinit`, stopping the per-session leak.
+- Boot splash: boot lines, READY and progress bar stack cleanly on both
+  240 px and 320 px panels. Menu taps tolerate finger jitter up to half a row
+  (`MENU_ROW_H / 2` vertical, 24 px horizontal).
+
 ## [0.3.16] - 2026-12-30
 
 ### Fixed
@@ -17,8 +108,8 @@
 ### Fixed
 - Evil Portal: every twin mode is a full clone (exact SSID + exact target
   BSSID, no TWIN SSID picker, no trailing-space/`_Guest`/`_` fallbacks).
-  BSSID clone uses the hardware-verified stop -> set_mac -> start -> verify
-  sequence; AP keeps the cloned MAC.
+  BSSID clone uses the stop -> set_mac -> start -> verify sequence; AP keeps
+  the cloned MAC.
 - Deauth now actually reaches clients while the portal is up: broadcast kick
   only while the clone has zero clients, unicast-only once a guest joined,
   removed the 5 s join lockout, 3 s quiet after a join, 6 s after a capture,
@@ -444,8 +535,8 @@ All notable changes to Cydra are recorded here. The format follows
 
 ### Removed
 
-- The old love-letter splash animation, the crude closing card, the AF mark, and
-  all legacy branding strings.
+- The legacy personal splash animation, closing card, and old branding
+  strings.
 
 ## [0.1.0] - 2026-12-01
 

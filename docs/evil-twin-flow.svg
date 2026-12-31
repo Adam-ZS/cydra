@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="1200" height="460" role="img" aria-labelledby="etTitle etDesc">
+  <title id="etTitle">Evil Portal flow</title>
+  <desc id="etDesc">Four stage captive-portal assessment flow: client, clone AP raised by the CYD, captive login page, and credentials saved on the device.</desc>
+  <defs>
+    <pattern id="etGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#102019" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="etGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#35E07A" stop-opacity=".13"/>
+      <stop offset="100%" stop-color="#35E07A" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="etArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9 Z" fill="#FFB020"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="460" fill="#05090A"/>
+  <rect width="1200" height="460" fill="url(#etGrid)"/>
+  <ellipse cx="600" cy="220" rx="540" ry="200" fill="url(#etGlow)"/>
+
+  <!-- Header -->
+  <text x="56" y="58" class="mono" font-size="24" font-weight="700" letter-spacing="3" fill="#48FF9E">EVIL PORTAL FLOW</text>
+  <text x="56" y="84" class="sans" font-size="13" fill="#8FA89A">Authorized captive-portal assessment, fully on the board. Nothing leaves the device.</text>
+  <rect x="902" y="40" width="242" height="26" rx="13" fill="#141008" stroke="#9A6416"/>
+  <text x="1023" y="57" class="mono" font-size="10" font-weight="700" letter-spacing="1.2" text-anchor="middle" fill="#FFB020">LAB / OWN DEVICES ONLY</text>
+
+  <!-- ===== CARD 1: CLIENT ===== -->
+  <rect x="56" y="124" width="239" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="72" y="140" width="34" height="18" rx="4" fill="#FFB020"/>
+  <text x="89" y="153" class="mono" font-size="9" font-weight="700" text-anchor="middle" fill="#05090A">01</text>
+  <text x="279" y="153" class="mono" font-size="8.5" text-anchor="end" fill="#7E9A8B">CLIENT</text>
+  <rect x="74" y="174" width="28" height="46" rx="6" fill="#07110D" stroke="#48FF9E" stroke-width="2"/>
+  <line x1="82" y1="213" x2="94" y2="213" stroke="#FFB020" stroke-width="2" stroke-linecap="round"/>
+  <g fill="none" stroke="#268458" stroke-width="2" stroke-linecap="round">
+    <path d="M79 193 A9 9 0 0 1 97 193"/>
+  </g>
+  <circle cx="88" cy="197" r="2.2" fill="#48FF9E"/>
+  <text x="72" y="246" class="mono" font-size="15" font-weight="700" fill="#E0FAEC">CLIENT</text>
+  <text x="72" y="268" class="sans" font-size="10.5" fill="#8FA89A">A nearby phone probes for its</text>
+  <text x="72" y="283" class="sans" font-size="10.5" fill="#8FA89A">saved network and joins the</text>
+  <text x="72" y="298" class="sans" font-size="10.5" fill="#8FA89A">clone when it matches.</text>
+
+  <!-- ===== CARD 2: CLONE AP ===== -->
+  <rect x="339" y="124" width="239" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="355" y="140" width="34" height="18" rx="4" fill="#FFB020"/>
+  <text x="372" y="153" class="mono" font-size="9" font-weight="700" text-anchor="middle" fill="#05090A">02</text>
+  <text x="562" y="153" class="mono" font-size="8.5" text-anchor="end" fill="#7E9A8B">SOFTAP</text>
+  <rect x="357" y="180" width="44" height="32" rx="4" fill="#0D1719" stroke="#C98A22" stroke-width="1.8"/>
+  <rect x="362" y="185" width="34" height="18" rx="2" fill="#05090A" stroke="#1E7A45"/>
+  <line x1="368" y1="216" x2="390" y2="216" stroke="#C98A22" stroke-width="2" stroke-linecap="round"/>
+  <g fill="none" stroke="#48FF9E" stroke-width="2" stroke-linecap="round">
+    <path d="M407 186 A14 14 0 0 1 421 172"/>
+    <path d="M407 193 A7 7 0 0 1 414 186"/>
+  </g>
+  <circle cx="410" cy="197" r="2.4" fill="#FFB020"/>
+  <text x="355" y="246" class="mono" font-size="15" font-weight="700" fill="#E0FAEC">CLONE AP</text>
+  <text x="355" y="268" class="sans" font-size="10.5" fill="#8FA89A">Stored key: WPA2 clone with</text>
+  <text x="355" y="283" class="sans" font-size="10.5" fill="#8FA89A">exact SSID + BSSID. No key: open</text>
+  <text x="355" y="298" class="sans" font-size="10.5" fill="#8FA89A">&lt;SSID&gt; Guest fallback.</text>
+
+  <!-- ===== CARD 3: CAPTIVE LOGIN ===== -->
+  <rect x="622" y="124" width="239" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="638" y="140" width="34" height="18" rx="4" fill="#FFB020"/>
+  <text x="655" y="153" class="mono" font-size="9" font-weight="700" text-anchor="middle" fill="#05090A">03</text>
+  <text x="845" y="153" class="mono" font-size="8.5" text-anchor="end" fill="#7E9A8B">HTTP :80 + DNS</text>
+  <rect x="640" y="176" width="46" height="40" rx="5" fill="#07110D" stroke="#48FF9E" stroke-width="2"/>
+  <line x1="640" y1="186" x2="686" y2="186" stroke="#268458" stroke-width="1.6"/>
+  <circle cx="646" cy="181" r="1.4" fill="#FFB020"/>
+  <circle cx="651" cy="181" r="1.4" fill="#268458"/>
+  <rect x="652" y="195" width="22" height="13" rx="2" fill="none" stroke="#FFB020" stroke-width="1.8"/>
+  <circle cx="660" cy="201" r="1.8" fill="#FFB020"/>
+  <text x="638" y="246" class="mono" font-size="15" font-weight="700" fill="#E0FAEC">CAPTIVE LOGIN</text>
+  <text x="638" y="268" class="sans" font-size="10.5" fill="#8FA89A">DNS + HTTP answer iOS, Android</text>
+  <text x="638" y="283" class="sans" font-size="10.5" fill="#8FA89A">and Windows probes with the</text>
+  <text x="638" y="298" class="sans" font-size="10.5" fill="#8FA89A">login page on port 80.</text>
+
+  <!-- ===== CARD 4: SAVED CREDS ===== -->
+  <rect x="905" y="124" width="239" height="192" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="921" y="140" width="34" height="18" rx="4" fill="#FFB020"/>
+  <text x="938" y="153" class="mono" font-size="9" font-weight="700" text-anchor="middle" fill="#05090A">04</text>
+  <text x="1128" y="153" class="mono" font-size="8.5" text-anchor="end" fill="#7E9A8B">NVS</text>
+  <rect x="923" y="176" width="46" height="40" rx="5" fill="#07110D" stroke="#48FF9E" stroke-width="2"/>
+  <circle cx="931" cy="189" r="2.2" fill="#FFB020"/>
+  <circle cx="931" cy="199" r="2.2" fill="#FFB020"/>
+  <circle cx="931" cy="209" r="2.2" fill="#268458"/>
+  <line x1="938" y1="189" x2="961" y2="189" stroke="#48FF9E" stroke-width="2" stroke-linecap="round"/>
+  <line x1="938" y1="199" x2="956" y2="199" stroke="#48FF9E" stroke-width="2" stroke-linecap="round"/>
+  <line x1="938" y1="209" x2="953" y2="209" stroke="#268458" stroke-width="2" stroke-linecap="round"/>
+  <text x="921" y="246" class="mono" font-size="15" font-weight="700" fill="#E0FAEC">SAVED CREDS</text>
+  <text x="921" y="268" class="sans" font-size="10.5" fill="#8FA89A">Key lands in NVS and the live</text>
+  <text x="921" y="283" class="sans" font-size="10.5" fill="#8FA89A">device rail. Visitor pages never</text>
+  <text x="921" y="298" class="sans" font-size="10.5" fill="#8FA89A">echo the submitted key.</text>
+
+  <!-- ===== ARROWS ===== -->
+  <g stroke="#FFB020" stroke-width="2" marker-end="url(#etArrow)">
+    <line x1="301" y1="220" x2="329" y2="220"/>
+    <line x1="584" y1="220" x2="612" y2="220"/>
+    <line x1="867" y1="220" x2="895" y2="220"/>
+  </g>
+  <g class="mono" font-size="7.5" text-anchor="middle" fill="#FFB020">
+    <text x="317" y="210">probe</text>
+    <text x="600" y="210">captive</text>
+    <text x="883" y="210">submit</text>
+  </g>
+
+  <!-- ===== BEHAVIOR STRIP ===== -->
+  <rect x="56" y="338" width="1088" height="88" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <line x1="328" y1="352" x2="328" y2="412" stroke="#1C2B2F"/>
+  <line x1="600" y1="352" x2="600" y2="412" stroke="#1C2B2F"/>
+  <line x1="872" y1="352" x2="872" y2="412" stroke="#1C2B2F"/>
+
+  <text x="78" y="364" class="mono" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFB020">CALM WINDOW</text>
+  <text x="78" y="383" class="sans" font-size="10.5" fill="#C4D8CA">2 s start on device,</text>
+  <text x="78" y="398" class="sans" font-size="10.5" fill="#C4D8CA">2.5 s on dashboard.</text>
+
+  <text x="350" y="364" class="mono" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFB020">QUIET ON ACTIVITY</text>
+  <text x="350" y="383" class="sans" font-size="10.5" fill="#C4D8CA">8 s after join or auth,</text>
+  <text x="350" y="398" class="sans" font-size="10.5" fill="#C4D8CA">6 s after a captured key.</text>
+
+  <text x="622" y="364" class="mono" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFB020">CHANNEL + BEACONS</text>
+  <text x="622" y="383" class="sans" font-size="10.5" fill="#C4D8CA">Channel pinned, 100 TU</text>
+  <text x="622" y="398" class="sans" font-size="10.5" fill="#C4D8CA">beacons, TX cap restored.</text>
+
+  <text x="894" y="364" class="mono" font-size="9.5" font-weight="700" letter-spacing="1" fill="#FFB020">CAPTIVE DNS + HTTP</text>
+  <text x="894" y="383" class="sans" font-size="10.5" fill="#C4D8CA">DNS option 6, TTL 2 s;</text>
+  <text x="894" y="398" class="sans" font-size="10.5" fill="#C4D8CA">probe hosts answer directly.</text>
+
+  <text x="600" y="446" class="mono" font-size="9.5" letter-spacing="1.2" text-anchor="middle" fill="#7E9A8B">AUTHORIZED TESTING ONLY  //  NETWORKS YOU OWN OR HAVE WRITTEN PERMISSION TO ASSESS</text>
+</svg>

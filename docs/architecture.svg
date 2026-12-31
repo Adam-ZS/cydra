@@ -1,0 +1,171 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" role="img" aria-labelledby="arTitle arDesc">
+  <title id="arTitle">Cydra architecture</title>
+  <desc id="arDesc">Data flow diagram: the ESP32 CYD board running Cydra firmware connects to the 2.4 GHz Wi-Fi radio, BLE 4.2, the CYDRA-CONTROL phone dashboard, TFT and touch, microSD and NVS flash.</desc>
+  <defs>
+    <pattern id="arGrid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#102019" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="arGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#35E07A" stop-opacity=".15"/>
+      <stop offset="100%" stop-color="#35E07A" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 1 L9 5 L0 9 Z" fill="#FFB020"/>
+    </marker>
+    <style>
+      .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; }
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="620" fill="#05090A"/>
+  <rect width="1200" height="620" fill="url(#arGrid)"/>
+  <ellipse cx="600" cy="300" rx="470" ry="280" fill="url(#arGlow)"/>
+
+  <!-- Header -->
+  <text x="56" y="58" class="mono" font-size="24" font-weight="700" letter-spacing="3" fill="#48FF9E">ARCHITECTURE</text>
+  <text x="56" y="84" class="sans" font-size="13" fill="#8FA89A">Everything runs on the board: no laptop, no cloud account, no external service.</text>
+  <rect x="920" y="40" width="224" height="26" rx="13" fill="#0B1512" stroke="#1E7A45"/>
+  <text x="1032" y="57" class="mono" font-size="10" font-weight="700" letter-spacing="1.2" text-anchor="middle" fill="#48FF9E">NO CLOUD // NO TELEMETRY</text>
+
+  <!-- ============ LEFT CARDS ============ -->
+  <!-- 2.4 GHz Wi-Fi -->
+  <rect x="56" y="128" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="72" y="144" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <g fill="none" stroke="#48FF9E" stroke-width="1.8" stroke-linecap="round">
+    <path d="M78.5 157.5 A11 11 0 0 1 95.5 157.5"/>
+    <path d="M81.5 161.5 A7 7 0 0 1 92.5 161.5"/>
+    <path d="M84.5 165.5 A3 3 0 0 1 89.5 165.5"/>
+  </g>
+  <circle cx="87" cy="169" r="1.6" fill="#FFB020"/>
+  <text x="110" y="158" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">2.4 GHz WI-FI</text>
+  <text x="328" y="158" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">802.11</text>
+  <text x="72" y="194" class="sans" font-size="11" fill="#C4D8CA">Raw 802.11 frames + SoftAP.</text>
+  <text x="72" y="212" class="sans" font-size="11" fill="#8FA89A">Scan, deauth, beacon, portal, WPS, floods.</text>
+
+  <!-- BLE 4.2 -->
+  <rect x="56" y="244" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="72" y="260" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <g fill="none" stroke="#48FF9E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="87" y1="267" x2="87" y2="283"/>
+    <path d="M87 267 L95 273 L79 279"/>
+    <path d="M87 283 L95 277 L79 271"/>
+  </g>
+  <text x="110" y="274" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">BLE 4.2</text>
+  <text x="328" y="274" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">NIMBLE</text>
+  <text x="72" y="310" class="sans" font-size="11" fill="#C4D8CA">Advert scan, spam payloads, HID keys.</text>
+  <text x="72" y="328" class="sans" font-size="11" fill="#8FA89A">Apple, Fast Pair, Swift Pair; CYDRA KEYS.</text>
+
+  <!-- Phone dashboard -->
+  <rect x="56" y="360" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="72" y="376" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <rect x="81" y="381" width="12" height="20" rx="2.5" fill="none" stroke="#48FF9E" stroke-width="1.8"/>
+  <line x1="85" y1="397" x2="89" y2="397" stroke="#FFB020" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="110" y="390" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">PHONE DASHBOARD</text>
+  <text x="328" y="390" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">SOFTAP</text>
+  <text x="72" y="426" class="sans" font-size="11" fill="#C4D8CA">CYDRA-CONTROL hotspot, HTTP :8080.</text>
+  <text x="72" y="444" class="sans" font-size="11" fill="#8FA89A">Pair-code gated, offline, mobile-first.</text>
+
+  <!-- ============ CENTER BOARD ============ -->
+  <g>
+    <rect x="404" y="128" width="392" height="352" rx="16" fill="#0B1315" stroke="#9A6416" stroke-width="2"/>
+    <text x="424" y="160" class="mono" font-size="14" font-weight="700" letter-spacing="1" fill="#48FF9E">CYD BOARD // ESP32</text>
+    <text x="776" y="160" class="mono" font-size="9" text-anchor="end" fill="#FFB020">160 MHZ // DUAL CORE</text>
+    <line x1="424" y1="170" x2="776" y2="170" stroke="#1C2B2F"/>
+
+    <rect x="420" y="180" width="360" height="256" rx="10" fill="#05090A" stroke="#268458" stroke-width="1.5"/>
+    <text x="436" y="204" class="mono" font-size="12" font-weight="700" fill="#E0FAEC">CYDRA FIRMWARE</text>
+    <text x="764" y="204" class="mono" font-size="9" text-anchor="end" fill="#FFB020">v0.4.0</text>
+
+    <rect x="434" y="216" width="332" height="46" rx="7" fill="#0D1719" stroke="#1C2B2F"/>
+    <text x="446" y="235" class="mono" font-size="10.5" font-weight="700" fill="#48FF9E">UI + THEME</text>
+    <text x="446" y="251" class="sans" font-size="9.5" fill="#8FA89A">Home grid, card menus, 20 full-skin themes, touch</text>
+
+    <rect x="434" y="268" width="332" height="46" rx="7" fill="#0D1719" stroke="#1C2B2F"/>
+    <text x="446" y="287" class="mono" font-size="10.5" font-weight="700" fill="#48FF9E">MODULES</text>
+    <text x="446" y="303" class="sans" font-size="9.5" fill="#8FA89A">Wi-Fi scan, BLE, SD browser, tests, 6 games</text>
+
+    <rect x="434" y="320" width="332" height="46" rx="7" fill="#0D1719" stroke="#1C2B2F"/>
+    <text x="446" y="339" class="mono" font-size="10.5" font-weight="700" fill="#48FF9E">WIFI_TESTS</text>
+    <text x="446" y="355" class="sans" font-size="9.5" fill="#8FA89A">Deauth, beacon, portal, WPS, Pass Test, floods</text>
+
+    <rect x="434" y="372" width="332" height="46" rx="7" fill="#0D1719" stroke="#1C2B2F"/>
+    <text x="446" y="391" class="mono" font-size="10.5" font-weight="700" fill="#48FF9E">WEBUI</text>
+    <text x="446" y="407" class="sans" font-size="9.5" fill="#8FA89A">CYDRA // CONTROL on :8080, pair-code API</text>
+
+    <text x="600" y="462" class="mono" font-size="8.5" letter-spacing="1.2" text-anchor="middle" fill="#9A6416">ESP32-2432S028R / ESP32-3248S035</text>
+  </g>
+
+  <!-- ============ RIGHT CARDS ============ -->
+  <!-- TFT + touch -->
+  <rect x="856" y="128" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="872" y="144" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <rect x="878" y="150" width="18" height="13" rx="2" fill="none" stroke="#48FF9E" stroke-width="1.8"/>
+  <line x1="883" y1="169" x2="891" y2="169" stroke="#FFB020" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="910" y="158" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">TFT + TOUCH</text>
+  <text x="1128" y="158" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">HSPI</text>
+  <text x="872" y="194" class="sans" font-size="11" fill="#C4D8CA">ILI9341 / ST7796 panel + backlight.</text>
+  <text x="872" y="212" class="sans" font-size="11" fill="#8FA89A">XPT2046 touch + BOOT on GPIO 0.</text>
+
+  <!-- microSD -->
+  <rect x="856" y="244" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="872" y="260" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <g fill="none" stroke="#48FF9E" stroke-width="1.8" stroke-linejoin="round">
+    <path d="M882 268 H891 L895 272 V284 H882 Z"/>
+    <line x1="886" y1="276" x2="891" y2="276"/>
+    <line x1="886" y1="280" x2="891" y2="280"/>
+  </g>
+  <text x="910" y="274" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">microSD</text>
+  <text x="1128" y="274" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">VSPI</text>
+  <text x="872" y="310" class="sans" font-size="11" fill="#C4D8CA">FAT32 card browser and field log.</text>
+  <text x="872" y="328" class="sans" font-size="11" fill="#8FA89A">Session markers never store credentials.</text>
+
+  <!-- NVS -->
+  <rect x="856" y="360" width="288" height="100" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <rect x="872" y="376" width="30" height="30" rx="7" fill="#0F211D" stroke="#1E7A45"/>
+  <g fill="none" stroke="#48FF9E" stroke-width="1.8">
+    <rect x="879" y="384" width="16" height="14" rx="2.5"/>
+    <line x1="883" y1="384" x2="883" y2="379"/>
+    <line x1="891" y1="384" x2="891" y2="379"/>
+    <line x1="883" y1="398" x2="883" y2="403"/>
+    <line x1="891" y1="398" x2="891" y2="403"/>
+  </g>
+  <text x="910" y="390" class="mono" font-size="12.5" font-weight="700" fill="#48FF9E">NVS FLASH</text>
+  <text x="1128" y="390" class="mono" font-size="8.5" text-anchor="end" fill="#FFB020">PREFS</text>
+  <text x="872" y="426" class="sans" font-size="11" fill="#C4D8CA">Theme, calibration, brightness, settings.</text>
+  <text x="872" y="444" class="sans" font-size="11" fill="#8FA89A">Saved Creds and failed-key cache.</text>
+
+  <!-- ============ CONNECTORS ============ -->
+  <g stroke="#1E7A45" stroke-width="2" marker-start="url(#arArrow)" marker-end="url(#arArrow)">
+    <line x1="352" y1="178" x2="396" y2="178"/>
+    <line x1="352" y1="294" x2="396" y2="294"/>
+    <line x1="352" y1="410" x2="396" y2="410"/>
+    <line x1="804" y1="178" x2="848" y2="178"/>
+    <line x1="804" y1="294" x2="848" y2="294"/>
+    <line x1="804" y1="410" x2="848" y2="410"/>
+  </g>
+
+  <!-- ============ DATA PATH STRIP ============ -->
+  <rect x="56" y="500" width="1088" height="92" rx="12" fill="#0C1517" stroke="#1C2B2F"/>
+  <text x="76" y="524" class="mono" font-size="10" font-weight="700" letter-spacing="1.4" fill="#FFB020">ASSESSMENT DATA PATH</text>
+  <text x="1124" y="524" class="mono" font-size="9" text-anchor="end" fill="#7E9A8B">credentials stay on the board; SD gets a marker only</text>
+
+  <g class="mono" font-size="9.5" font-weight="700" text-anchor="middle">
+    <rect x="76" y="538" width="200" height="34" rx="8" fill="#0D1719" stroke="#1E7A45"/>
+    <text x="176" y="559" fill="#E0FAEC">TARGET AP / CLIENT</text>
+    <rect x="300" y="538" width="180" height="34" rx="8" fill="#0D1719" stroke="#1E7A45"/>
+    <text x="390" y="559" fill="#E0FAEC">CYDRA MODULE</text>
+    <rect x="504" y="538" width="160" height="34" rx="8" fill="#0D1719" stroke="#1E7A45"/>
+    <text x="584" y="559" fill="#E0FAEC">NVS STORE</text>
+    <rect x="688" y="538" width="200" height="34" rx="8" fill="#0D1719" stroke="#1E7A45"/>
+    <text x="788" y="559" fill="#E0FAEC">SAVED CREDS + DASH</text>
+    <rect x="912" y="538" width="210" height="34" rx="8" fill="#0D1719" stroke="#FFB020"/>
+    <text x="1017" y="559" fill="#FFB020">SD MARKER (NO SECRETS)</text>
+  </g>
+  <g stroke="#FFB020" stroke-width="1.8" marker-end="url(#arArrow)">
+    <line x1="280" y1="555" x2="296" y2="555"/>
+    <line x1="484" y1="555" x2="500" y2="555"/>
+    <line x1="668" y1="555" x2="684" y2="555"/>
+    <line x1="892" y1="555" x2="908" y2="555"/>
+  </g>
+</svg>

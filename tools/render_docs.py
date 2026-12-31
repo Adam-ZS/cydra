@@ -64,8 +64,10 @@ def screen_home():
     d.text((73, 10), "/", font=F(MONO, 10), fill=AMBER)
     d.text((83, 10), "LENS", font=F(MONO, 10), fill=MUTED)
 
-    labels = [("01", "WI-FI", "16 tools"), ("02", "BLE", "scan + HID"),
-              ("03", "TOOLS", "6 games + SD"), ("04", "SYSTEM", "themes + web")]
+    labels = [("01", "WI-FI", "16 tools: recon+test"),
+              ("02", "BLE", "advert scan"),
+              ("03", "TOOLS", "games + SD + test"),
+              ("04", "SYSTEM", "themes + web + info")]
     for i, (num, name, sub) in enumerate(labels):
         x = 8 + (i % 2) * 152
         y = 40 + (i // 2) * 96
@@ -77,7 +79,7 @@ def screen_home():
         d.line([(x + 8, y + 74), (x + 60, y + 74)], fill=GREEN_DIM)
 
     d.line([(0, 222), (W, 222)], fill=PANEL2)
-    d.text((8, 226), "17-18/18   X = BACK   TAP = OPEN", font=F(MONO, 8), fill=MUTED)
+    d.text((8, 226), "TAP A PANEL  //  FIELD LENS", font=F(MONO, 8), fill=MUTED)
     return im
 
 
@@ -117,7 +119,7 @@ def screen_theme():
     d = ImageDraw.Draw(im)
     d.text((8, 6), "PREVIEW", font=F(MONO_B, 17), fill=GREEN)
     d.line([(0, 31), (W, 31)], fill=GREEN)
-    d.text((12, 40), "2/18  Field Lens", font=F(MONO_B, 13), fill=GREEN)
+    d.text((12, 40), "1/20  Field Lens", font=F(MONO_B, 13), fill=GREEN)
 
     swatches = [("BG", BG), ("PANEL", PANEL), ("TEXT", TEXT),
                 ("ACCENT", GREEN), ("AMBER", AMBER), ("BAD", (255, 92, 92))]
@@ -128,7 +130,7 @@ def screen_theme():
         d.text((232, y + 4), "#%02X%02X%02X" % col, font=F(MONO, 8), fill=MUTED)
 
     d.line([(0, 222), (W, 222)], fill=PANEL2)
-    d.text((8, 226), "TAP = NEXT    BOOT = BACK", font=F(MONO, 8), fill=MUTED)
+    d.text((8, 226), "TAP A BUTTON   X = BACK", font=F(MONO, 8), fill=MUTED)
     return im
 
 
@@ -176,7 +178,7 @@ def banner():
     d.text((68, 316), "Pocket wireless assessment console",
            font=F(MONO, 22), fill=TEXT)
 
-    chips = ["16 TOOLS", "18 THEMES", "PHONE DASHBOARD", "ESP32 CYD"]
+    chips = ["16 TOOLS: 14 RADIO + 2 TOUCH", "20 THEMES", "PHONE DASHBOARD", "ESP32 CYD"]
     x = 68
     for c in chips:
         w = d.textlength(c, font=F(MONO_B, 13)) + 22
@@ -224,8 +226,10 @@ def social():
     d = ImageDraw.Draw(im)
     d.text((60, 150), "CYDRA", font=F(MONO_B, 96), fill=GREEN)
     d.text((62, 260), "FIELD LENS", font=F(MONO_B, 26), fill=AMBER)
-    d.text((62, 300), "16 tools. 18 themes. One yellow brick.",
+    d.text((62, 300), "16 tools. 20 themes. One yellow brick.",
            font=F(MONO, 20), fill=TEXT)
+    d.text((62, 330), "14 radio tools + 2 touch diagnostics, Evil Portal, BLE and six games.",
+           font=F(MONO, 13), fill=MUTED)
     dev = bezel(screen_home(), scale=1.5 if False else 2)
     dev = dev.resize((int(dev.width * 0.82), int(dev.height * 0.82)))
     drop_shadow(im, dev, (800, 90))

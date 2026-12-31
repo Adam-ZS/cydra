@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 28" width="150" height="28" role="img" aria-label="build: PlatformIO">
+  <title>build: PlatformIO</title>
+  <defs>
+    <style>
+      .m { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+  <rect x=".75" y=".75" width="148.5" height="26.5" rx="6" fill="#0B1512"/>
+  <path d="M57 1H144a5 5 0 0 1 5 5v16a5 5 0 0 1 -5 5H57z" fill="#0D2218"/>
+  <rect x=".75" y=".75" width="148.5" height="26.5" rx="6" fill="none" stroke="#1E7A45" stroke-width="1.5"/>
+  <line x1="57" y1="4" x2="57" y2="24" stroke="#1E7A45" stroke-width="1"/>
+  <text x="28.5" y="18.5" class="m" text-anchor="middle" fill="#9FB8AA">build</text>
+  <text x="103.5" y="18.5" class="m" text-anchor="middle" fill="#48FF9E">PlatformIO</text>
+</svg>

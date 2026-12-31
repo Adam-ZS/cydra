@@ -14,6 +14,10 @@ struct ClientRef {
 void sniffStart(const uint8_t *ap, uint8_t ch);
 void sniffStop();
 int sniffCopy(ClientRef *out, int max);
+void sniffSetCloneMac(const uint8_t *mac);
+bool sniffAssocPending();
+void wifiSetProbeLearning(bool on);
+bool sniffGuardProtected(const uint8_t *mac);
 void sendDeauth(const ClientRef &c);
 void openConnect(UI &ui);
 void deauth(UI &ui);

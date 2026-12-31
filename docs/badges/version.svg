@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 135 28" width="135" height="28" role="img" aria-label="release: v0.4.0">
+  <title>release: v0.4.0</title>
+  <defs>
+    <style>
+      .m { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11px; font-weight: 700; letter-spacing: 0.5px; }
+    </style>
+  </defs>
+  <rect x=".75" y=".75" width="133.5" height="26.5" rx="6" fill="#0B1512"/>
+  <path d="M71 1H129a5 5 0 0 1 5 5v16a5 5 0 0 1 -5 5H71z" fill="#2A1F0C"/>
+  <rect x=".75" y=".75" width="133.5" height="26.5" rx="6" fill="none" stroke="#9A6416" stroke-width="1.5"/>
+  <line x1="71" y1="4" x2="71" y2="24" stroke="#9A6416" stroke-width="1"/>
+  <text x="35.5" y="18.5" class="m" text-anchor="middle" fill="#9FB8AA">release</text>
+  <text x="103.0" y="18.5" class="m" text-anchor="middle" fill="#FFB020">v0.4.0</text>
+</svg>
