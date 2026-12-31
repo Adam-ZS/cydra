@@ -20,6 +20,7 @@
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <esp_wps.h>
+#include <vector>
 
 #include "config.h"
 #include "ui.h"
@@ -136,26 +137,114 @@ bool gFxRestore = false;
 float gFxAng = 0.0f;
 int gFxStep = 0;
 bool gSdOk = false;
-bool gSdTried = false;
-uint32_t gSdTriedAt = 0;
 uint32_t gStopAt = 0;
 String gPairCode;   // 4-digit code printed on the panel; the dashboard needs it
 uint8_t gControlCh = 6;
 uint8_t gDefaultApMac[6] = {0};
 bool gDefaultMacValid = false;
 
+SPIClass sdSPI(VSPI);
+
+void sdUnmount() {
+  SD.end();
+  sdSPI.end();
+  pinMode(5, OUTPUT);
+  digitalWrite(5, HIGH);
+  gSdOk = false;
+}
+
+bool sdCardAlive() {
+  alignas(4) static uint8_t probe[512];
+  if (SD.cardType() == CARD_NONE) return false;
+  return SD.readRAW(probe, 0);
+}
+
 bool sdMount() {
-  if (gSdOk) return true;
-  // Do not cache a failed mount forever: the user may insert the card after
-  // the panel was opened. Retry at most every 1.5 s.
-  if (gSdTried && millis() - gSdTriedAt < 1500) return false;
-  gSdTried = true;
-  gSdTriedAt = millis();
-  static SPIClass sdSPI(VSPI);
+  // Fresh probe every call: a pulled card must report absent immediately and
+  // a card inserted after a failed mount must show up without a reboot.
+  sdUnmount();
   sdSPI.begin(18, 19, 23, 5);
-  gSdOk = SD.begin(5, sdSPI, 4000);
-  if (!gSdOk) SD.end();
-  return gSdOk;
+  static const uint32_t kSpeeds[] = {10000000, 4000000, 1000000};
+  for (uint8_t i = 0; i < sizeof(kSpeeds) / sizeof(kSpeeds[0]); i++) {
+    if (SD.begin(5, sdSPI, kSpeeds[i])) {
+      gSdOk = true;
+      return true;
+    }
+    SD.end();
+  }
+  sdSPI.end();
+  pinMode(5, OUTPUT);
+  digitalWrite(5, HIGH);
+  gSdOk = false;
+  return false;
+}
+
+// Canonical relative SD path: reject absolute paths, backslashes, NUL/control
+// bytes, ".." segments and >200 chars; collapse "//", "." and trailing "/".
+bool sdSanitizePath(const String &raw, String &out, bool allowEmpty) {
+  const size_t n = raw.length();
+  if (n > 200) return false;
+  if (n && raw[0] == '/') return false;
+  out = "";
+  for (size_t i = 0; i < n;) {
+    size_t j = i;
+    while (j < n && raw[j] != '/') j++;
+    String seg = raw.substring(i, j);
+    for (size_t k = 0; k < seg.length(); k++) {
+      uint8_t c = (uint8_t)seg[k];
+      if (c == 0 || c == '\\' || c < 0x20 || c == 0x7f) return false;
+    }
+    if (seg == "..") return false;
+    if (seg.length() && seg != ".") {
+      if (out.length() + 1 + seg.length() > 200) return false;
+      if (out.length()) out += '/';
+      out += seg;
+    }
+    i = (j < n) ? j + 1 : n;
+  }
+  if (!allowEmpty && out.length() == 0) return false;
+  return true;
+}
+
+bool sdIsBinaryByte(uint8_t c) {
+  return c == 0 || c == 0x7f || (c < 0x20 && c != '\n' && c != '\r' && c != '\t');
+}
+
+struct SdEnt {
+  String name;
+  uint32_t size;
+  bool dir;
+};
+
+char sdLowerAscii(char c) {
+  return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+}
+
+bool sdEntLess(const SdEnt &a, const SdEnt &b) {
+  if (a.dir != b.dir) return a.dir;  // directories first
+  const size_t na = a.name.length(), nb = b.name.length();
+  const size_t n = na < nb ? na : nb;
+  for (size_t i = 0; i < n; i++) {
+    char ca = sdLowerAscii(a.name[i]), cb = sdLowerAscii(b.name[i]);
+    if (ca != cb) return (uint8_t)ca < (uint8_t)cb;
+  }
+  if (na != nb) return na < nb;
+  return strcmp(a.name.c_str(), b.name.c_str()) < 0;
+}
+
+String sdAsciiFilename(const String &path) {
+  int slash = path.lastIndexOf('/');
+  String base = slash >= 0 ? path.substring(slash + 1) : path;
+  String out;
+  for (size_t i = 0; i < base.length(); i++) {
+    char c = base[i];
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
+              c == '+';
+    out += ok ? c : '_';
+  }
+  if (!out.length()) out = "download.bin";
+  return out;
 }
 
 uint16_t hsv(uint8_t h, uint8_t v) {
@@ -1921,692 +2010,729 @@ void tick() {
 // --------------------------------------------------------------------------
 // dashboard page
 // --------------------------------------------------------------------------
-const char DASH[] PROGMEM = R"HTML(<!doctype html><html lang="en"><head>
+const char DASH[] PROGMEM = R"HTML(<!doctype html>
+<html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0a0e13">
+<meta name="theme-color" content="#0a0e13"><meta name="color-scheme" content="dark">
+<link rel="icon" href="data:,">
 <title>CYDRA // CONTROL</title><style>
-:root{--bg:#0a0e13;--card:#111823;--card2:#0c121a;--line:#1d2836;--line2:#2a394c;--text:#e8eef5;--muted:#8d9aab;--dim:#7d8da1;--accent:#35e07f;--accent2:#22b8cf;--warn:#ffb74a;--danger:#ff5d6c;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+:root{--bg:#0a0e13;--card:#111823;--card2:#0c121a;--line:#1d2836;--line2:#2a394c;--text:#e8eef5;--muted:#8d9aab;--dim:#7d8da1;--accent:#35e07f;--accent2:#22b8cf;--warn:#ffb74a;--danger:#ff5d6c;--bd:1px solid var(--line);--bd2:1px solid var(--line2);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;background:radial-gradient(1100px 460px at 50% -120px,rgba(53,224,127,.11),transparent 62%),var(--bg);color:var(--text);font:14px/1.45 var(--sans);padding-bottom:calc(28px + env(safe-area-inset-bottom))}
-button,input,select{font:inherit;color:inherit}
-.wrap{max-width:760px;margin:0 auto;padding-left:calc(12px + env(safe-area-inset-left));padding-right:calc(12px + env(safe-area-inset-right))}
-.hdr{position:sticky;top:0;z-index:30;background:rgba(10,14,19,.9);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
-.hdr .wrap{display:flex;flex-direction:column;gap:8px;padding-top:9px;padding-bottom:9px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.brand{display:flex;align-items:center;gap:9px;min-width:0}
-.mark{flex:0 0 auto;width:32px;height:32px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;box-shadow:0 0 18px rgba(53,224,127,.25)}
-.mark svg{width:19px;height:19px;display:block}
-.brand-txt{min-width:0}
-h1{margin:0;font:800 15px/1.15 var(--sans);letter-spacing:.7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sub{font:600 10.5px/1.3 var(--mono);color:var(--dim);letter-spacing:1.1px;margin-top:2px;white-space:nowrap}
-.tools{display:flex;align-items:center;gap:6px;flex:0 0 auto}
-.chip{display:inline-flex;align-items:center;gap:5px;min-height:38px;padding:6px 10px;border-radius:999px;border:1px solid var(--line2);background:var(--card2);color:var(--muted);font:700 10px/1 var(--mono);letter-spacing:.6px;cursor:pointer;touch-action:manipulation}
-.chip b{color:var(--warn);letter-spacing:1px;font-weight:700}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:radial-gradient(900px 380px at 50% -140px,rgba(53,224,127,.1),transparent 62%),var(--bg);color:var(--text);font:14px/1.45 var(--sans)}
+button,input,select{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{width:100%;max-width:760px;margin:0 auto;padding:0 calc(14px + env(safe-area-inset-right)) 0 calc(14px + env(safe-area-inset-left))}
+header,nav{flex:none;z-index:30;background:#0b1017}
+header{border-bottom:var(--bd);padding-top:env(safe-area-inset-top)}
+nav{border-top:var(--bd);padding-bottom:env(safe-area-inset-bottom)}
+.top{display:flex;align-items:center;gap:8px;padding:6px 0 0}
+.brand{display:flex;align-items:center;gap:8px;min-width:0;flex:1}
+.mark{flex:none;width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center}
+.mark svg{width:17px;height:17px;display:block}
+.brand b{font:800 15px/1 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;align-items:center;gap:6px;flex:none}
+.chip,.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;border:var(--bd2);background:var(--card2);white-space:nowrap}
+.chip{min-height:44px;padding:0 10px;color:var(--muted);font:700 10.5px/1 var(--mono);cursor:pointer}
+.chip b{color:var(--warn)}
 .chip.ok b{color:var(--accent)}
-.pill{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:5px 9px;border-radius:999px;font:700 10px/1 var(--mono);letter-spacing:.5px;border:1px solid var(--line2);background:var(--card2);color:var(--muted);white-space:nowrap}
-.pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dim);flex:0 0 auto}
+.pill{padding:5px 8px;font:700 10px/1 var(--mono);color:var(--muted)}
+.pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--dim)}
 .pill.on{color:#a8ffcb;border-color:rgba(53,224,127,.4)}
-.pill.on:before{background:var(--accent);box-shadow:0 0 8px var(--accent)}
+.pill.on:before{background:var(--accent);box-shadow:0 0 7px var(--accent)}
 .pill.off{color:#ffc2c8;border-color:rgba(255,93,108,.35)}
 .pill.off:before{background:var(--danger)}
-.hstats{display:grid;grid-template-columns:1.5fr .9fr .7fr;gap:6px}
-.hs{background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:5px 8px;min-width:0}
-.hs span{display:block;font:700 10px/1.25 var(--mono);color:var(--dim);letter-spacing:1px}
-.hs b{display:block;font:700 13px/1.35 var(--mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.strip{display:flex;align-items:center;gap:10px;padding:3px 0 7px;font:600 10.5px/1.2 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden}
+.strip b{color:var(--muted)}
+.st-mode{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #mode{color:var(--accent)}
-@media(max-width:400px){.sub{display:none}.chip .lbl{display:none}.mark{width:30px;height:30px}h1{font-size:14px}}
-main{padding-top:11px;display:flex;flex-direction:column;gap:10px}
-.card{background:linear-gradient(180deg,var(--card),#0f151f);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.card.live{padding:12px;background:linear-gradient(180deg,#111b23,#0d131c);border-color:#203245}
-.live-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.min0{min-width:0}
-.k{font:700 10px/1.35 var(--mono);color:var(--dim);letter-spacing:1.1px}
-.msg{margin-top:3px;font:600 12.5px/1.45 var(--mono);color:var(--text);overflow-wrap:anywhere}
-.statusline{display:flex;align-items:center;gap:8px;min-width:0}
-.dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.banner{flex:none;background:rgba(255,183,74,.11);border-bottom:1px solid rgba(255,183,74,.35);color:#ffe0ad}
+.bin{display:flex;align-items:center;gap:8px;padding:5px 0}
+.bd{flex:none;width:8px;height:8px;border-radius:50%;background:var(--warn);animation:pulse 1.5s infinite}
+#bTxt{flex:1;min-width:0;font:700 12.5px/1.3 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.banner .btn{flex:none;padding:0 16px}
+main{flex:1;overflow-y:auto}
+.mwrap{padding:14px 0 28px}
+section[data-tab],div[data-tool]{display:flex;flex-direction:column;gap:11px}
+.list,#netWrap{display:flex;flex-direction:column;gap:8px}
+h2{margin:0;font:800 21px/1.2 var(--sans)}
+.hint{margin:0;color:var(--muted);font-size:13.5px;line-height:1.5}
+.fine{margin:0;color:var(--dim);font-size:12px;line-height:1.45}
+.fine b{color:var(--muted)}
+.muted{color:var(--muted);font-size:13px}
+.k{display:block;font:700 11px/1.3 var(--mono);color:var(--dim);letter-spacing:.8px;text-transform:uppercase}
+.krow{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:24px}
+.krow .k{flex:1;min-width:0}
+.krow .v{flex:none;font:700 12px/1.2 var(--mono);color:var(--warn)}
+.note{margin:0;padding:9px 11px;border-radius:10px;border:1px solid rgba(255,183,74,.35);background:rgba(255,183,74,.08);color:#ffe0ad;font-size:12.5px;line-height:1.45}
+.status{display:flex;align-items:center;gap:8px;min-height:20px;font-size:13px;color:var(--muted)}
+#msg{min-width:0;overflow-wrap:anywhere}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dim)}
 .dot.active{background:var(--accent);animation:pulse 1.6s infinite}
-@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(53,224,127,.5)}70%{box-shadow:0 0 0 8px rgba(53,224,127,0)}100%{box-shadow:0 0 0 0 rgba(53,224,127,0)}}
-.stats4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:11px}
-.stats4 .stat{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px;min-width:0}
-.stats4 b{display:block;margin-top:3px;font:700 15px/1.25 var(--mono);color:var(--warn);word-break:break-word}
-@media(max-width:560px){.stats4{grid-template-columns:repeat(2,minmax(0,1fr))}}
-summary{list-style:none;display:flex;align-items:center;gap:9px;padding:15px 13px;cursor:pointer;font:700 12.5px/1.2 var(--sans);letter-spacing:.55px;color:var(--text);user-select:none;-webkit-tap-highlight-color:transparent}
-summary::-webkit-details-marker{display:none}
-summary:before{content:"";flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:var(--accent);opacity:.85}
-summary:after{content:"";margin-left:auto;flex:0 0 auto;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);transition:transform .18s}
-details[open]>summary:after{transform:rotate(45deg)}
-summary:hover{background:rgba(255,255,255,.02)}
-.cbody{padding:0 13px 13px;display:flex;flex-direction:column;gap:9px}
-.note{margin:0;color:var(--muted);font-size:12px;line-height:1.55}
-.note b{color:var(--text);font-weight:600}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:9px 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:700 12.5px/1.15 var(--sans);letter-spacing:.3px;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:transform .06s,background .15s,border-color .15s,opacity .15s}
-.btn:active{transform:scale(.985)}
-.btn.primary{background:linear-gradient(180deg,rgba(53,224,127,.2),rgba(53,224,127,.09));border-color:rgba(53,224,127,.45);color:#c9ffe0}
-.btn.warn{background:linear-gradient(180deg,rgba(255,183,74,.16),rgba(255,183,74,.07));border-color:rgba(255,183,74,.42);color:#ffe0ad}
-.btn.danger{background:linear-gradient(180deg,rgba(255,93,108,.18),rgba(255,93,108,.08));border-color:rgba(255,93,108,.45);color:#ffc7cd}
-.btn.ghost{background:transparent;border-color:var(--line);color:var(--muted)}
-.btn.sm{min-height:38px;padding:7px 11px;font-size:11.5px;border-radius:8px}
-.btn:disabled,.btn.busy{opacity:.55;pointer-events:none}
-.btn.busy{position:relative;color:transparent!important}
-.btn.busy:after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;border:2px solid rgba(232,238,245,.25);border-top-color:var(--text);animation:spin .7s linear infinite}
+@keyframes pulse{50%{opacity:.35}}
 @keyframes spin{to{transform:rotate(360deg)}}
-.spin{display:inline-block;flex:0 0 auto;width:14px;height:14px;border-radius:50%;border:2px solid rgba(232,238,245,.25);border-top-color:var(--accent);animation:spin .7s linear infinite}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
-.full{grid-column:1/-1}
-@media(max-width:330px){.grid,.grid.three{grid-template-columns:1fr}}
-.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}
-.row:first-child{padding-top:0}
-.row:last-child{border-bottom:0;padding-bottom:0}
-.v{font-family:var(--mono);font-weight:700;color:var(--warn);text-align:right;overflow-wrap:anywhere}
-.v.hot{color:var(--accent)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:7px 12px;border-radius:12px;border:var(--bd2);background:var(--card2);color:var(--text);font:700 14px/1.2 var(--sans);text-align:center;text-decoration:none;cursor:pointer}
+.btn.full{width:100%}
+.btn.sm{padding:5px 12px;font-size:13px}
+.btn.big{min-height:52px;font-size:15px}
+.btn.xl{min-height:56px;font-size:16px}
+.btn.primary{background:rgba(53,224,127,.16);border-color:rgba(53,224,127,.5);color:#c9ffe0}
+.btn.warn{background:rgba(255,183,74,.13);border-color:rgba(255,183,74,.46);color:#ffe0ad}
+.btn.danger{background:rgba(255,93,108,.15);border-color:rgba(255,93,108,.5);color:#ffc7cd}
+.btn.ghost{background:none;color:var(--muted)}
+.btn.busy{position:relative;color:transparent!important;pointer-events:none}
+.btn.busy:after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;border:2px solid rgba(232,238,245,.25);border-top-color:#e8eef5;animation:spin .7s linear infinite}
+.card{background:var(--card);border:var(--bd);border-radius:14px}
+.card.rows{padding:2px 12px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted);min-height:36px}
+.card .row{min-height:46px;padding:6px 0;border-bottom:var(--bd)}
+.card .row:last-child{border-bottom:0}
+.row .v{font:700 12.5px/1.3 var(--mono);color:var(--text);text-align:right;overflow-wrap:anywhere}
+.row .v.hot{color:var(--accent)}
+.rv{display:flex;align-items:center;gap:8px;min-width:0}
+.sel{padding:14px;display:flex;flex-direction:column;gap:10px;border-color:rgba(53,224,127,.5);background:rgba(53,224,127,.07)}
+.sel-name{font-size:18px;font-weight:800;line-height:1.25;overflow-wrap:anywhere}
+.meta{display:flex;flex-wrap:wrap;gap:5px}
+.badge{padding:2px 7px;border-radius:6px;background:#16202c;border:var(--bd);font:600 10.5px/1.4 var(--mono);color:var(--muted);white-space:nowrap}
+.badge.open{color:#ffd79a;border-color:rgba(255,183,74,.4)}
+.net{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:58px;padding:10px 12px;border-radius:12px;border:var(--bd);background:var(--card2);text-align:left;cursor:pointer}
+.nb{min-width:0;flex:1}
+.nname{display:block;font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nmeta{display:block;margin-top:3px;font:600 11px/1.3 var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.net .tick{flex:none;width:22px;height:22px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center;font-size:12px;font-weight:800;color:transparent}
+.net.sel{border-color:rgba(53,224,127,.6);background:rgba(53,224,127,.08)}
+.net.sel .tick{border-color:var(--accent);background:var(--accent);color:#04140c}
+.rc,.mrow,.lrow{display:flex;align-items:center;gap:10px;text-align:left}
+.rc,.mrow{width:100%;padding:10px 12px;border-radius:12px;border:var(--bd);background:var(--card2)}
+.rc .tx,.mrow .tx,.lrow .tx{flex:1;min-width:0}
+.rc b,.mrow b,.lrow b{display:block;font-size:14.5px;font-weight:700}
+.rc p,.mrow p,.lrow p{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.rc .btn{flex:none}
+.rc.on{border-color:rgba(255,183,74,.5);background:rgba(255,183,74,.07)}
+.mrow{min-height:64px;cursor:pointer}
+.ms{flex:none;max-width:98px;font:700 10.5px/1.25 var(--mono);color:var(--warn);text-align:right}
+.chev{flex:none;color:var(--dim);font-size:20px;line-height:1}
+.back{align-self:flex-start;min-height:44px;padding:0 14px 0 0;border:0;background:none;color:var(--muted);font:700 13.5px/1 var(--sans);cursor:pointer}
+.lcard{padding:2px 12px}
+.lrow{width:100%;min-height:60px;padding:10px 0;border:0;background:none;cursor:pointer}
+.lrow+.lrow{border-top:var(--bd)}
+.radio{flex:none;width:20px;height:20px;border-radius:50%;border:2px solid var(--line2);display:grid;place-items:center}
+.radio:after{content:"";width:10px;height:10px;border-radius:50%}
+.lrow.on .radio{border-color:var(--accent)}
+.lrow.on .radio:after{background:var(--accent)}
+.lrow:disabled,.btn:disabled{opacity:.45;pointer-events:none}
+.pnet{padding:12px;display:flex;flex-direction:column;gap:8px}
+select{width:100%;min-height:48px;padding:10px 12px;border-radius:12px;border:var(--bd2);background:var(--card2);font:600 16px/1.2 var(--sans)}
+select:focus{border-color:var(--accent);outline:none}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.hrow{display:flex;gap:8px}
+.hrow .btn{flex:1}
+.item{display:flex;align-items:center;gap:8px;padding:10px 12px;border:var(--bd);border-radius:12px;background:var(--card2);min-width:0}
+button.item{width:100%;text-align:left;cursor:pointer;min-height:48px}
+.grow{flex:1;min-width:0}
+.title{display:block;font-weight:700;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sdf .title{white-space:normal;overflow-wrap:anywhere}
+.pw{font:600 12.5px/1.4 var(--mono);color:#9fe8bd;margin-top:3px;word-break:break-all}
 .mono{font-family:var(--mono)}
-.list{display:flex;flex-direction:column;gap:7px}
-.item{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--card2);min-width:0}
-.item.sel{border-color:rgba(53,224,127,.55);background:rgba(53,224,127,.07)}
-.grow{flex:1 1 140px;min-width:0}
-.title{font-weight:700;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.meta{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
-.badge{display:inline-block;padding:2px 6px;border-radius:6px;background:#16202c;border:1px solid var(--line);font:600 10px/1.35 var(--mono);color:var(--muted);white-space:nowrap}
-.badge.open{color:#ffd79a;border-color:rgba(255,183,74,.35)}
-.pw{font-size:12px;color:#9fe8bd;margin-top:3px;word-break:break-all}
-.acts{display:flex;gap:5px;flex:0 0 auto;margin-left:auto}
-.empty{color:var(--dim);font-size:12px;padding:2px}
+.empty{color:var(--dim);font-size:12.5px;padding:2px 0}
 .empty.err{color:#ffb3ba}
-.okrow .v{color:var(--accent)}
-.errrow .v{color:var(--danger)}
-.loading{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px;padding:4px 2px}
-select{width:100%;max-width:220px;min-height:44px;padding:9px 10px;border-radius:9px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:600 16px/1.2 var(--sans);outline:none}
-select:focus{border-color:var(--accent)}
-pre{margin:0;padding:10px;border-radius:10px;background:#080c11;border:1px solid var(--line);color:#a8e8c0;font:11.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:190px;overflow:auto}
-pre:empty{display:none}
-#bars{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:3px;height:112px;padding:9px 8px 7px;border-radius:10px;background:#080c11;border:1px solid var(--line)}
+.empty:empty,.fine:empty,pre:empty{display:none}
+.loading{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12.5px}
+.spin{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%;border:2px solid rgba(232,238,245,.2);border-top-color:var(--accent);animation:spin .7s linear infinite}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;min-width:0;flex:1}
+.crumb,.cnow{padding:0 4px;font:700 12px/1.2 var(--sans);overflow-wrap:anywhere}
+.crumb{min-height:44px;max-width:100%;border:0;background:none;color:var(--accent);text-align:left;cursor:pointer}
+.csep{color:var(--dim);font-size:12px}
+pre{margin:0;padding:10px;border-radius:10px;background:#080c11;border:var(--bd);color:#a8e8c0;font:11.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:190px;overflow:auto}
+#bars{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:3px;height:112px;padding:9px 8px 7px;border-radius:12px;background:#080c11;border:var(--bd)}
 .bar{display:flex;flex-direction:column;align-items:center;gap:3px;height:100%;min-width:0}
 .bar .track{flex:1;width:100%;display:flex;align-items:flex-end}
-.bar i{display:block;width:100%;min-height:3px;border-radius:3px 3px 0 0;background:#1e4a37;transition:height .3s}
-.bar i.hot{background:linear-gradient(180deg,var(--accent),#1a8a52)}
+.bar i{display:block;width:100%;min-height:3px;border-radius:3px 3px 0 0;background:#1e4a37}
+.bar i.hot{background:var(--accent)}
 .bar span{font:10px/1 var(--mono);color:var(--dim)}
-#snk{width:100%;height:auto;aspect-ratio:5/3;display:block;border-radius:11px;border:1px solid var(--line);background:#070b10;image-rendering:pixelated;touch-action:none}
+#snk{width:100%;height:auto;aspect-ratio:5/3;display:block;border-radius:12px;border:var(--bd);background:#070b10;image-rendering:pixelated;touch-action:none}
 .pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:330px;margin:0 auto;width:100%}
-.pad .btn{margin:0;padding:9px 0;min-height:46px;font-size:16px}
-.pad .mid{font-size:12px}
-.foot{text-align:center;color:var(--dim);font:600 10.5px/1.4 var(--mono);letter-spacing:.8px;padding:8px 0 4px}
-.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));z-index:70;max-width:calc(100vw - 32px);padding:10px 14px;border-radius:10px;border:1px solid var(--line2);background:#182130;color:var(--text);font-size:13px;font-weight:600;box-shadow:0 10px 34px rgba(0,0,0,.5);opacity:0;transform:translate(-50%,16px);pointer-events:none;transition:opacity .18s,transform .18s}
-.toast.show{opacity:1;transform:translate(-50%,0)}
+.pad .btn{padding:9px 0;min-height:46px;font-size:16px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.stats>div{background:var(--card2);border:var(--bd);border-radius:10px;padding:8px 9px;min-width:0}
+.stats span{display:block;font:700 9.5px/1.25 var(--mono);color:var(--dim);letter-spacing:.6px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats b{display:block;margin-top:3px;font:700 15px/1.2 var(--mono);color:var(--warn);overflow-wrap:anywhere}
+.br{padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+#br{width:100%;height:44px;margin:0;accent-color:var(--accent);background:transparent}
+.tabs{display:flex;gap:2px}
+.tabs button{flex:1;min-width:0;min-height:56px;padding:4px 2px;border:0;border-top:2px solid transparent;background:none;color:var(--muted);font:700 12px/1.2 var(--sans);cursor:pointer}
+.tabs button.on{color:var(--accent);border-top-color:var(--accent)}
+.toast{position:fixed;left:50%;bottom:calc(70px + env(safe-area-inset-bottom));z-index:70;max-width:calc(100vw - 28px);padding:10px 14px;border-radius:10px;border:var(--bd2);background:#182130;font-size:13px;font-weight:600;box-shadow:0 8px 28px rgba(0,0,0,.55);opacity:0;transform:translateX(-50%);pointer-events:none;text-align:center}
+.toast.show{opacity:1}
 .toast.ok{border-color:rgba(53,224,127,.5);color:#b9ffd6}
 .toast.err{border-color:rgba(255,93,108,.55);color:#ffd0d5}
-.hero{position:relative;padding:14px;border:1px solid #203245;border-radius:16px;background:radial-gradient(340px 180px at 12% -20%,rgba(53,224,127,.22),transparent 70%),linear-gradient(180deg,#121c27,#0d131c);overflow:hidden}
-.hero-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.hero-brand{display:flex;align-items:center;gap:10px;min-width:0}
-.hero-mark{flex:0 0 auto;width:42px;height:42px;border-radius:13px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;box-shadow:0 0 22px rgba(53,224,127,.35)}
-.hero-mark svg{width:25px;height:25px;display:block}
-.hero-name{font:800 20px/1.1 var(--sans);letter-spacing:1.6px}
-.hero-tag{margin-top:3px;color:var(--muted);font:600 11px/1.35 var(--sans)}
-.hero-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
-.hero-grid>div{background:rgba(8,12,17,.55);border:1px solid var(--line);border-radius:9px;padding:7px 8px;min-width:0}
-.hero-grid span{display:block;font:700 10px/1.25 var(--mono);color:var(--dim);letter-spacing:1px}
-.hero-grid b{display:block;margin-top:2px;font:700 12px/1.3 var(--mono);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#hmode{color:var(--accent)}
-.hero-acts{display:flex;gap:8px;margin-top:10px}
-.hero-acts .btn{flex:1}
-@media(max-width:520px){.hero-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.modal{position:fixed;inset:0;z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:16px;padding-left:calc(16px + env(safe-area-inset-left));padding-right:calc(16px + env(safe-area-inset-right));padding-bottom:calc(16px + env(safe-area-inset-bottom));overflow-y:auto;-webkit-overflow-scrolling:touch;background:rgba(4,7,10,.74);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
-.sheet{width:100%;max-width:380px;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;-webkit-overflow-scrolling:touch;background:#121923;border:1px solid var(--line2);border-radius:16px;padding:18px;box-shadow:0 22px 60px rgba(0,0,0,.65)}
-.sheet h2{margin:0 0 6px;font-size:16px;font-weight:800;color:var(--text)}
-.hint{margin:0 0 12px;color:var(--muted);font-size:12.5px;line-height:1.55}
-.sheet input{width:100%;min-height:44px;padding:12px 13px;border-radius:10px;border:1px solid var(--line2);background:#0b1017;color:var(--text);font:700 19px/1.2 var(--mono);letter-spacing:5px;outline:none;margin-bottom:10px}
-.sheet input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(53,224,127,.15)}
+.modal{position:fixed;inset:0;z-index:60;display:flex;justify-content:center;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom));overflow-y:auto;-webkit-overflow-scrolling:touch;background:rgba(4,7,10,.78)}
+.sheet{width:100%;max-width:380px;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;-webkit-overflow-scrolling:touch;background:#121923;border:var(--bd2);border-radius:16px;padding:18px;margin:auto}
+.sheet h2{font-size:18px;margin:0 0 6px}
+.sheet .hint{margin-bottom:12px}
+.sheet input{width:100%;min-height:48px;padding:11px 13px;border-radius:10px;border:var(--bd2);background:#0b1017;font:700 19px/1.2 var(--mono);letter-spacing:5px;outline:none;margin-bottom:10px}
+.sheet input:focus{border-color:var(--accent)}
 #passInput{letter-spacing:normal;font-size:16px;font-weight:600}
 .err{color:#ffb3ba;background:rgba(255,93,108,.12);border:1px solid rgba(255,93,108,.35);border-radius:8px;padding:8px 10px;font-size:12px;margin-bottom:10px;line-height:1.45}
-.mrow{display:flex;gap:8px}
-.mrow .btn{flex:1}
+@media(max-width:360px){.brand b{font-size:14px;letter-spacing:.3px}.chip{padding:0 8px}.strip{gap:8px}}
+@media(max-width:339px){.rc{flex-wrap:wrap}.rc .btn{flex:1 1 100%}.pr{display:none}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.dot.active,.bd,.spin,.btn.busy:after{animation:none}}
 </style></head><body>
-<header class="hdr"><div class="wrap">
- <div class="top">
-  <div class="brand">
-   <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#04140c" stroke-width="2.4" stroke-linecap="round"><path d="M3 9.2C8 5.2 16 5.2 21 9.2"/><path d="M6.4 12.8c3.2-2.6 8-2.6 11.2 0"/><path d="M9.6 16.4c1.4-1.1 3.4-1.1 4.8 0"/></svg></span>
-   <div class="brand-txt"><h1>CYDRA // CONTROL</h1><div class="sub">PHONE DASHBOARD</div></div>
-  </div>
-  <div class="tools">
-   <button id="pairBtn" class="chip" type="button" onclick="openPair(null,1)" title="Pair code"><span class="lbl">PAIR</span><b id="pairCode">set</b></button>
-   <span id="link" class="pill off">connecting</span>
-  </div>
- </div>
- <div class="hstats">
-  <div class="hs"><span>MODE</span><b id="mode">idle</b></div>
-  <div class="hs"><span>FRAMES</span><b id="frames">0</b></div>
-  <div class="hs"><span>CHANNEL</span><b id="ch">6</b></div>
- </div>
+<header><div class="wrap">
+<div class="top">
+<div class="brand"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04140c" stroke-width="2.4" stroke-linecap="round"><path d="M3 9.2C8 5.2 16 5.2 21 9.2M6.4 12.8c3.2-2.6 8-2.6 11.2 0M9.6 16.4c1.4-1.1 3.4-1.1 4.8 0"/></svg></span><b>CYDRA</b></div>
+<div class="tools"><button id="pairBtn" class="chip" onclick="openPair(null)"><span>Pair</span><b id="pairCode">-</b></button><span id="link" class="pill off">Connecting</span></div>
+</div>
+<div class="strip"><span class="st-mode"><b id="mode">Idle</b></span><span>CH <b id="ch">-</b></span><span><b id="frames">0</b> fr</span><span class="pr"><b id="probes">0</b> pr</span></div>
 </div></header>
-<main class="wrap">
-<section class="hero" aria-label="Device identity">
- <div class="hero-top">
-  <div class="hero-brand">
-   <span class="hero-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#04140c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 4 6v6.2c0 4.6 3.4 7.9 8 9.3 4.6-1.4 8-4.7 8-9.3V6l-8-3.5Z"/><path d="M9 12.2l2.1 2.1L15.2 10"/></svg></span>
-   <div class="min0"><div class="hero-name">CYDRA</div><div class="hero-tag">Wireless recon field kit &middot; portal &middot; creds &middot; WPS</div></div>
-  </div>
- </div>
- <div class="hero-grid">
-  <div><span>HOST</span><b>CYDRA-CONTROL</b></div>
-  <div><span>FIRMWARE</span><b id="hver">-</b></div>
-  <div><span>UPTIME</span><b id="hup">-</b></div>
-  <div><span>MODE</span><b id="hmode">idle</b></div>
- </div>
- <div class="hero-acts">
-  <button class="btn primary sm" type="button" onclick="scan(this)">SCAN NOW</button>
-  <button class="btn ghost sm" type="button" onclick="go('/api/stop',1,this)">STOP ALL</button>
- </div>
+<div id="banner" class="banner" role="status" hidden><div class="wrap bin"><span class="bd"></span><span id="bTxt"></span><button id="stopBtn" class="btn danger sm" onclick="stopNow(this)">Stop</button></div></div>
+<main id="main"><div class="wrap mwrap">
+<section data-tab="scan">
+<h2>Find Wi-Fi networks</h2>
+<p class="hint">Scan, pick a network, then act on it.</p>
+<button id="scanBtn" class="btn primary xl full" onclick="scan(this)">Scan Wi-Fi</button>
+<p class="fine">Scanning stops any running test.</p>
+<p class="fine">ESP32 radio scans 2.4 GHz only &mdash; a dual-band 5 GHz SSID appears here via its 2.4 GHz radio.</p>
+<div class="status"><span id="liveDot" class="dot"></span><span id="msg" aria-live="polite">Connecting...</span></div>
+<div id="scanState" class="empty"></div>
+<div id="selCard" class="card sel" hidden>
+<div class="k">Selected network</div>
+<div class="sel-name" id="selName"></div>
+<div class="meta" id="selMeta"></div>
+<button id="btnFake" class="btn warn big full" onclick="gotoPortal()">Fake login page</button>
+<button id="btnKick" class="btn danger big full" onclick="kickSel(this)">Kick devices</button>
+<p id="selHint" class="fine" hidden>Hidden networks can't be cloned.</p>
+</div>
+<div id="netWrap" hidden>
+<div class="krow"><span class="k">Networks</span><span class="k" id="netCount"></span></div>
+<div id="nets" class="list"></div>
+</div>
 </section>
-<section class="card live" aria-label="Live status">
- <div class="live-head">
-  <div class="min0">
-   <div class="k">STATUS</div>
-   <div class="statusline"><span id="liveDot" class="dot"></span><span id="msg" class="msg">connecting...</span></div>
-  </div>
-  <button class="btn danger sm" type="button" onclick="go('/api/stop',1,this)">STOP ALL</button>
- </div>
- <div class="stats4">
-  <div class="stat"><span class="k">PROBES</span><b id="probes">0</b></div>
-  <div class="stat"><span class="k">DEAUTH</span><b id="dfr">0</b></div>
-  <div class="stat"><span class="k">DISASSOC</span><b id="dsc">0</b></div>
-  <div class="stat"><span class="k">PORTAL HITS</span><b id="hits">0</b></div>
- </div>
+<section data-tab="attack" hidden>
+<h2>Radio tests</h2>
+<p class="hint">One test runs at a time. Starting a new one stops the old one.</p>
+<p id="atkNote" class="note" hidden>Fake login page is running. Stop it in Portal before starting a radio test.</p>
+<div class="list">
+<div class="rc" data-atk="deauth"><div class="tx"><b>Kick all devices</b><p>Disconnects everyone on all channels 1-13.</p></div><button class="btn sm danger" onclick="atk('deauth',this)">Start</button></div>
+<div class="rc" data-atk="auth"><div class="tx"><b>Auth flood</b><p>Many login requests to nearby access points. Rarely kicks anyone.</p></div><button class="btn sm primary" onclick="atk('auth',this)">Start</button></div>
+<div class="rc" data-atk="probe"><div class="tx"><b>Probe flood</b><p>Broadcasts fake network searches to nearby devices.</p></div><button class="btn sm primary" onclick="atk('probe',this)">Start</button></div>
+<div class="rc" data-atk="beacon"><div class="tx"><b>Fake Wi-Fi names</b><p>Broadcasts bait network names on your channel. Doesn't disconnect anyone.</p></div><button class="btn sm warn" onclick="atk('beacon',this)">Start</button></div>
+</div>
 </section>
-
-<details class="card" open>
- <summary>SCAN &amp; NETWORKS</summary>
- <div class="cbody">
-  <p class="note">Scan nearby Wi-Fi, then select a network to clone with the Evil Portal or disassoc its clients.</p>
-  <button class="btn primary full" type="button" onclick="scan(this)">SCAN WI-FI</button>
-  <div id="nets" class="list"><div class="empty">not scanned</div></div>
- </div>
-</details>
-
-<details class="card">
- <summary>ACTIVE RADIO TESTS</summary>
- <div class="cbody">
-  <p class="note">Deauth flood hops every channel and disassocs every client it sees. Beacon spam broadcasts bait names. Auth and probe floods churn tables and rarely disconnect anyone. Use STOP ALL to end any test.</p>
-  <div class="grid">
-   <button class="btn danger" type="button" onclick="go('/api/deauth?all=1',0,this)">DEAUTH FLOOD</button>
-   <button class="btn warn" type="button" onclick="go('/api/beacon?on=1',0,this)">BEACON SPAM</button>
-   <button class="btn primary" type="button" onclick="go('/api/auth',0,this)">AUTH FLOOD</button>
-   <button class="btn primary" type="button" onclick="go('/api/probeload',0,this)">PROBE FLOOD</button>
-   <button class="btn ghost" type="button" onclick="go('/api/beacon?on=0',1,this)">BEACON OFF</button>
-   <button class="btn ghost" type="button" onclick="go('/api/stop',1,this)">STOP TESTS</button>
-  </div>
- </div>
-</details>
-
-<details class="card">
- <summary>EVIL PORTAL</summary>
- <div class="cbody">
-  <p class="note">Clones a network from the scan list, disassocs its clients and serves a login page on port 80. The control panel moves with the AP: rejoin the cloned SSID and open <b>192.168.4.1:8080</b>.</p>
-  <div class="row"><span class="k">STYLE</span><select id="twin" aria-label="Portal clone style"><option value="0">Same name (exact if open)</option><option value="1">Invisible twin</option><option value="2">Guest suffix</option><option value="3">Clone BSSID</option></select></div>
-  <div class="row"><span class="k">TARGET SSID</span><span class="v" id="psid">none</span></div>
-  <div class="grid">
-   <button class="btn warn" type="button" onclick="portalStart(this)">START ON SELECTED</button>
-   <button class="btn ghost" type="button" onclick="go('/api/portal?on=0',1,this)">STOP PORTAL</button>
-  </div>
-  <div class="k">VISITORS</div>
-  <div id="devs" class="list"><div class="empty">no visitors yet</div></div>
- </div>
-</details>
-
-<details class="card">
- <summary>RECON &amp; CHANNEL MAP</summary>
- <div class="cbody">
-  <p class="note">Passive listeners. Probe sniff counts remembered networks, channel map shows traffic per channel, deauth ids counts deauth events around you. The chart shows frames per channel, 1 to 13.</p>
-  <div class="grid three">
-   <button class="btn primary" type="button" onclick="go('/api/recon?m=probe',0,this)">PROBE SNIFF</button>
-   <button class="btn primary" type="button" onclick="go('/api/recon?m=chan',0,this)">CHANNEL MAP</button>
-   <button class="btn primary" type="button" onclick="go('/api/recon?m=ids',0,this)">DEAUTH IDS</button>
-  </div>
-  <div id="bars" aria-label="Frames per channel"></div>
- </div>
-</details>
-
-<details class="card">
- <summary>PASS TEST</summary>
- <div class="cbody">
-  <p class="note">Runs a short common-key list against the scanned networks, one attempt at a time, and logs any hit. Open networks wait 3.5 s, secured ones 6.5 s per key.</p>
-  <div class="grid">
-   <button class="btn primary" type="button" onclick="go('/api/passtest?run=1',0,this)">START SWEEP</button>
-   <button class="btn ghost" type="button" onclick="go('/api/passtest?clear=1',1,this)">RESET</button>
-  </div>
-  <div class="row"><span class="k">PROGRESS</span><span class="v" id="pt">idle</span></div>
-  <pre id="ptlog"></pre>
- </div>
-</details>
-
-<details class="card">
- <summary>WPS SCAN &amp; CAPTURE</summary>
- <div class="cbody">
-  <p class="note">Scans beacons for the WPS information element, then runs an enrollee handshake against the selected AP and shows M1 to M8 plus the keys it catches. Scan runs 6 s; capture stops after 60 s or with STOP CAPTURE.</p>
-  <div class="grid">
-   <button class="btn primary" type="button" onclick="go('/api/wps?scan=1',0,this)">SCAN WPS</button>
-   <button class="btn danger" type="button" onclick="go('/api/wps?stop=1',0,this)">STOP CAPTURE</button>
-  </div>
-  <div class="row"><span class="k">CAPTURE</span><span class="v" id="wpsst">off</span></div>
-  <div id="wps" class="list"><div class="empty">not scanned</div></div>
-  <pre id="wpslog"></pre>
- </div>
-</details>
-
-<details class="card">
- <summary>SAVED CREDENTIALS</summary>
- <div class="cbody">
-  <p class="note">Everything the portal captured or PASS TEST found, newest last. Stored in NVS on the device, not on the SD card.</p>
-  <div class="grid">
-   <button class="btn primary" type="button" onclick="savedLogins(this)">LOAD LOG</button>
-   <button class="btn danger" type="button" onclick="clearCreds()">CLEAR LOG</button>
-  </div>
-  <div id="savedLogins" class="list"><div class="empty">not loaded</div></div>
- </div>
-</details>
-
-<details class="card">
- <summary>DEVICE &amp; SECURITY</summary>
- <div class="cbody">
-  <p class="note">Hotspot <b>CYDRA-CONTROL</b>. The pair code is on the device WEB CTRL screen and changes each time it opens.</p>
-  <div class="row"><span class="k">HOTSPOT</span><span class="v">CYDRA-CONTROL</span></div>
-  <div class="row"><span class="k">PASSWORD</span><span class="v" id="pw">8 chars</span></div>
-  <button class="btn primary full" type="button" onclick="setPass(this)">CHANGE PASSWORD</button>
-  <p class="note">8-10 printable characters, no spaces. The hotspot restarts with the new password after REBOOT.</p>
-  <div class="k">SCREEN BRIGHTNESS</div>
-  <div class="grid three">
-   <button class="btn ghost" type="button" onclick="go('/api/bright?v=255',1,this)">MAX</button>
-   <button class="btn ghost" type="button" onclick="go('/api/bright?v=140',1,this)">MED</button>
-   <button class="btn ghost" type="button" onclick="go('/api/bright?v=40',1,this)">LOW</button>
-  </div>
-  <button class="btn danger full" type="button" onclick="reboot()">REBOOT ESP</button>
-  <div class="row"><span class="k">FIRMWARE</span><span class="v" id="ver">-</span></div>
- </div>
-</details>
-
-<details class="card">
- <summary>SD CARD &amp; LOGS</summary>
- <div class="cbody">
-  <p class="note">Reads the SD card slot and lists files. SAVE SESSION MARKER appends a short timestamp, firmware and entry-count header to <b>/cyd-log.txt</b> on the card. Credential values stay in NVS (Saved Creds) and are not written to SD.</p>
-  <div class="grid">
-   <button class="btn primary" type="button" onclick="sdList(this)">READ SD</button>
-   <button class="btn ghost" type="button" onclick="saveLogs(this)">SAVE SESSION MARKER</button>
-  </div>
-  <div id="sdf" class="list"><div class="empty">not read</div></div>
- </div>
-</details>
-
-<details class="card">
- <summary>SNAKE &amp; DEVICE FX</summary>
- <div class="cbody">
-  <p class="note">Swipe the canvas to steer, or use the arrow keys. Device FX draws effects on the CYD screen itself.</p>
-  <canvas id="snk" width="300" height="180" aria-label="Snake game"></canvas>
-  <div class="pad">
-   <span></span><button class="btn ghost" type="button" aria-label="Up" onclick="dir(3)">&#9650;</button><span></span>
-   <button class="btn ghost" type="button" aria-label="Left" onclick="dir(1)">&#9664;</button><button class="btn primary mid" type="button" onclick="snakeStart()">START</button><button class="btn ghost" type="button" aria-label="Right" onclick="dir(0)">&#9654;</button>
-   <span></span><button class="btn ghost" type="button" aria-label="Down" onclick="dir(2)">&#9660;</button><span></span>
-  </div>
-  <div class="row"><span class="k">SCORE</span><span class="v" id="snks">0</span></div>
-  <div class="row"><span class="k">DEVICE FX</span><span class="v" id="fxst">off</span></div>
-  <div class="grid">
-   <button class="btn primary" type="button" onclick="go('/api/fun?m=globe',1,this)">GLOBE</button>
-   <button class="btn primary" type="button" onclick="go('/api/fun?m=radar',1,this)">RADAR</button>
-   <button class="btn ghost" type="button" onclick="go('/api/fun?m=color',1,this)">COLOUR WASH</button>
-   <button class="btn danger" type="button" onclick="go('/api/fun?m=off',1,this)">STOP FX</button>
-  </div>
- </div>
-</details>
-
-<div class="foot">CYDRA // CONTROL &middot; OFFLINE DEVICE DASHBOARD</div>
-</main>
-
+<section data-tab="portal" hidden>
+<h2>Fake login page</h2>
+<p class="hint">Copies a network and serves a fake login page to anyone who joins.</p>
+<div class="k">Network</div>
+<div class="card pnet">
+<div id="portalEmpty" class="krow"><span class="muted">No network selected</span><button class="btn ghost sm" onclick="showTab('scan')">Pick a network</button></div>
+<div id="portalTarget" hidden><div class="sel-name" id="portalName"></div><div class="meta" id="portalMeta"></div></div>
+</div>
+<label class="k" for="twin">Page style</label>
+<select id="twin"><option value="0">Same name (exact if open)</option><option value="1">Hidden copy</option><option value="2">Add "Guest" to name</option><option value="3">Clone BSSID (exact copy)</option></select>
+<button id="portalBtn" class="btn warn big full" onclick="portalMain(this)">Start fake login page</button>
+<p class="fine">Your phone moves to the fake network. Rejoin the clone and open <b>192.168.4.1:8080</b> to return.</p>
+<div class="krow"><span class="k">Visitors (<span id="vCount">0</span>)</span></div>
+<div id="devs" class="list"><div class="empty">No visitors yet</div></div>
+<div class="krow"><span class="k">Captured logins (<span id="credCount">0</span>)</span></div>
+<div class="grid2"><button class="btn ghost" onclick="loadCreds(this)">Show</button><button class="btn danger" onclick="clearCreds(this)">Clear all</button></div>
+<div id="credList" class="list"><div class="empty">Nothing captured yet. Logins from the portal and Password test appear here.</div></div>
+</section>
+<section data-tab="tools" hidden>
+<div data-tool="menu">
+<h2>Tools</h2>
+<div class="list">
+<button class="mrow" onclick="showTool('pt')"><span class="tx"><b>Password test</b><p>Try common passwords on your scan.</p></span><span class="ms" id="mPt"></span><span class="chev">&rsaquo;</span></button>
+<button class="mrow" onclick="showTool('wps')"><span class="tx"><b>WPS test</b><p>Scan for WPS and try a handshake.</p></span><span class="ms" id="mWps"></span><span class="chev">&rsaquo;</span></button>
+<button class="mrow" onclick="showTool('listen')"><span class="tx"><b>Listen</b><p>Probe sniff, channel map, deauth watch.</p></span><span class="ms" id="mListen"></span><span class="chev">&rsaquo;</span></button>
+<button class="mrow" onclick="showTool('sd')"><span class="tx"><b>SD card</b><p>Browse card files, save session marker.</p></span><span class="chev">&rsaquo;</span></button>
+<button class="mrow" onclick="showTool('fun')"><span class="tx"><b>Fun</b><p>Snake and screen effects.</p></span><span class="chev">&rsaquo;</span></button>
+</div>
+</div>
+<div data-tool="pt" hidden>
+<button class="back" onclick="showTool('menu')">&lsaquo; Tools</button>
+<h2>Password test</h2>
+<p class="hint">Tries 12 common passwords on each network from your scan. Secured ones take up to 6.5 s each.</p>
+<p id="ptNote" class="note" hidden>Fake login page is running. Stop it in Portal before starting a password test.</p>
+<button id="ptStart" class="btn primary big full" onclick="go('/api/passtest?run=1',0,this)">Start password test</button>
+<button class="btn ghost full" onclick="go('/api/passtest?clear=1',0,this)">Reset</button>
+<div class="row"><span>Status</span><span class="v" id="ptN">Not running</span></div>
+<pre id="ptlog" aria-label="Password test log"></pre>
+</div>
+<div data-tool="wps" hidden>
+<button class="back" onclick="showTool('menu')">&lsaquo; Tools</button>
+<h2>WPS test</h2>
+<p class="hint">Scans for WPS networks, then tries a handshake on the one you pick. The radio leaves this channel up to 60 s.</p>
+<p id="wpsNote" class="note" hidden>Fake login page is running. Stop it in Portal before using WPS.</p>
+<div class="hrow"><button id="wpsScan" class="btn primary" onclick="go('/api/wps?scan=1',0,this)">Scan for WPS</button><button id="wpsStop" class="btn danger" onclick="go('/api/wps?stop=1',0,this)" hidden>Stop WPS</button></div>
+<div class="row"><span>Status</span><span class="v" id="wpsst">Not running</span></div>
+<div id="wps" class="list"></div>
+<pre id="wpslog" aria-label="WPS log"></pre>
+</div>
+<div data-tool="listen" hidden>
+<button class="back" onclick="showTool('menu')">&lsaquo; Tools</button>
+<h2>Listen</h2>
+<p class="hint">Passive listeners. They only count, they never disconnect anyone.</p>
+<div class="card lcard">
+<button class="lrow" data-rc="probe" onclick="go('/api/recon?m=probe',1,this)"><span class="radio"></span><span class="tx"><b>Probe sniff</b><p>Counts network names devices are searching for</p></span></button>
+<button class="lrow" data-rc="chan" onclick="go('/api/recon?m=chan',1,this)"><span class="radio"></span><span class="tx"><b>Channel map</b><p>Shows Wi-Fi traffic on channels 1-13</p></span></button>
+<button class="lrow" data-rc="ids" onclick="go('/api/recon?m=ids',1,this)"><span class="radio"></span><span class="tx"><b>Deauth watch</b><p>Counts deauth attacks around you</p></span></button>
+</div>
+<div class="k">Frames per channel (1-13)</div>
+<div id="bars" aria-label="Frames per channel"></div>
+</div>
+<div data-tool="sd" hidden>
+<button class="back" onclick="showTool('menu')">&lsaquo; Tools</button>
+<h2>SD card</h2>
+<p class="hint">Browse the card. Save session marker appends a line to <b>/cyd-log.txt</b>. Passwords never go to the card.</p>
+<div class="grid2"><button id="sdRead" class="btn primary" onclick="sdLoad(sdPath,this)">Read SD card</button><button class="btn ghost" onclick="saveLogs(this)">Save session marker</button></div>
+<div id="sdMsg" class="fine"></div>
+<div class="krow"><div id="sdCrumb" class="crumbs"><span class="cnow">SD card</span></div><button id="sdUp" class="btn ghost sm" onclick="sdUp(this)" disabled>Up</button></div>
+<div id="sdf" class="list"><div class="empty">Tap Read SD card to list files.</div></div>
+<a id="sdDl" class="btn ghost sm" href="#" download hidden>Download file</a>
+<pre id="sdView" aria-label="File preview"></pre>
+</div>
+<div data-tool="fun" hidden>
+<button class="back" onclick="showTool('menu')">&lsaquo; Tools</button>
+<h2>Fun</h2>
+<p class="hint">Swipe the board or use the arrows. Screen effects draw on the device's own screen.</p>
+<canvas id="snk" width="300" height="180" aria-label="Snake game"></canvas>
+<div class="pad">
+<span></span><button class="btn ghost" aria-label="Up" onclick="dir(3)">&#9650;</button><span></span>
+<button class="btn ghost" aria-label="Left" onclick="dir(1)">&#9664;</button><button class="btn primary" onclick="snakeStart()">Start</button><button class="btn ghost" aria-label="Right" onclick="dir(0)">&#9654;</button>
+<span></span><button class="btn ghost" aria-label="Down" onclick="dir(2)">&#9660;</button><span></span>
+</div>
+<div class="row"><span>Score</span><span class="v" id="snks">0</span></div>
+<div class="krow"><span class="k">Screen effects</span><span class="v" id="fxN">Off</span></div>
+<div class="grid2">
+<button class="btn primary" onclick="go('/api/fun?m=globe',1,this)">Globe</button>
+<button class="btn primary" onclick="go('/api/fun?m=radar',1,this)">Radar</button>
+<button class="btn ghost" onclick="go('/api/fun?m=color',1,this)">Colour wash</button>
+<button class="btn danger" onclick="go('/api/fun?m=off',1,this)">Stop effects</button>
+</div>
+</div>
+</section>
+<section data-tab="device" hidden>
+<h2>Device</h2>
+<div class="k">Hotspot</div>
+<div class="card rows">
+<div class="row"><span>Network name</span><b class="v">CYDRA-CONTROL</b></div>
+<div class="row"><span>Password</span><b class="v" id="pw">-</b></div>
+<div class="row"><span>Pair code</span><span class="rv"><b class="v" id="dPair">Not paired</b><button class="btn ghost sm" onclick="openPair(null)">Change</button></span></div>
+<div class="row"><span>Firmware</span><b class="v" id="ver">-</b></div>
+<div class="row"><span>Uptime</span><b class="v" id="hup">-</b></div>
+</div>
+<button class="btn ghost full" onclick="setPass(this)">Change hotspot password</button>
+<p class="fine">8-10 chars, no spaces. Applies after restart.</p>
+<div class="k">Live counters</div>
+<div class="stats">
+<div><span>Sent</span><b id="dSent">0</b></div>
+<div><span>Probes</span><b id="dProbes">0</b></div>
+<div><span>Portal hits</span><b id="hits">0</b></div>
+<div><span>Deauth</span><b id="dfr">0</b></div>
+<div><span>Disassoc</span><b id="dsc">0</b></div>
+</div>
+<div class="krow"><label class="k" for="br">Screen brightness</label><span class="v" id="brVal">140</span></div>
+<div class="card br">
+<input id="br" type="range" min="24" max="255" step="1" value="140" aria-label="Screen brightness">
+</div>
+<p class="fine">Last brightness set from this browser: <b id="brLast">-</b></p>
+<button class="btn danger big full" onclick="reboot()">Restart device</button>
+<p class="fine">Restart drops the hotspot for a few seconds.</p>
+</section>
+</div></main>
+<nav id="tabs" aria-label="Sections"><div class="wrap tabs">
+<button data-go="scan" class="on" aria-current="page" onclick="showTab('scan')">Scan</button>
+<button data-go="attack" onclick="showTab('attack')">Attack</button>
+<button data-go="portal" onclick="showTab('portal')">Portal</button>
+<button data-go="tools" onclick="showTab('tools')">Tools</button>
+<button data-go="device" onclick="showTab('device')">Device</button>
+</div></nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
-<div id="confirmModal" class="modal" hidden>
- <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cfTitle" tabindex="-1">
-  <h2 id="cfTitle">Confirm</h2>
-  <p id="cfBody" class="hint"></p>
-  <div class="mrow"><button class="btn ghost" type="button" onclick="closeConfirm(false)">Cancel</button><button id="cfYes" class="btn danger" type="button" onclick="closeConfirm(true)">Confirm</button></div>
- </div>
-</div>
-<div id="pairModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="pairTitle" hidden>
- <form class="sheet" onsubmit="pairSubmit();return false">
-  <h2 id="pairTitle">Pair with device</h2>
-  <p id="pairMsg" class="hint">Enter the 4-digit pair code shown on the device.</p>
-  <input id="pairInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Pair code">
-  <div id="pairErr" class="err" hidden></div>
-  <div class="mrow"><button class="btn ghost" type="button" onclick="closePair(null)">Cancel</button><button id="pairGo" class="btn primary" type="submit">Pair</button></div>
- </form>
-</div>
-<div id="passModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="passTitle" hidden>
- <form class="sheet" onsubmit="passSubmit();return false">
-  <h2 id="passTitle">Hotspot password</h2>
-  <p class="hint">8-10 printable characters, no spaces. Reboot the ESP to apply.</p>
-  <input id="passInput" type="text" maxlength="10" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="new password" aria-label="New hotspot password">
-  <div id="passErr" class="err" hidden></div>
-  <div class="mrow"><button class="btn ghost" type="button" onclick="closePass(null)">Cancel</button><button id="passGo" class="btn primary" type="submit">Save</button></div>
- </form>
-</div>
-
+<div id="confirmModal" class="modal" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="cfTitle" tabindex="-1">
+<h2 id="cfTitle">Confirm</h2><p id="cfBody" class="hint"></p>
+<div class="hrow"><button class="btn ghost" type="button" onclick="closeConfirm(false)">Cancel</button><button id="cfYes" class="btn danger" type="button" onclick="closeConfirm(true)">Confirm</button></div>
+</div></div>
+<div id="pairModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="pairTitle" hidden><form class="sheet" onsubmit="pairSubmit();return false">
+<h2 id="pairTitle">Pair with device</h2><p id="pairMsg" class="hint">Enter the 4-digit code shown on the device WEB CTRL screen.</p>
+<input id="pairInput" type="text" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="Pair code">
+<div id="pairErr" class="err" hidden></div>
+<div class="hrow"><button class="btn ghost" type="button" onclick="closePair(null)">Cancel</button><button id="pairGo" class="btn primary" type="submit">Pair</button></div>
+</form></div>
+<div id="passModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="passTitle" hidden><form class="sheet" onsubmit="passSubmit();return false">
+<h2 id="passTitle">Hotspot password</h2><p class="hint">8-10 characters, no spaces. Restart the device to apply.</p>
+<input id="passInput" type="text" maxlength="10" autocapitalize="off" autocomplete="off" placeholder="New password" aria-label="New hotspot password">
+<div id="passErr" class="err" hidden></div>
+<div class="hrow"><button class="btn ghost" type="button" onclick="closePass(null)">Cancel</button><button id="passGo" class="btn primary" type="submit">Save</button></div>
+</form></div>
 <script>
-const $=s=>document.querySelector(s);
+const $=s=>document.querySelector(s),$$=s=>document.querySelectorAll(s);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const memK={};function sget(k){try{return localStorage.getItem(k)||'';}catch(e){return memK[k]||'';}}
-function sset(k,v){memK[k]=v;try{localStorage.setItem(k,v);}catch(e){}}
-let K=sget('cydk');
-let sel=-1,lastScan=[],inPoll=false,wpsPrev='',online=false,pairDismissed=false,barsCache='';
-let toastT=null,cfRes=null,cfFocus=null,pairResolve=null,pairPromise=null,passResolve=null,passPromise=null;
-function setPairChip(){const b=$('#pairBtn');$('#pairCode').textContent=K||'set';b.classList.toggle('ok',!!K);}
-function setLink(ok,txt){const l=$('#link');l.textContent=ok?'online':(txt||'offline');l.className='pill '+(ok?'on':'off');}
-function toast(msg,kind){const t=$('#toast');t.textContent=msg;t.className='toast show '+(kind||'ok');clearTimeout(toastT);toastT=setTimeout(()=>{t.className='toast';},3200);}
+const T=(q,v)=>{$(q).textContent=v},busy=(el,on)=>{if(el){el.disabled=on;el.classList.toggle('busy',!!on)}};
+const PROBE_URL='/api/probeload',CREDS_URL='/api/savedLogins';
+const SD_RAW='/api/sd/file',SD_DL='/api/sd/raw';
+const $m=$('#main'),memK={};
+const sget=k=>{try{return localStorage.getItem(k)||''}catch(e){return memK[k]||''}};
+const sset=(k,v)=>{memK[k]=v;try{localStorage.setItem(k,v)}catch(e){}};
+let K=sget('cydk'),sel=-1,lastScan=[],inPoll=0,wpsPrev='',barsCache='',tab='scan',tool='menu',credLoaded=0,credCache=[],prevHits=-1,credHits=-1,S={},pairDismissed=0;
+let toastT,cfRes,cfFocus,pairResolve,pairPromise,passResolve,passPromise,sdPath='',sdParent,sdReady,sdLast,brLast=+sget('cydb')||0;
+const MODE={idle:'Idle',portal:'Fake login page','deauth-all':'Kicking all devices','deauth-ap':'Kicking devices off',beacon:'Fake Wi-Fi names','auth-load':'Auth flood','auth-flood':'Auth flood','probe-load':'Probe flood','probe-flood':'Probe flood','probe-sniff':'Probe sniff','channel-map':'Channel map','deauth-ids':'Deauth watch'};
+const ATK={deauth:['deauth-all'],auth:['auth-load','auth-flood'],probe:['probe-load','probe-flood'],beacon:['beacon']};
+const ATKURL={deauth:'/api/deauth?all=1',auth:'/api/auth',probe:PROBE_URL,beacon:'/api/beacon?on=1'};
+const TESTS=[
+[/^\/api\/deauth\?all=1/,'Kick all devices off?','Hops channels 1-13 and disconnects every client it sees.','Kick all','danger'],
+[/^\/api\/deauth\?i=/,'Kick devices off?','Sends deauth frames to the selected network. Its clients disconnect.','Kick devices','danger'],
+[/^\/api\/beacon\?on=1/,'Start fake Wi-Fi names?','Broadcasts bait names on your channel. Clients stay connected.','Start','warn'],
+[/^\/api\/auth/,'Start auth flood?','Sends many login requests to nearby access points. Rarely kicks anyone.','Start','primary'],
+[/^\/api\/(probeload|probeflood)/,'Start probe flood?',"Sends fake network searches from this device. Doesn't disconnect anyone.",'Start','primary'],
+[/^\/api\/wps\?start=/,'Start WPS capture?','Runs a WPS handshake capture for up to 60 s. Stops if you leave Tools.','Start capture','primary'],
+[/^\/api\/passtest\?run=1/,'Start password test?','Tries 12 common passwords on every scanned network. Secured ones take up to 6.5 s each.','Start test','primary'],
+[/^\/api\/passtest\?clear=1/,'Reset password test?','Clears progress and log. Stops a running test.','Reset','danger']];
+const metaHtml=n=>`<span class="badge">2.4G ch ${n.c}</span><span class="badge">${n.r} dBm</span><span class="badge${n.o?' open':''}">${n.o?'OPEN':'WPA'}</span>`;
+function setPairChip(){const b=$('#pairBtn');T('#pairCode',K||'-');b.classList.toggle('ok',!!K)}
+function setLink(ok,txt){T('#link',ok?'Online':txt==='pair'?'Pair needed':'Offline');$('#link').className='pill '+(ok?'on':'off')}
+function toast(msg,kind){const t=$('#toast');t.textContent=msg;t.className='toast show'+(kind?' '+kind:'');clearTimeout(toastT);toastT=setTimeout(()=>t.className='toast',3200)}
 function askConfirm(title,body,okLabel,kind){
- if(cfRes)closeConfirm(false);
- $('#cfTitle').textContent=title;$('#cfBody').textContent=body;
+ if(cfRes)closeConfirm(0);
+ T('#cfTitle',title);T('#cfBody',body);
  const y=$('#cfYes');y.textContent=okLabel||'Confirm';y.className='btn '+(kind||'primary');
- cfFocus=document.activeElement;
- $('#confirmModal').hidden=false;
- const sh=$('#confirmModal .sheet');if(sh)setTimeout(()=>sh.focus(),30);
- return new Promise(r=>{cfRes=r;});
+ cfFocus=document.activeElement;$('#confirmModal').hidden=0;
+ setTimeout(()=>$('#confirmModal .sheet').focus(),30);
+ return new Promise(r=>{cfRes=r});
 }
-function closeConfirm(v){$('#confirmModal').hidden=true;const r=cfRes;cfRes=null;if(cfFocus&&cfFocus.focus)try{cfFocus.focus();}catch(e){}cfFocus=null;if(r)r(!!v);}
-function openPair(msg,fromUser){
- pairDismissed=false;
- if(pairResolve){if(msg)$('#pairMsg').textContent=msg;$('#pairModal').hidden=false;setTimeout(()=>$('#pairInput').focus(),60);return pairPromise;}
- $('#pairMsg').textContent=msg||'Enter the 4-digit pair code shown on the device WEB CTRL screen.';
- $('#pairErr').hidden=true;$('#pairInput').value='';$('#pairGo').disabled=false;$('#pairGo').classList.remove('busy');
- $('#pairModal').hidden=false;
- setTimeout(()=>$('#pairInput').focus(),60);
- pairPromise=new Promise(r=>{pairResolve=r;});
- return pairPromise;
+function closeConfirm(v){$('#confirmModal').hidden=1;const r=cfRes;cfRes=null;if(cfFocus&&cfFocus.focus)try{cfFocus.focus()}catch(e){}cfFocus=null;if(r)r(!!v)}
+function openPair(msg){
+ pairDismissed=0;
+ if(pairResolve){if(msg)T('#pairMsg',msg);$('#pairModal').hidden=0;setTimeout(()=>$('#pairInput').focus(),60);return pairPromise}
+ T('#pairMsg',msg||'Enter the 4-digit code shown on the device WEB CTRL screen.');
+ $('#pairErr').hidden=1;$('#pairInput').value='';$('#pairGo').disabled=0;$('#pairGo').classList.remove('busy');
+ $('#pairModal').hidden=0;setTimeout(()=>$('#pairInput').focus(),60);
+ return pairPromise=new Promise(r=>{pairResolve=r});
 }
-function closePair(v){$('#pairModal').hidden=true;const r=pairResolve;pairResolve=null;pairPromise=null;pairDismissed=!v;if(r)r(v||null);}
+function closePair(v){$('#pairModal').hidden=1;const r=pairResolve;pairResolve=null;pairPromise=null;pairDismissed=!v;if(r)r(v||null)}
 async function pairSubmit(){
  const code=$('#pairInput').value.trim(),err=$('#pairErr'),btn=$('#pairGo');
- if(!/^\d{4}$/.test(code)){err.textContent='Enter the 4 digits shown on the device.';err.hidden=false;return;}
- btn.disabled=true;btn.classList.add('busy');
- const c=new AbortController(),tm=setTimeout(()=>c.abort(),6000);
- let answered=false,rejected=false;
+ if(!/^\d{4}$/.test(code)){err.textContent='Enter the 4 digits shown on the device.';err.hidden=0;return}
+ busy(btn,1);
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),6000);let answered=0;
  try{
-  const r=await fetch('/api/pair?k='+encodeURIComponent(code),{cache:'no-store',signal:c.signal});
-  answered=true;
-  if(r.ok){K=code;sset('cydk',K);setPairChip();closePair(code);toast('Paired with device','ok');poll();return;}
-  rejected=r.status===403||r.status===401;
- }catch(e){
- }finally{
-  clearTimeout(tm);btn.disabled=false;btn.classList.remove('busy');
- }
- err.textContent=(answered||rejected)?'Code rejected or locked. After 8 wrong tries pairing locks for 30 s.':'Device did not answer - check Wi-Fi and try again.';
- err.hidden=false;$('#pairInput').focus();$('#pairInput').select();
+  const r=await fetch('/api/pair?k='+encodeURIComponent(code),{cache:'no-store',signal:c.signal});answered=1;
+  if(r.ok){K=code;sset('cydk',K);setPairChip();closePair(code);toast('Paired with device','ok');poll();return}
+ }catch(e){}finally{clearTimeout(tm);busy(btn,0)}
+ err.textContent=answered?'Code rejected. 8 wrong tries lock pairing for 30 s.':'No answer from device. Check Wi-Fi and retry.';
+ err.hidden=0;$('#pairInput').focus();$('#pairInput').select();
 }
 function openPass(){
  if(passResolve)return passPromise;
- $('#passInput').value='';$('#passErr').hidden=true;$('#passGo').disabled=false;$('#passGo').classList.remove('busy');$('#passModal').hidden=false;setTimeout(()=>$('#passInput').focus(),60);
- passPromise=new Promise(r=>{passResolve=r;});
- return passPromise;
+ $('#passInput').value='';$('#passErr').hidden=1;$('#passGo').disabled=0;$('#passGo').classList.remove('busy');$('#passModal').hidden=0;setTimeout(()=>$('#passInput').focus(),60);
+ return passPromise=new Promise(r=>{passResolve=r});
 }
-function closePass(v){$('#passModal').hidden=true;const r=passResolve;passResolve=null;passPromise=null;if(r)r(v||null);}
-function passSubmit(){const v=$('#passInput').value.trim(),err=$('#passErr');if(!/^[\x21-\x7e]{8,10}$/.test(v)){err.textContent='Use 8-10 printable characters, no spaces.';err.hidden=false;return;}closePass(v);}
-function ku(u){return u+(u.indexOf('?')>=0?'&':'?')+'k='+encodeURIComponent(K);}
+function closePass(v){$('#passModal').hidden=1;const r=passResolve;passResolve=null;passPromise=null;if(r)r(v||null)}
+function passSubmit(){const v=$('#passInput').value.trim(),err=$('#passErr');if(/^[\x21-\x7e]{8,10}$/.test(v))closePass(v);else{err.textContent='Use 8-10 printable characters, no spaces.';err.hidden=0}}
+const ku=u=>u+(u.indexOf('?')>=0?'&':'?')+'k='+encodeURIComponent(K);
 async function j(u,opt){
- if(pairDismissed){const e=new Error('Pair code required');e.pair=1;throw e;}
- const c=new AbortController(),tm=setTimeout(()=>c.abort(),6000);
- let r;
- try{r=await fetch(ku(u),Object.assign({cache:'no-store',signal:c.signal},opt||{}));}finally{clearTimeout(tm);}
+ if(pairDismissed){const e=new Error('Pair code required');e.pair=1;throw e}
+ const c=new AbortController(),tm=setTimeout(()=>c.abort(),6000);let r;
+ try{r=await fetch(ku(u),Object.assign({cache:'no-store',signal:c.signal},opt||{}))}finally{clearTimeout(tm)}
  if(r.status===403){
-  if(pairDismissed){const e=new Error('Pair code required');e.pair=1;throw e;}
+  if(pairDismissed){const e=new Error('Pair code required');e.pair=1;throw e}
   const code=await openPair(K?'Pair code rejected - enter the current code shown on the device.':'Pair code required - enter the 4 digits shown on the CYD screen.');
-  if(!code){const e=new Error('Pair code required');e.pair=1;throw e;}
+  if(!code){const e=new Error('Pair code required');e.pair=1;throw e}
   return j(u,opt);
  }
  if(!r.ok)throw new Error('HTTP '+r.status);
  const txt=await r.text();
- try{return JSON.parse(txt);}catch(e){throw new Error('Bad JSON from device');}
+ try{return JSON.parse(txt)}catch(e){throw new Error('Bad JSON from device')}
 }
-const TESTS=[
- [/^\/api\/deauth\?all=1/,'Start Deauth Flood?','Hops channels 1-13 and sends deauth and disassoc frames to every client it sees. This actively disrupts nearby Wi-Fi.','Start flood','danger'],
- [/^\/api\/deauth\?i=/,'Disassoc this network?','Sends deauth frames to clients of the selected AP on its channel.','Disassoc','danger'],
- [/^\/api\/beacon\?on=1/,'Start Beacon Spam?','Broadcasts bait SSIDs on the current channel. Clients are not disconnected.','Start beacons','warn'],
- [/^\/api\/auth/,'Start Auth Flood?','Sends authentication frames to churn AP client tables.','Start auth flood','primary'],
- [/^\/api\/(probeload|probeflood)/,'Start Probe Flood?','Broadcasts probe requests with bait SSIDs to churn nearby device tables.','Start probe flood','primary'],
- [/^\/api\/wps\?start=/,'Start WPS capture?','Runs a WPS enrollee handshake capture on the selected AP. The radio leaves this channel for up to 60 s.','Start capture','primary'],
- [/^\/api\/passtest\?run=1/,'Start Pass Test?','Tries a 12-key common list against every scanned network. Secured APs take up to 6.5 s per key; this can run for a while.','Start sweep','primary']
-];
+function stateText(s){
+ const m=s.mode||'idle',g=(s.msg||'').trim();
+ if(m==='idle')return !g||g==='idle'?'Ready - nothing running':g[0].toUpperCase()+g.slice(1);
+ if(m==='deauth-ap')return g.startsWith('deauth ')?'Kicking devices off '+g.slice(6):'Kicking devices off';
+ return m==='portal'?s.portal?'Fake login page on '+s.portal:'Fake login page running':MODE[m]||m;
+}
+function updateBanner(s){
+ const m=s.mode||'idle',w=s.wps||'off',pt=s.pt||'idle';let t='';
+ if(m==='portal')t='Fake login page running'+(s.portal?' on '+s.portal:'');
+ else if(m!=='idle')t=stateText(s);
+ else if(w.startsWith('scan'))t='Scanning for WPS...';
+ else if(w.startsWith('capt'))t='WPS capture running';
+ else if(pt.startsWith('running'))t='Password test '+(pt.split(' ')[1]||'');
+ T('#bTxt',t);$('#banner').hidden=!t;
+}
+const stopNow=el=>go(S.mode==='beacon'?'/api/beacon?on=0':'/api/stop',1,el);
+const atk=(k,el)=>ATK[k].indexOf(S.mode||'idle')>=0?stopNow(el):go(ATKURL[k],0,el);
+function setAtk(s){
+ const m=s.mode||'idle',portal=m==='portal';let act='';
+ for(const k in ATK)if(ATK[k].indexOf(m)>=0)act=k;
+ $$('.rc[data-atk]').forEach(c=>{
+  const k=c.dataset.atk,on=k===act,b=c.querySelector('button');
+  c.classList.toggle('on',on);
+  if(!b.classList.contains('busy')){b.textContent=on?'Stop':'Start';b.className='btn sm '+(on?'danger':k==='deauth'?'danger':k==='beacon'?'warn':'primary');b.disabled=portal||(!!act&&!on)}
+ });
+ $('#atkNote').hidden=!portal;
+ const rc={'probe-sniff':'probe','channel-map':'chan','deauth-ids':'ids'}[m]||'';
+ $$('.lrow[data-rc]').forEach(r=>{r.classList.toggle('on',r.dataset.rc===rc);if(!r.classList.contains('busy'))r.disabled=portal});
+ $$('#ptStart,#wpsScan,#wps .btn').forEach(b=>{if(!b.classList.contains('busy'))b.disabled=portal});
+ $('#ptNote').hidden=$('#wpsNote').hidden=!portal;
+}
 async function go(u,_ok,el){
- if(!_ok){for(const t of TESTS){if(t[0].test(u)){if(!await askConfirm(t[1],t[2],t[3],t[4]))return false;break;}}}
- if(el){el.disabled=true;el.classList.add('busy');}
- let ok=true;
+ if(!_ok)for(const t of TESTS)if(t[0].test(u)){if(!await askConfirm(t[1],t[2],t[3],t[4]))return 0;break}
+ busy(el,1)
+ let ok=1;
  try{
   const a=await j(u);
-  if(a&&a.ok===false){ok=false;toast(a.err||'Action rejected','err');}
-  else if(u.indexOf('/api/bright')!==0){toast('Done','ok');}
+  if(a&&a.ok===false){ok=0;toast(a.err||'Rejected','err')}else toast('Done','ok');
  }catch(e){
-  ok=false;
-  if(e&&e.pair)toast('Pair code needed','err');
-  else if(u.indexOf('/api/portal?on=1')===0)toast('Portal may be starting - rejoin the cloned SSID and reopen 192.168.4.1:8080','err');
-  else toast((e&&e.message)||'Request failed','err');
+  ok=0;
+  toast(e&&e.pair?'Pair code needed':u.startsWith('/api/portal?on=1')?'Portal may be starting - rejoin the clone and open 192.168.4.1:8080':(e&&e.message)||'Request failed','err');
  }finally{
-  if(el){el.disabled=false;el.classList.remove('busy');}
+  busy(el,0)
   poll();
-  if(u.indexOf('/api/wps')===0)setTimeout(async()=>{try{const w=await j('/api/wps?list=1');wpsList(w);}catch(e){}},300);
+  if(u.startsWith('/api/wps'))setTimeout(async()=>{try{wpsList(await j('/api/wps?list=1'))}catch(e){}},300);
  }
  return ok;
 }
+function showTab(id){
+ if(tab==='tools'&&tool==='fun'&&id!=='tools')stopSnake();
+ tab=id;tool='menu';
+ $$('[data-tab]').forEach(p=>p.hidden=p.dataset.tab!==id);
+ $$('#tabs button').forEach(b=>{const on=b.dataset.go===id;b.classList.toggle('on',on);on?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')});
+ if(id==='tools')showTool('menu');
+ if(id==='portal'&&(!credLoaded||prevHits!==credHits))loadCreds();
+ $m.scrollTop=0;
+}
+function showTool(id){
+ tool=id;$$('[data-tool]').forEach(p=>p.hidden=p.dataset.tool!==id);
+ if(id!=='fun')stopSnake();
+ $m.scrollTop=0;
+}
 async function scan(el){
- const box=$('#nets');
- box.innerHTML='<div class="loading"><span class="spin"></span> scanning...</div>';
- sel=-1;lastScan=[];$('#psid').textContent='none';
- if(el){el.disabled=true;el.classList.add('busy');}
+ sel=-1;lastScan=[];renderSel();$('#nets').innerHTML='';$('#netWrap').hidden=1;
+ $('#scanState').innerHTML='<div class="loading"><span class="spin"></span>Scanning...</div>';
+ busy(el,1)
+ let ok=0;
  try{
   const st=await j('/api/scan?start=1');
-  if(st&&st.ok===false){
-   const em=st.err||'Scan rejected';
-   box.innerHTML='<div class="empty err">'+esc(em)+'</div>';
-   toast(em,'err');
-   return;
-  }
+  if(st&&st.ok===false){const em=st.err||'Scan rejected';$('#scanState').innerHTML='<div class="empty err">'+esc(em)+'</div>';toast(em,'err');return}
   let a=[];
-  for(let i=0;i<10;i++){await new Promise(r=>setTimeout(r,800));a=await j('/api/scan');if(a&&a.length)break;}
-  lastScan=Array.isArray(a)?a:[];
-  renderNets();
-  try{const w=await j('/api/wps?list=1');wpsList(w);}catch(e){}
+  for(let i=0;i<10&&!(a||[]).length;i++){await new Promise(r=>setTimeout(r,800));a=await j('/api/scan?list=1')}
+  lastScan=Array.isArray(a)?a:[];ok=1;renderNets();
+  try{wpsList(await j('/api/wps?list=1'))}catch(e){}
  }catch(e){
-  box.innerHTML='<div class="empty err">'+(e&&e.pair?'Pair code needed to scan.':esc((e&&e.message)||'Scan failed'))+'</div>';
+  $('#scanState').innerHTML='<div class="empty err">'+(e&&e.pair?'Pair code needed to scan.':esc((e&&e.message)||'Scan failed'))+'</div>';
   if(!(e&&e.pair))toast('Scan failed','err');
- }finally{if(el){el.disabled=false;el.classList.remove('busy');}}
+ }finally{busy(el,0);if(el&&ok)el.textContent='Scan again'}
 }
 function renderNets(){
- const a=lastScan;
- $('#nets').innerHTML=a.length?a.map((n,i)=>`<div class="item${i===sel?' sel':''}"><div class="grow"><div class="title">${esc(n.s)}</div><div class="meta"><span class="badge">ch ${n.c}</span><span class="badge">${n.r} dBm</span><span class="badge${n.o?' open':''}">${n.o?'OPEN':'WPA'}</span></div></div><div class="acts"><button class="btn primary sm" type="button" onclick="pick(${i})">SEL</button><button class="btn warn sm" type="button" onclick="go('/api/deauth?i=${i}',0,this)">DISASSOC</button></div></div>`).join(''):'<div class="empty">No networks yet. Tap SCAN WI-FI to look around.</div>';
+ const a=lastScan,box=$('#nets'),wrap=$('#netWrap'),st=$('#scanState');
+ if(!a.length){wrap.hidden=1;box.innerHTML='';st.innerHTML='<div class="empty">No networks found. Move closer and scan again.</div>';renderSel();return}
+ st.innerHTML='';wrap.hidden=0;T('#netCount',a.length+' found');
+ box.innerHTML=a.map((n,i)=>`<button class="net${i===sel?' sel':''}" aria-pressed="${i===sel}" onclick="pick(${i})"><span class="nb"><span class="nname">${esc(n.s)}</span><span class="nmeta">2.4G ch ${n.c} &middot; ${n.r} dBm &middot; ${n.o?'OPEN':'WPA'}</span></span><span class="tick" aria-hidden="true">&#10003;</span></button>`).join('');
+ renderSel();
 }
-function pick(i){
- sel=i;
- document.querySelectorAll('#nets .item').forEach((x,k)=>x.classList.toggle('sel',k===i));
- if(lastScan[i])$('#psid').textContent=lastScan[i].s;
+const selNet=()=>sel>=0&&lastScan[sel]?lastScan[sel]:null;
+function pick(i){sel=sel===i?-1:i;$$('#nets .net').forEach((x,k)=>{const on=k===sel;x.classList.toggle('sel',on);x.setAttribute('aria-pressed',on)});renderSel()}
+function renderSel(){
+ const n=selNet();$('#selCard').hidden=!n;
+ if(n){T('#selName',n.s);$('#selMeta').innerHTML=metaHtml(n);const hid=n.s==='(hidden)';$('#btnFake').disabled=hid;$('#selHint').hidden=!hid}
+ renderPortalTarget(S);
 }
+function gotoPortal(){const n=selNet();if(!n||n.s==='(hidden)'){toast(n?"Hidden networks can't be cloned":'Pick a network first','err');return}showTab('portal')}
+async function kickSel(el){
+ const n=selNet();if(!n)return;
+ if(!await askConfirm('Kick devices off?','Sends deauth frames to clients of "'+n.s+'" on channel '+n.c+'. Connected devices disconnect.','Kick devices','danger'))return;
+ await go('/api/deauth?i='+sel,1,el);
+}
+function renderPortalTarget(s){
+ s=s||{};const run=s.mode==='portal',n=selNet();let name='',meta='';
+ if(run&&s.portal){name=s.portal;meta='<span class="badge">Running</span>'}else if(n){name=n.s;meta=metaHtml(n)}
+ $('#portalTarget').hidden=!name;$('#portalEmpty').hidden=!!name;
+ if(name){T('#portalName',name);$('#portalMeta').innerHTML=meta}
+ const b=$('#portalBtn');
+ if(!b.classList.contains('busy')){b.textContent=run?'Stop fake login page':'Start fake login page';b.className='btn big full '+(run?'danger':'warn');b.disabled=!run&&!n}
+}
+const portalMain=el=>S.mode==='portal'?go('/api/portal?on=0',1,el):portalStart(el);
 async function portalStart(el){
- if(sel<0){toast('Tap SEL on a network first','err');return;}
- const s=$('#twin'),n=lastScan[sel],style=s.options[s.selectedIndex]?s.options[s.selectedIndex].text:'';
- const ok=await askConfirm('Start Evil Portal?','Clones "'+((n&&n.s)||('#'+sel))+'" ('+style.toLowerCase()+'), serves a login page on port 80 and disassocs its clients. The control AP moves to the clone: rejoin the cloned SSID and reopen 192.168.4.1:8080.','Start portal','danger');
- if(!ok)return;
- await go(`/api/portal?on=1&i=${sel}&t=${s.value}`,1,el);
+ const n=selNet();if(!n){toast('Pick a network in Scan first','err');return}
+ const s=$('#twin'),style=s.options[s.selectedIndex].text.toLowerCase();
+ if(!await askConfirm('Start fake login page?','Clones "'+n.s+'" ('+style+'), shows a fake login page and disconnects its clients. Your phone moves to the clone - rejoin it and open 192.168.4.1:8080.','Start','danger'))return;
+ await go('/api/portal?on=1&i='+sel+'&t='+s.value,1,el);
 }
 function bars(n){
- n=n||[];
- let mx=1;for(let i=0;i<13;i++){const v=+n[i]||0;if(v>mx)mx=v;}
- let h='';
- for(let i=0;i<13;i++){const v=+n[i]||0;const pct=Math.max(3,Math.round(v/mx*100));h+=`<div class="bar" title="ch ${i+1}: ${v}"><div class="track"><i class="${v>0?'hot':''}" style="height:${pct}%"></i></div><span>${i+1}</span></div>`;}
- if(h!==barsCache){barsCache=h;$('#bars').innerHTML=h;}
+ n=n||[];let mx=1,h='';
+ for(let i=0;i<13;i++){const v=+n[i]||0;if(v>mx)mx=v}
+ for(let i=0;i<13;i++){const v=+n[i]||0;h+=`<div class="bar" title="ch ${i+1}: ${v}"><div class="track"><i class="${v>0?'hot':''}" style="height:${Math.max(3,Math.round(v/mx*100))}%"></i></div><span>${i+1}</span></div>`}
+ if(h!==barsCache){barsCache=h;$('#bars').innerHTML=h}
 }
 async function poll(){
- if(inPoll||pairResolve)return;inPoll=true;
+ if(inPoll||pairResolve)return;inPoll=1;
  try{
-  const s=await j('/api/status');
-  online=true;setLink(true);
-  $('#mode').textContent=s.mode||'idle';
-  $('#msg').textContent=s.msg||'idle';
-  $('#liveDot').className='dot'+((s.mode&&s.mode!=='idle')?' active':'');
-  $('#frames').textContent=s.sent||0;
-  $('#ch').textContent=s.ch||'-';
-  $('#probes').textContent=s.probes||0;
-  $('#dfr').textContent=s.deauth||0;
-  $('#dsc').textContent=s.disassoc||0;
-  $('#hits').textContent=s.hits||0;
-  bars(s.chan);
-  $('#psid').textContent=s.portal||((sel>=0&&lastScan[sel])?lastScan[sel].s:'none');
-  const dev=s.dev||[];
-  $('#devs').innerHTML=dev.length?dev.map(d=>`<div class="row"><span class="mono">${esc(d.ip)}</span><span class="badge">${esc(d.os)}</span></div>`).join(''):'<div class="empty">no visitors yet</div>';
-  const pt=s.pt||'idle',ptEl=$('#pt');ptEl.textContent=pt;ptEl.className='v'+(pt.indexOf('running')===0?' hot':'');
-  $('#ptlog').textContent=s.ptlog||'';
-  const ws=s.wps||'off',wEl=$('#wpsst');wEl.textContent=ws;wEl.className='v'+((ws.indexOf('capturing')===0||ws.indexOf('scanning')===0)?' hot':'');
-  $('#wpslog').textContent=s.wpslog||'';
-  if(ws!==wpsPrev){if(ws.indexOf('done')===0||ws==='off'){j('/api/wps?list=1').then(wpsList).catch(()=>{});}wpsPrev=ws;}
-  $('#pw').textContent=(s.pwlen||0)+' chars';
-  $('#fxst').textContent=['off','globe','radar','colour wash'][s.fx||0]||'off';
-  $('#ver').textContent='v'+(s.ver||'?');
-  const up=+s.up||0,uh=Math.floor(up/3600),um=Math.floor((up%3600)/60),us2=up%60;
-  $('#hup').textContent=(uh?uh+'h ':'')+um+'m '+us2+'s';
-  $('#hver').textContent='v'+(s.ver||'?');
-  $('#hmode').textContent=s.mode||'idle';
- }catch(e){
-  online=false;
-  if(e&&e.pair)setLink(false,'pair');else setLink(false,'offline');
- }finally{inPoll=false;}
+  const s=await j('/api/status');S=s;setLink(1);
+  const m=s.mode||'idle',pt=s.pt||'idle',ws=s.wps||'off',hits=+s.hits||0,dev=s.dev||[];
+  T('#mode',MODE[m]||m);T('#ch',s.ch||'-');T('#frames',s.sent||0);T('#probes',s.probes||0);T('#dProbes',s.probes||0);T('#dSent',s.sent||0);T('#dfr',s.deauth||0);T('#dsc',s.disassoc||0);T('#hits',hits);T('#msg',stateText(s));
+  $('#liveDot').className='dot'+(m!=='idle'?' active':'');
+  bars(s.chan);updateBanner(s);setAtk(s);
+  T('#vCount',dev.length);
+  $('#devs').innerHTML=dev.length?dev.map(d=>`<div class="item"><span class="grow mono">${esc(d.ip)}</span><span class="badge">${esc(d.os)}</span></div>`).join(''):'<div class="empty">No visitors yet</div>';
+  if(tab==='portal'&&credLoaded&&hits!==prevHits&&prevHits>=0)loadCreds();
+  prevHits=hits;
+  const ptR=pt.startsWith('running'),ptD=pt.startsWith('done'),ptv=pt.split(' ')[1]||'';
+  T('#ptN',ptR||ptD?(ptR?'Running':'Done')+(ptv?' - '+ptv:''):'Not running');$('#ptN').className='v'+(ptR?' hot':'');
+  T('#ptlog',s.ptlog||'');T('#mPt',ptR?pt:ptD?'done':'');
+  const wsS=ws.startsWith('scanning'),wsC=ws.startsWith('capturing');
+  T('#wpsst',wsS?'Scanning...':wsC?'Capturing...':ws.startsWith('done')?'Done - '+ws.replace('done','').trim()+' found':'Not running');$('#wpsst').className='v'+(wsS||wsC?' hot':'');
+  $('#wpsStop').hidden=!(wsS||wsC);T('#wpslog',s.wpslog||'');T('#mWps',wsS?'scanning':wsC?'capturing':'');
+  T('#mListen',{'probe-sniff':'probe sniff','channel-map':'channel map','deauth-ids':'deauth watch'}[m]||'');
+  if(ws!==wpsPrev){if(ws.startsWith('done')||ws==='off')j('/api/wps?list=1').then(wpsList).catch(()=>{});wpsPrev=ws}
+  T('#pw',(s.pwlen||0)+' chars');T('#fxN',['Off','Globe','Radar','Colour wash'][s.fx||0]||'Off');T('#ver','v'+(s.ver||'?'));T('#dPair',K||'Not paired');
+  const up=+s.up||0,uh=Math.floor(up/3600),um=Math.floor(up%3600/60),us=up%60;
+  T('#hup',(uh?uh+'h ':'')+um+'m '+us+'s');
+  renderPortalTarget(s);if(sel>=0)renderSel();
+ }catch(e){setLink(0,e&&e.pair?'pair':'offline')}finally{inPoll=0}
 }
-async function savedLogins(el){
- if(el){el.disabled=true;el.classList.add('busy');}
- try{
-  const c=await j('/api/savedLogins');
-  const box=$('#savedLogins');
-  box.innerHTML=(Array.isArray(c)&&c.length)?c.map(x=>{
-   const s=String(x),k=s.indexOf(' | ');
-   const ss=k>=0?s.slice(0,k):s,pw=k>=0?s.slice(k+3):'';
-   return `<div class="item"><div class="grow"><div class="title">${esc(ss)}</div>${k>=0?`<div class="pw mono">${esc(pw)}</div>`:''}</div><button class="btn ghost sm" type="button" data-v="${esc(s)}" onclick="copyText(this)">COPY</button></div>`;
-  }).join(''):'<div class="empty">No saved captures yet.</div>';
- }catch(e){
-  if(e&&e.pair){$('#savedLogins').innerHTML='<div class="empty err">Pair code required</div>';toast('Pair code required','err');}
-  else toast('Could not load log','err');
- }
- finally{if(el){el.disabled=false;el.classList.remove('busy');}}
+async function loadCreds(el){
+ busy(el,1)
+ try{const c=await j(CREDS_URL);credLoaded=1;credCache=Array.isArray(c)?c:[];credHits=prevHits;renderCreds()}
+ catch(e){if(e&&e.pair){$('#credList').innerHTML='<div class="empty err">Pair code required</div>';toast('Pair code needed','err')}else toast('Could not load log','err')}
+ finally{busy(el,0)}
 }
-function fallbackCopy(v){try{const t=document.createElement('textarea');t.value=v;t.readOnly=true;t.style.position='fixed';t.style.top='0';t.style.left='-9999px';t.style.opacity='0';document.body.appendChild(t);t.focus();t.select();t.setSelectionRange(0,99999);const ok=document.execCommand('copy');t.remove();return ok;}catch(e){return false;}}
-function copyText(el){const v=el.getAttribute('data-v')||'';const done=()=>toast('Copied','ok');if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(v).then(done,()=>{fallbackCopy(v)?done():toast('Copy failed','err');});}else{fallbackCopy(v)?done():toast('Copy failed','err');}}
-async function clearCreds(){
- if(!await askConfirm('Clear saved credentials?','Deletes every saved capture from NVS Saved Creds and clears the device screen rail. Also removes /cyd-log.txt from the SD card if a card is mounted.','Clear log','danger'))return;
- const ok=await go('/api/savedLogins?clear=1',1);
- if(ok)$('#savedLogins').innerHTML='<div class="empty">cleared</div>';
+function renderCreds(){
+ const c=credCache||[];T('#credCount',c.length);
+ $('#credList').innerHTML=c.length?c.map(x=>{
+  const s=String(x),k=s.indexOf(' | '),ss=k>=0?s.slice(0,k):s,pw=k>=0?s.slice(k+3):'';
+  return `<div class="item"><div class="grow"><div class="title">${esc(ss)}</div>${k>=0?`<div class="pw">${esc(pw)}</div>`:''}</div><button class="btn ghost sm" data-v="${esc(s)}" onclick="copyText(this)">Copy</button></div>`;
+ }).join(''):'<div class="empty">Nothing captured yet. Logins from the portal and Password test appear here.</div>';
+}
+function fbCopy(v){try{const t=document.createElement('textarea');t.value=v;t.readOnly=1;t.style.cssText='position:fixed;left:-9999px';document.body.appendChild(t);t.select();t.setSelectionRange(0,99999);const ok=document.execCommand('copy');t.remove();return ok}catch(e){return 0}}
+function copyText(el){const v=el.getAttribute('data-v')||'',done=()=>toast('Copied','ok');if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(done,()=>{fbCopy(v)?done():toast('Copy failed','err')});else fbCopy(v)?done():toast('Copy failed','err')}
+async function clearCreds(el){
+ if(!await askConfirm('Clear all captured logins?','Deletes all saved logins, clears visitors and portal hits, and removes /cyd-log.txt from SD.','Clear all','danger'))return;
+ if(await go(CREDS_URL+'?clear=1',1,el)){credLoaded=1;credCache=[];renderCreds()}
 }
 function wpsList(a){
- const list=Array.isArray(a)?a:[];
- $('#wps').innerHTML=list.length?list.map(w=>`<div class="item"><div class="grow"><div class="title">${esc(w.s)}</div><div class="meta"><span class="badge">ch ${w.c}</span><span class="badge">${w.r} dBm</span><span class="badge">flags ${w.f}</span></div></div><div class="acts"><button class="btn warn sm" type="button" onclick="go('/api/wps?start=${w.i}',0,this)">PIXIE</button></div></div>`).join(''):'<div class="empty">No WPS networks found yet. Tap SCAN WPS.</div>';
+ const list=Array.isArray(a)?a:[],dis=(S&&S.mode)==='portal'?' disabled':'';
+ $('#wps').innerHTML=list.length?list.map((w,i)=>`<div class="item"><div class="grow"><div class="title">${esc(w.s)}</div><div class="nmeta">ch ${w.c} &middot; ${w.r} dBm &middot; flags ${w.f}</div></div><button class="btn warn sm" onclick="go('/api/wps?start=${w.i!=null?w.i:i}',0,this)"${dis}>Try WPS</button></div>`).join(''):'<div class="empty">No WPS networks yet. Tap Scan for WPS.</div>';
 }
 async function postPass(p){
  const c=new AbortController(),tm=setTimeout(()=>c.abort(),6000);
- try{return await fetch(ku('/api/pass'),{method:'POST',headers:{'Content-Type':'text/plain'},body:p,cache:'no-store',signal:c.signal});}
- finally{clearTimeout(tm);}
+ try{return await fetch(ku('/api/pass'),{method:'POST',headers:{'Content-Type':'text/plain'},body:p,cache:'no-store',signal:c.signal})}finally{clearTimeout(tm)}
 }
 async function setPass(el){
  const p=await openPass();if(p===null)return;
- if(el){el.disabled=true;el.classList.add('busy');}
+ busy(el,1)
  try{
   let r=await postPass(p);
-  if(r.status===403){if(await openPair('Pair code required to change the hotspot password.'))r=await postPass(p);}
-  if(r.status===403){toast('Pair code required','err');return;}
+  if(r.status===403&&await openPair('Pair code required to change the hotspot password.'))r=await postPass(p);
+  if(r.status===403)return toast('Pair code needed','err');
   const a=await r.json();
-  if(a&&a.ok)toast('Password saved - reboot to apply','ok');else toast((a&&a.err)||'Password rejected','err');
-  poll();
- }catch(e){toast('Password change failed','err');}
- finally{if(el){el.disabled=false;el.classList.remove('busy');}}
+  toast(a&&a.ok?'Password saved - restart to apply':(a&&a.err)||'Password rejected',a&&a.ok?'ok':'err');poll();
+ }catch(e){toast('Password change failed','err')}finally{busy(el,0)}
 }
 async function reboot(){
- if(!await askConfirm('Restart the ESP?','The hotspot and dashboard drop for a few seconds. Any running radio test stops. A new hotspot password applies after reboot.','Reboot','danger'))return;
- try{
-  const a=await j('/api/reboot');
-  if(!a||!a.ok)throw new Error((a&&a.err)||'Rejected');
- }catch(e){
-  if(e&&e.pair)toast('Pair code needed','err');
-  else toast('Reboot failed'+((e&&e.message)?' - '+e.message:''),'err');
-  return;
- }
- online=false;setLink(false,'offline');toast('Rebooting - rejoin the hotspot in a few seconds; new password applies after reboot','ok');
+ if(!await askConfirm('Restart the device?','The hotspot and dashboard go offline for a few seconds. Any running test stops.','Restart','danger'))return;
+ try{const a=await j('/api/reboot');if(!a||!a.ok)throw new Error((a&&a.err)||'Rejected')}catch(e){if(e&&e.pair)return toast('Pair code needed','err')}
+ setLink(0,'offline');toast('Restarting - reconnect in a few seconds','ok');
 }
-async function sdList(el){
- if(el){el.disabled=true;el.classList.add('busy');}
+function showBright(v){v=Math.max(24,Math.min(255,Math.round(+v||140)));$('#br').value=v;T('#brVal',v);T('#brLast',brLast?brLast+' / 255':'-')}
+async function applyBright(v){
+ const n=Math.max(24,Math.min(255,+v||140));
+ try{const a=await j('/api/bright?v='+n);if(a&&a.ok===false)return toast(a.err||'Brightness rejected','err');brLast=n;sset('cydb',n);showBright(n);toast('Brightness: '+n,'ok')}
+ catch(e){toast(e&&e.pair?'Pair code needed':'Brightness change failed','err')}
+}
+const sdNorm=p=>String(p||'').replace(/\\/g,'/').replace(/\/+/g,'/').replace(/^\/+|\/+$/g,'');
+const fmtB=n=>{n=+n||0;return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B'};
+function sdCrumbs(p){
+ const parts=sdNorm(p).split('/').filter(Boolean);let acc='';
+ return '<button class="crumb" data-path="" onclick="sdGo(this)">SD card</button>'+parts.map((seg,i)=>{acc=acc?acc+'/'+seg:seg;return '<span class="csep">/</span>'+(i===parts.length-1?'<span class="cnow">'+esc(seg)+'</span>':'<button class="crumb" data-path="'+esc(acc)+'" onclick="sdGo(this)">'+esc(seg)+'</button>')}).join('');
+}
+function sdUp(el){if(sdPath)return sdLoad(sdParent!=null?sdParent:sdPath.split('/').slice(0,-1).join('/'),el)}
+function sdGo(el){return sdLoad(el.getAttribute('data-path')||'',el)}
+function sdOpen(el){
+ const p=el.getAttribute('data-p')||'';
+ if(el.getAttribute('data-d')==='1')return sdLoad(p,el);
+ if(SD_RAW)return sdPreview(p);
+ if(SD_DL){location.href=ku(SD_DL+'?path='+encodeURIComponent(p));return}
+ toast('File preview and download need the updated SD API');
+}
+async function sdPreview(p){
+ const dl=$('#sdDl'),url=()=>ku(SD_RAW+'?path='+encodeURIComponent(p));
  try{
-  const a=await j('/api/sd');
-  if(!a||!a.ok){$('#sdf').innerHTML='<div class="empty err">no card mounted</div>';toast('No SD card mounted','err');return;}
-  const files=Array.isArray(a.files)?a.files:[];
-  $('#sdf').innerHTML=`<div class="row"><span class="k">CARD</span><span class="v">${(a.free/1048576).toFixed(1)} MB free of ${(a.total/1048576).toFixed(1)} MB</span></div>`+(files.length?files.map(f=>`<div class="row"><div class="mono" style="overflow-wrap:anywhere">${esc(f.n)}</div><span class="badge">${f.d?'dir':(f.s>1024?Math.round(f.s/1024)+' KB':f.s+' B')}</span></div>`).join('')+(a.more?'<div class="empty">first 100 shown - more on card</div>':''):'<div class="empty">empty</div>');
- }catch(e){
-  if(e&&e.pair){$('#sdf').innerHTML='<div class="empty err">Pair code required</div>';toast('Pair code required','err');}
-  else {$('#sdf').innerHTML='<div class="empty err">SD read failed</div>';toast('SD read failed','err');}
- }
- finally{if(el){el.disabled=false;el.classList.remove('busy');}}
+  let r=await fetch(url(),{cache:'no-store'});
+  if(r.status===403){
+   const code=await openPair(K?'Pair code rejected - enter the current code shown on the device.':'Pair code required - enter the 4 digits shown on the CYD screen.');
+   if(!code)return toast('Pair code needed','err');
+   r=await fetch(url(),{cache:'no-store'});
+   if(r.status===403)return toast('Pair code needed','err');
+  }
+  if(!r.ok){let e='';try{e=(await r.text()).trim()}catch(_){}toast(e&&e.length<=80?e:'Preview failed','err');return}
+  const t=await r.text();T('#sdView',t);
+  if(dl){dl.href=ku(SD_DL+'?path='+encodeURIComponent(p));dl.hidden=0}
+ }catch(e){toast('Preview failed','err')}
+}
+async function sdLoad(path,el){
+ path=sdNorm(path);busy(el,1);const dl=$('#sdDl');if(dl)dl.hidden=1
+ const box=$('#sdf'),fail=(m,t)=>{box.innerHTML=`<div class="empty err">${m}</div>`;if(t)toast(t,'err')};
+ try{
+  const a=await j('/api/sd'+(path?'?path='+encodeURIComponent(path):''));
+  if(!a||!a.ok){const er=(a&&a.err)||'no card';fail(er==='no card'?'No SD card mounted.':esc(er),er==='no card'?'No SD card mounted':'SD error: '+er);return}
+  if(path&&a.path===undefined){toast('Folder browsing needs updated firmware');return sdLoad('',null)}
+  sdPath=typeof a.path==='string'?sdNorm(a.path):'';sdParent=typeof a.parent==='string'?sdNorm(a.parent):null;sdReady=1;sdLast=a;
+  const F=(a.files||[]).filter(f=>!String(f&&(f.n||f.name)||'').split('/').some(x=>x[0]==='.')),free=a.free??a.card?.free??0,total=a.total??a.card?.total??0;
+  let h=`<div class="card rows"><div class="row"><span>Card</span><b class="v">${fmtB(free)} free of ${fmtB(total)}</b></div></div>`;
+  h+=F.map(f=>{
+   const name=String(f.n||f.name||'/').replace(/\/+$/,''),base=name.split('/').pop()||name,dir=!!(f.d||f.dir||f.isDir),n=String(f.p||f.path||f.n||'').replace(/^\/+/,''),p=!sdPath||n===sdPath||n.startsWith(sdPath+'/')?n:sdPath+'/'+n;
+   return `<button class="item sdf" data-p="${esc(p)}" data-d="${dir?1:0}" onclick="sdOpen(this)"><span class="grow"><span class="title">${esc(base)}${dir?'/':''}</span></span><span class="badge">${dir?'Folder':fmtB(f.s??f.size)}</span>${dir?'<span class="chev">&rsaquo;</span>':''}</button>`;
+  }).join('')||'<div class="empty">This folder is empty.</div>';
+  if(a.more)h+='<div class="empty">First 100 entries shown - more on card.</div>';
+  box.innerHTML=h;$('#sdCrumb').innerHTML=sdCrumbs(sdPath);$('#sdUp').disabled=!sdPath;$('#sdRead').textContent=sdReady?'Refresh':'Read SD card';T('#sdView','');
+ }catch(e){e&&e.pair?(fail('Pair code required','Pair code needed')):fail('SD read failed','SD read failed')}
+ finally{busy(el,0)}
 }
 async function saveLogs(el){
- if(el){el.disabled=true;el.classList.add('busy');}
+ busy(el,1)
+ const msg=$('#sdMsg'),say=(t,err)=>{msg.className='fine'+(err?' err':'');msg.textContent=t};
  try{
-  const a=await j('/api/save');
-  if(a&&a.ok){
-   $('#sdf').innerHTML='<div class="row okrow"><span class="k">SAVED</span><span class="v">/cyd-log.txt (session marker)</span></div>';
-   toast('Session marker written to SD','ok');
-  }else{
-   const err=(a&&a.err)||'save failed';
-   $('#sdf').innerHTML='<div class="row errrow"><span class="k">NOT SAVED</span><span class="v">'+esc(err)+'</span></div>';
-   toast(err==='no card'?'No SD card mounted':'Save failed: '+err,'err');
-  }
- }catch(e){
-  if(e&&e.pair){$('#sdf').innerHTML='<div class="row errrow"><span class="k">NOT SAVED</span><span class="v">Pair code required</span></div>';toast('Pair code required','err');}
-  else {$('#sdf').innerHTML='<div class="row errrow"><span class="k">NOT SAVED</span><span class="v">request failed</span></div>';toast('Save failed','err');}
- }
- finally{if(el){el.disabled=false;el.classList.remove('busy');}}
+  const a=await j('/api/save',{method:'POST'});
+  if(a&&a.ok){say('Session marker written to /cyd-log.txt.');toast('Session marker written to SD','ok');if(sdLast)sdLoad(sdPath,null)}
+  else{const er=(a&&a.err)||'save failed';say('Not saved: '+er+'.',1);toast(er==='no card'?'No SD card mounted':'Save failed: '+er,'err')}
+ }catch(e){say('Not saved: '+(e&&e.pair?'pair code needed.':'request failed.'),1);toast(e&&e.pair?'Pair code needed':'Save failed','err')}
+ finally{busy(el,0)}
 }
 const cv=$('#snk'),cg=cv.getContext('2d');let snk=null,sdir=0,sfood=[10,6],stimer=null,sscore=0;
 function snakeDraw(){
  cg.fillStyle='#070b10';cg.fillRect(0,0,300,180);
- cg.strokeStyle='rgba(90,140,110,.12)';cg.lineWidth=1;
- for(let x=15;x<300;x+=15){cg.beginPath();cg.moveTo(x+.5,0);cg.lineTo(x+.5,180);cg.stroke();}
- for(let y=15;y<180;y+=15){cg.beginPath();cg.moveTo(0,y+.5);cg.lineTo(300,y+.5);cg.stroke();}
- if(!snk){cg.fillStyle='#8d9aab';cg.font='600 13px ui-monospace,monospace';cg.textAlign='center';cg.fillText('TAP START',150,94);cg.textAlign='left';return;}
- snk.forEach((p,i)=>{cg.fillStyle=i?'#1f9d5a':'#35e07f';cg.fillRect(p[0]*15+1,p[1]*15+1,13,13);});
+ if(!snk){cg.fillStyle='#8d9aab';cg.font='600 13px ui-monospace,monospace';cg.textAlign='center';cg.fillText('TAP START',150,94);cg.textAlign='left';return}
+ snk.forEach((p,i)=>{cg.fillStyle=i?'#1f9d5a':'#35e07f';cg.fillRect(p[0]*15+1,p[1]*15+1,13,13)});
  cg.fillStyle='#ffb74a';cg.beginPath();cg.arc(sfood[0]*15+7.5,sfood[1]*15+7.5,5.5,0,6.2832);cg.fill();
 }
-function dir(d){if(!snk)return;if(d===0&&sdir===1)return;if(d===1&&sdir===0)return;if(d===2&&sdir===3)return;if(d===3&&sdir===2)return;sdir=d;}
-function freeFood(){let x,y,ok=false;for(let k=0;k<200&&!ok;k++){x=Math.floor(Math.random()*20);y=Math.floor(Math.random()*12);ok=!snk.some(p=>p[0]===x&&p[1]===y);}sfood=[x,y];}
+function dir(d){if(!snk)return;if(d===0&&sdir===1||d===1&&sdir===0||d===2&&sdir===3||d===3&&sdir===2)return;sdir=d}
+function freeFood(){let x,y,ok=0;for(let k=0;k<200&&!ok;k++){x=Math.floor(Math.random()*20);y=Math.floor(Math.random()*12);ok=!snk.some(p=>p[0]===x&&p[1]===y)}sfood=[x,y]}
+function stopSnake(){if(stimer){clearInterval(stimer);stimer=null}if(snk){snk=null;snakeDraw()}}
 function snakeStart(){
- clearInterval(stimer);snk=[[6,6],[5,6],[4,6]];sdir=0;sscore=0;$('#snks').textContent=0;freeFood();snakeDraw();
+ clearInterval(stimer);snk=[[6,6],[5,6],[4,6]];sdir=0;sscore=0;T('#snks',0);freeFood();snakeDraw();
  stimer=setInterval(()=>{
   if(!snk)return;
-  const d=[[1,0],[-1,0],[0,1],[0,-1]][sdir];
-  const h=[snk[0][0]+d[0],snk[0][1]+d[1]];
-  const willEat=h[0]===sfood[0]&&h[1]===sfood[1];
-  const body=willEat?snk:snk.slice(0,-1);
-  if(h[0]<0||h[0]>19||h[1]<0||h[1]>11||body.some(p=>p[0]===h[0]&&p[1]===h[1])){
-   clearInterval(stimer);stimer=null;snk=null;
-   cg.fillStyle='#070b10';cg.fillRect(0,0,300,180);
-   cg.fillStyle='#ff5d6c';cg.font='700 15px ui-monospace,monospace';cg.textAlign='center';cg.fillText('GAME OVER - '+sscore,150,96);cg.textAlign='left';
-   return;
-  }
-  snk.unshift(h);
-  if(willEat){sscore+=10;$('#snks').textContent=sscore;freeFood();}else snk.pop();
+  const d=[[1,0],[-1,0],[0,1],[0,-1]][sdir],h=[snk[0][0]+d[0],snk[0][1]+d[1]],eat=h[0]===sfood[0]&&h[1]===sfood[1],body=eat?snk:snk.slice(0,-1);
+  if(h[0]<0||h[0]>19||h[1]<0||h[1]>11||body.some(p=>p[0]===h[0]&&p[1]===h[1])){clearInterval(stimer);stimer=null;snk=null;cg.fillStyle='#070b10';cg.fillRect(0,0,300,180);cg.fillStyle='#ff5d6c';cg.font='700 15px ui-monospace,monospace';cg.textAlign='center';cg.fillText('GAME OVER - '+sscore,150,96);cg.textAlign='left';return}
+  snk.unshift(h);if(eat){sscore+=10;T('#snks',sscore);freeFood()}else snk.pop();
   snakeDraw();
  },110);
 }
 snakeDraw();
 let stx=0,sty=0;
-cv.addEventListener('touchstart',e=>{stx=e.touches[0].clientX;sty=e.touches[0].clientY;},{passive:true});
-cv.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-stx,dy=e.changedTouches[0].clientY-sty;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;if(Math.abs(dx)>Math.abs(dy))dir(dx>0?0:1);else dir(dy>0?2:3);},{passive:true});
+cv.addEventListener('touchstart',e=>{stx=e.touches[0].clientX;sty=e.touches[0].clientY},{passive:true});
+cv.addEventListener('touchend',e=>{const dx=e.changedTouches[0].clientX-stx,dy=e.changedTouches[0].clientY-sty;if(Math.max(Math.abs(dx),Math.abs(dy))<18)return;if(Math.abs(dx)>Math.abs(dy))dir(dx>0?0:1);else dir(dy>0?2:3)},{passive:true});
 document.addEventListener('keydown',e=>{
- if(pairResolve||cfRes||passResolve){if(e.key==='Escape'){if(pairResolve)closePair(null);else if(passResolve)closePass(null);else closeConfirm(false);}return;}
+ if(pairResolve||cfRes||passResolve){if(e.key==='Escape'){if(pairResolve)closePair(null);else if(passResolve)closePass(null);else closeConfirm(0)}return}
  if(!cv.offsetParent)return;
  const k={ArrowRight:0,ArrowLeft:1,ArrowDown:2,ArrowUp:3}[e.key];
- if(k!==undefined){e.preventDefault();dir(k);}
+ if(k!==undefined){e.preventDefault();dir(k)}
 });
-document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target!==m)return;if(m.id==='confirmModal')closeConfirm(false);else if(m.id==='pairModal')closePair(null);else if(m.id==='passModal')closePass(null);}));
-setPairChip();
-if(!K){setLink(false,'pair');openPair('Enter the 4-digit pair code shown on the device WEB CTRL screen.');}
-poll();
-setInterval(poll,1200);
-(async()=>{try{const a=await j('/api/wps?list=1');wpsList(a);}catch(e){}})();
+$$('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target!==m)return;if(m.id==='confirmModal')closeConfirm(0);else if(m.id==='pairModal')closePair(null);else if(m.id==='passModal')closePass(null)}));
+$('#br').addEventListener('input',e=>T('#brVal',e.target.value));$('#br').addEventListener('change',e=>applyBright(e.target.value));
+setPairChip();showBright(brLast||140);renderSel();
+if(!K){setLink(0,'pair');openPair('Enter the 4-digit code shown on the device WEB CTRL screen.')}
+poll();setInterval(poll,1200);
+(async()=>{try{wpsList(await j('/api/wps?list=1'))}catch(e){}})();
 </script></body></html>
 )HTML";
 
@@ -2634,6 +2760,26 @@ bool pairOk() {
     }
   }
   return false;
+}
+
+void sdSendRaw(File &f, const String &rel) {
+  size_t sz = f.size();
+  server.setContentLength(sz);
+  server.sendHeader("Content-Disposition",
+                    "attachment; filename=\"" + sdAsciiFilename(rel) + "\"");
+  server.sendHeader("X-SD-Size", String((uint32_t)sz));
+  server.send(200, "application/octet-stream", "");
+  static uint8_t buf[1024];
+  size_t sent = 0;
+  while (sent < sz && server.client().connected()) {
+    size_t want = sz - sent > sizeof(buf) ? sizeof(buf) : (sz - sent);
+    size_t n = f.read(buf, (uint32_t)want);
+    if (!n) break;
+    server.sendContent((const char *)buf, n);
+    sent += n;
+    yield();
+  }
+  f.close();
 }
 
 void beginApi() {
@@ -2998,7 +3144,9 @@ void beginApi() {
       gVisitorCount = 0;
       gPortalHits = 0;
       wifi_tests::railClear();
-      if (sdMount()) SD.remove("/cyd-log.txt");
+      if (sdMount()) {
+        if (!SD.remove("/cyd-log.txt") && !sdCardAlive()) sdUnmount();
+      }
       server.send(200, "application/json",
                   cleared ? "{\"ok\":true,\"cleared\":true}"
                           : "{\"ok\":true,\"cleared\":false}");
@@ -3091,62 +3239,215 @@ void beginApi() {
 
   server.on("/api/sd", HTTP_GET, []() {
     if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
-    if (!sdMount()) {
-      server.send(200, "application/json", "{\"ok\":false,\"free\":0,\"total\":0,\"files\":[]}");
+    server.sendHeader("Cache-Control", "no-store");
+    server.sendHeader("X-Content-Type-Options", "nosniff");
+    String rel;
+    if (!sdSanitizePath(server.arg("path"), rel, true)) {
+      server.send(200, "application/json",
+                  "{\"ok\":false,\"err\":\"bad path\"}");
       return;
     }
+    if (!sdMount()) {
+      server.send(200, "application/json",
+                  "{\"ok\":false,\"err\":\"no card\",\"path\":\"\",\"parent\":null,"
+                  "\"files\":[],\"free\":0,\"total\":0,\"more\":false}");
+      return;
+    }
+    String full = rel.length() ? "/" + rel : "/";
+    File dir = SD.open(full.c_str());
+    if (!dir || !dir.isDirectory()) {
+      if (dir) dir.close();
+      if (!sdCardAlive()) {
+        sdUnmount();
+        server.send(200, "application/json",
+                    "{\"ok\":false,\"err\":\"no card\",\"path\":\"\",\"parent\":null,"
+                    "\"files\":[],\"free\":0,\"total\":0,\"more\":false}");
+      } else {
+        server.send(200, "application/json",
+                    "{\"ok\":false,\"err\":\"folder not found\"}");
+      }
+      return;
+    }
+    std::vector<SdEnt> ents;
+    ents.reserve(100);
+    int total = 0;
+    for (;;) {
+      File f = dir.openNextFile();
+      if (!f) break;
+      String base = String(f.name());
+      bool isDir = f.isDirectory();
+      uint32_t sz = isDir ? 0 : (uint32_t)f.size();
+      f.close();
+      if (!base.length() || base[0] == '.') continue;
+      total++;
+      SdEnt e;
+      e.name = rel.length() ? rel + "/" + base : base;
+      e.size = sz;
+      e.dir = isDir;
+      auto it = ents.begin();
+      while (it != ents.end() && !sdEntLess(e, *it)) ++it;
+      if (ents.size() < 100) {
+        ents.insert(it, e);
+      } else if (it != ents.end()) {
+        ents.insert(it, e);
+        ents.pop_back();
+      }
+    }
+    dir.close();
     uint64_t tot = (uint64_t)SD.totalBytes(), used = (uint64_t)SD.usedBytes();
     uint64_t fre = tot > used ? tot - used : 0;
-    char head[96];
-    snprintf(head, sizeof(head), "{\"ok\":true,\"free\":%llu,\"total\":%llu,\"files\":[",
-             (unsigned long long)fre, (unsigned long long)tot);
-    String j = head;
-    File root = SD.open("/");
-    File f = root.openNextFile();
-    int n = 0;
-    while (f && n < 100) {
-      if (n) j += ",";
-      j += "{\"n\":\"" + jsonEscape(String(f.name())) + "\",\"s\":" +
-           String((uint32_t)f.size()) + ",\"d\":" +
-           String(f.isDirectory() ? "true" : "false") + "}";
-      f.close();
-      f = root.openNextFile();
-      n++;
+    String j;
+    j.reserve(256 + ents.size() * 48);
+    j = "{\"ok\":true,\"path\":\"" + jsonEscape(rel) + "\",\"parent\":";
+    if (rel.length() == 0) {
+      j += "null";
+    } else {
+      int slash = rel.lastIndexOf('/');
+      String par = slash < 0 ? String("") : rel.substring(0, slash);
+      j += "\"" + jsonEscape(par) + "\"";
     }
-    // The loop stops at 100: report truncation instead of pretending it is all.
-    if (f) f.close();
-    root.close();
-    j += "],\"more\":" + String(n >= 100 ? "true" : "false") + "}";
+    j += ",\"files\":[";
+    for (size_t i = 0; i < ents.size(); i++) {
+      if (i) j += ",";
+      j += "{\"n\":\"" + jsonEscape(ents[i].name) + "\",\"d\":" +
+           String(ents[i].dir ? "1" : "0") + ",\"s\":" + String(ents[i].size) + "}";
+    }
+    char tail[128];
+    snprintf(tail, sizeof(tail), "],\"free\":%llu,\"total\":%llu,\"more\":%s}",
+             (unsigned long long)fre, (unsigned long long)tot,
+             total > 100 ? "true" : "false");
+    j += tail;
     server.send(200, "application/json", j);
   });
 
-  server.on("/api/save", HTTP_GET, []() {
+  server.on("/api/sd/file", HTTP_GET, []() {
     if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
+    server.sendHeader("Cache-Control", "no-store");
+    server.sendHeader("X-Content-Type-Options", "nosniff");
+    String rel;
+    if (!sdSanitizePath(server.arg("path"), rel, false)) {
+      server.send(400, "text/plain", "bad path");
+      return;
+    }
+    if (!sdMount()) { server.send(404, "text/plain", "no card"); return; }
+    File f = SD.open(String("/" + rel).c_str(), FILE_READ);
+    if (!f || f.isDirectory()) {
+      if (f) f.close();
+      if (!sdCardAlive()) { sdUnmount(); server.send(404, "text/plain", "no card"); }
+      else server.send(404, "text/plain", "file not found");
+      return;
+    }
+    if (server.arg("raw") == "1") { sdSendRaw(f, rel); return; }
+    size_t sz = f.size();
+    size_t headLen = sz > 4096 ? 4096 : sz;
+    uint8_t *buf = (uint8_t *)malloc(headLen ? headLen : 1);
+    if (!buf) {
+      f.close();
+      server.send(500, "text/plain", "out of memory");
+      return;
+    }
+    size_t got = headLen ? f.read(buf, headLen) : 0;
+    bool bin = false;
+    for (size_t i = 0; i < got && !bin; i++)
+      if (sdIsBinaryByte(buf[i])) bin = true;
+    size_t tailLen = got;
+    if (!bin && sz > 4096) {
+      if (f.seek((uint32_t)(sz - 4096))) {
+        tailLen = f.read(buf, 4096);
+        for (size_t i = 0; i < tailLen && !bin; i++)
+          if (sdIsBinaryByte(buf[i])) bin = true;
+      } else {
+        tailLen = 0;
+      }
+    }
+    f.close();
+    if (bin) {
+      free(buf);
+      server.sendHeader("X-SD-Binary", "1");
+      server.sendHeader("X-SD-Size", String((uint32_t)sz));
+      server.send(200, "text/plain; charset=utf-8",
+                  "BINARY FILE " + String((uint32_t)sz) + " bytes - preview not shown");
+      return;
+    }
+    size_t start = 0;
+    if (sz > 4096) {
+      size_t nl = 0;
+      while (nl < tailLen && buf[nl] != '\n') nl++;
+      if (nl < tailLen && nl + 1 < tailLen) start = nl + 1;
+    }
+    String out;
+    if (tailLen > start) {
+      out.reserve(tailLen - start);
+      out.concat((const char *)(buf + start), (unsigned int)(tailLen - start));
+    }
+    free(buf);
+    server.sendHeader("X-SD-Size", String((uint32_t)sz));
+    server.sendHeader("X-SD-Tail", sz > 4096 ? "1" : "0");
+    server.send(200, "text/plain; charset=utf-8", out);
+  });
+
+  server.on("/api/sd/raw", HTTP_GET, []() {
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
+    server.sendHeader("Cache-Control", "no-store");
+    server.sendHeader("X-Content-Type-Options", "nosniff");
+    String rel;
+    if (!sdSanitizePath(server.arg("path"), rel, false)) {
+      server.send(400, "text/plain", "bad path");
+      return;
+    }
+    if (!sdMount()) { server.send(404, "text/plain", "no card"); return; }
+    File f = SD.open(String("/" + rel).c_str(), FILE_READ);
+    if (!f || f.isDirectory()) {
+      if (f) f.close();
+      if (!sdCardAlive()) { sdUnmount(); server.send(404, "text/plain", "no card"); }
+      else server.send(404, "text/plain", "file not found");
+      return;
+    }
+    sdSendRaw(f, rel);
+  });
+
+  auto saveLog = []() {
+    if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
+    server.sendHeader("Cache-Control", "no-store");
     if (!sdMount()) {
       server.send(200, "application/json", "{\"ok\":false,\"err\":\"no card\"}");
       return;
     }
-    bool ok = false;
     File f = SD.open("/cyd-log.txt", FILE_APPEND);
-    if (f) {
-      int count = 0;
-      Preferences p;
-      if (p.begin("cydsavedLogins", true)) {
-        String log = p.getString("log", "");
-        p.end();
-        for (size_t i = 0; i < log.length(); i++)
-          if (log[i] == '\n') count++;
-      }
-      f.printf("\n=== append %lu s ===\nfirmware %s\n"
-               "credentials on file: %d entries (not written to SD)\n",
-               (unsigned long)(millis() / 1000), CYDRA_VERSION, count);
-      f.close();
-      ok = true;
+    if (!f) {
+      if (!sdCardAlive()) { sdUnmount(); server.send(200, "application/json", "{\"ok\":false,\"err\":\"no card\"}"); }
+      else server.send(200, "application/json", "{\"ok\":false,\"err\":\"write failed\"}");
+      return;
+    }
+    int count = 0;
+    Preferences p;
+    if (p.begin("cydsavedLogins", true)) {
+      String log = p.getString("log", "");
+      p.end();
+      for (size_t i = 0; i < log.length(); i++)
+        if (log[i] == '\n') count++;
+    }
+    char marker[192];
+    int len = snprintf(marker, sizeof(marker),
+                       "\n=== append %lu s ===\nfirmware %s\n"
+                       "credentials on file: %d entries (not written to SD)\n",
+                       (unsigned long)(millis() / 1000), CYDRA_VERSION, count);
+    size_t wrote = 0;
+    if (len > 0 && len < (int)sizeof(marker))
+      wrote = f.write((const uint8_t *)marker, (size_t)len);
+    bool wok = f.getWriteError() == 0;
+    f.close();
+    bool ok = len > 0 && len < (int)sizeof(marker) && wrote == (size_t)len && wok;
+    if (!ok && !sdCardAlive()) {
+      sdUnmount();
+      server.send(200, "application/json", "{\"ok\":false,\"err\":\"no card\"}");
+      return;
     }
     server.send(200, "application/json",
                 ok ? "{\"ok\":true}" : "{\"ok\":false,\"err\":\"write failed\"}");
-  });
-
+  };
+  server.on("/api/save", HTTP_GET, saveLog);
+  server.on("/api/save", HTTP_POST, saveLog);
 
   server.onNotFound([]() { server.send(404, "text/plain", "no"); });
 }
@@ -3155,7 +3456,6 @@ void beginApi() {
 
 void sdReleased() {
   gSdOk = false;
-  gSdTried = false;
 }
 
 // --------------------------------------------------------------------------
@@ -3362,7 +3662,7 @@ void control(UI &ui) {
   dns.stop();
   server.stop();
   if (gSdOk) {
-    SD.end();
+    sdUnmount();
     sdReleased();
   }
   WiFi.mode(WIFI_OFF);

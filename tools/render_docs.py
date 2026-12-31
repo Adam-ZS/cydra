@@ -93,7 +93,7 @@ def screen_scan():
     d.text((8, 6), "WI-FI SCAN", font=F(MONO_B, 17), fill=GREEN)
     d.text((12, 40), "2.4 GHZ / RECEIVE ONLY", font=F(MONO, 8), fill=AMBER)
 
-    rows = [("HomeNet-5G", "ch6", "-41", True), ("Cafe_Guest", "ch1", "-58", False),
+    rows = [("HomeNet", "ch6", "-41", True), ("Cafe_Guest", "ch1", "-58", False),
             ("edurom", "ch11", "-67", False), ("IoT-2.4", "ch3", "-72", False)]
     y = 52
     for name, ch, rssi, sel in rows:

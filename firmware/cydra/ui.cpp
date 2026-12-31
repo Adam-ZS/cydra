@@ -278,7 +278,7 @@ void skinPattern(TFT_eSPI &t, uint8_t pat, int x, int y, int w, int h,
 }  // namespace
 
 void UI::paintBackground() {
-  paintBackground();
+  _tft.fillScreen(C_BG);
   skinPattern(_tft, themePattern(), 0, 0, _tft.width(), _tft.height(), C_BG,
               C_GREEN, C_AMBER, C_PANEL2);
 }

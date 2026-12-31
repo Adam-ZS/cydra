@@ -223,7 +223,7 @@ def screen_scan():
     header(d, w, "WI-FI SCAN")
     d.text((12 * s, 38 * s), "2.4 GHz  /  RECEIVE ONLY", font=font(MONO, 7 * s), fill=AMBER)
     rows = [
-        ("HomeNet-5G", "ch6  -41"),
+        ("HomeNet", "ch6  -41"),
         ("Cafe_Guest", "ch1  -58"),
         ("eduroam", "ch11 -67"),
         ("IoT-2.4", "ch3  -72"),

@@ -118,7 +118,7 @@
     <text x="254" y="334.5" class="mono" font-size="8" font-weight="700" text-anchor="middle" fill="#04140C">SCAN WI-FI</text>
 
     <rect x="110" y="348" width="288" height="22" rx="5" fill="#0C121A" stroke="#1D2836"/>
-    <text x="118" y="362.5" class="sans" font-size="8.5" font-weight="700" fill="#E8EEF5">HomeNet-5G</text>
+    <text x="118" y="362.5" class="sans" font-size="8.5" font-weight="700" fill="#E8EEF5">HomeNet</text>
     <text x="286" y="362.5" class="mono" font-size="7" text-anchor="end" fill="#8D9AAB">ch 6  -41</text>
     <text x="390" y="362.5" class="mono" font-size="6.5" font-weight="700" text-anchor="end" fill="#35E07F">SELECT</text>
 

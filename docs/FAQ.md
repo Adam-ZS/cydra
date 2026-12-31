@@ -50,7 +50,17 @@ avoids this where it can:
   the dashboard portal, rejoin the clone SSID and open
   `http://192.168.4.1:8080`.
 
-### 4. What is the default hotspot password, and how do I change it?
+### 4. Why does my 5 GHz Wi-Fi show up?
+
+The classic ESP32 in the CYD (ESP32-WROOM-32 class) has a 2.4 GHz radio only:
+802.11 b/g/n on channels 1 to 13, with no 5 GHz transceiver. It cannot scan or
+join a 5 GHz-only network (channels 36 and up). Your 5 GHz SSID still appears
+in the scan list because most routers share one SSID across both bands (band
+steering), or a 2.4 GHz access point or extender uses the same name. The entry
+you see is that name on 2.4 GHz, and the channel shown is its 2.4 GHz channel.
+Only dual-band chips such as the ESP32-C5 can see and use 5 GHz.
+
+### 5. What is the default hotspot password, and how do I change it?
 
 The `CYDRA-CONTROL` hotspot defaults to `cydra123`. Change it from
 `SYSTEM -> WEB PASS` on the CYD or from the dashboard device card before using
@@ -58,7 +68,7 @@ it around other people. The new password must be 8 to 10 printable characters
 with no spaces; it is stored under `cydweb/pass`, and you must reopen
 `WEB CTRL` or reboot for it to take effect.
 
-### 5. What is the pair code?
+### 6. What is the pair code?
 
 Every time `WEB CTRL` starts, the CYD generates and shows a 4-digit pair code.
 The dashboard asks for it once. Every `/api/*` request must include it (as `k`
@@ -68,7 +78,7 @@ Opening `WEB CTRL` again regenerates the code. The HTML page at `/` is served
 on the hotspot without pairing, so keep the AP password set and control who can
 join the hotspot.
 
-### 6. Why does the SD card fail on the 3.5" board?
+### 7. Why does the SD card fail on the 3.5" board?
 
 The 3.5" build must keep the TFT on HSPI so the SD slot's VSPI bus (pins 5, 18,
 19, 23) is free. `platformio.ini` sets `-DUSE_HSPI_PORT=1` for both `cyd28` and
@@ -76,7 +86,7 @@ The 3.5" build must keep the TFT on HSPI so the SD slot's VSPI bus (pins 5, 18,
 use a FAT32 card of 32 GB or less, make sure it is fully seated, and use RETRY
 on the mount screen.
 
-### 7. Touch is rotated, offset, or misses taps. What should I do?
+### 8. Touch is rotated, offset, or misses taps. What should I do?
 
 Run `CALIBRATE`. It is the first row of the `WI-FI / TOUCH` menu so it stays
 reachable even with bad touch mapping. You can also hold BOOT while powering
@@ -86,7 +96,7 @@ the LCD, but it is only an approximation. Calibration is stored in NVS under
 `cydcal` and survives a normal app-only upload; a full erase removes it.
 `TOOLS -> TOUCH READ` shows raw and mapped coordinates for checking a panel.
 
-### 8. How do I exit a screen or stop a running test?
+### 9. How do I exit a screen or stop a running test?
 
 Tap the header band (the top strip with the X) or press BOOT. Menus and tools
 use a shared exit poll: BOOT must be low for about 25 ms, and any tap in the
@@ -95,7 +105,7 @@ screen all poll this, so the X and BOOT work even while a tool owns its loop.
 Many tests also stop on a normal screen tap. If a screen ever fails to respond,
 BOOT is the hard exit.
 
-### 9. How do I build, flash, or update the firmware?
+### 10. How do I build, flash, or update the firmware?
 
 PlatformIO is the supported path:
 
@@ -113,7 +123,7 @@ Back up anything stored on the board
 first, because a merged image replaces the bootloader and partition table. An
 app-only PlatformIO upload leaves stored settings in NVS intact.
 
-### 10. The board will not boot, or I flashed the wrong image. Can I recover it?
+### 11. The board will not boot, or I flashed the wrong image. Can I recover it?
 
 Flash the matching merged image at offset `0x0` (`dist/cydra-cyd28-full.bin`
 for the 2.8" board, `dist/cydra-cyd35-full.bin` for the 3.5" board), or run
@@ -125,14 +135,14 @@ NVS, including calibration, passwords, scores, and saved credentials. A wrong
 panel image usually gives a dark or distorted screen rather than a dead board.
 The ESP32 ROM bootloader is normally recoverable; hardware damage is not.
 
-### 11. Which SD cards are supported?
+### 12. Which SD cards are supported?
 
 FAT32 cards of 32 GB or smaller. exFAT and larger cards are not supported.
 Pins are CS 5, CLK 18, MOSI 23, MISO 19 on VSPI. The SD browser lists root files
 and folders and can append `/cyd-log.txt`. Credential values are never written
 to the card.
 
-### 12. What BLE features are included? Can Cydra deauth or sniff BLE connections?
+### 13. What BLE features are included? Can Cydra deauth or sniff BLE connections?
 
 Cydra includes BLE scan, a BLE advertising test (non-connectable advertising
 with Apple, Fast Pair, Swift Pair, and rotating modes), and a BLE HID keyboard
@@ -141,7 +151,7 @@ BLE deauthentication, connection sniffing, or jamming. Use the advertising test
 only on your own devices and in environments where you are authorized. NimBLE
 is deinitialized when you leave each BLE screen.
 
-### 13. What keys does Pass Test try?
+### 14. What keys does Pass Test try?
 
 The device `PASS TEST` tries five keys against each visible AP: `12345678`,
 `123456789`, `1234567890`, `password`, and `11111111`. It waits up to 3.8 s per
@@ -155,7 +165,7 @@ The dashboard Pass Test uses a 12-key list: `12345678`, `123456789`,
 association wait and secured networks get 6.5 s per key. Hits are saved to
 Saved Creds, and the dashboard clear control resets the failed-key cache.
 
-### 14. Where are captured credentials stored? Are they uploaded anywhere?
+### 15. Where are captured credentials stored? Are they uploaded anywhere?
 
 No. There is no cloud account, telemetry, or external upload. Captured and Pass
 Test entries are stored in NVS under `cydsavedLogins/log` (capped at roughly
@@ -168,14 +178,14 @@ not set in `platformio.ini`. Clearing Saved Creds from the device or dashboard
 removes the stored log; the dashboard clear also removes `/cyd-log.txt` if the
 card is mounted.
 
-### 15. Which games are included?
+### 16. Which games are included?
 
 Six: Snake, Orbit, Matrix, Pong, Reaction, and Memory. They use touch controls
 (swipe steering in Snake, tap-to-reverse in Orbit, drag paddle in Pong, and so
 on), exit with the header X or BOOT, and store best scores in NVS under
 `cydgame`.
 
-### 16. What license is Cydra under? How do I contribute or report a problem?
+### 17. What license is Cydra under? How do I contribute or report a problem?
 
 MIT, see [LICENSE](../LICENSE). Read [CONTRIBUTING.md](../CONTRIBUTING.md) before
 opening a pull request, use the GitHub issue templates for bugs and feature
@@ -184,7 +194,7 @@ test checklist. Report security problems privately as described in
 [SECURITY.md](../SECURITY.md) instead of opening a public issue. Participation
 is covered by [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md).
 
-### 17. Can I use the Arduino IDE instead of PlatformIO?
+### 18. Can I use the Arduino IDE instead of PlatformIO?
 
 PlatformIO is the supported path. For an Arduino IDE build, install TFT_eSPI
 and NimBLE-Arduino, select ESP32 Dev Module, and mirror the `-D` panel flags

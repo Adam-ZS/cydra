@@ -158,7 +158,7 @@ Menus are listed in on-device order inside the `WI-FI / TOUCH` menu (16 items: 1
 - **CALIBRATE:** corner targets plus a fast tap battery. Stored in NVS. Also available from `TOOLS` and at the top of the Wi-Fi menu so a drifting panel can always be recovered.
 - **TOUCH READ:** live raw and mapped coordinates for validating the panel and finding dead zones or edge drift.
 - **OPEN WIFI:** lists open 2.4 GHz access points only, joins the selected one, then shows the IP and signal strength. Useful for connectivity checks.
-- **WI-FI SCAN:** passive survey listing SSID, channel, RSSI and encryption; hidden networks show as `<hidden>`. Tap anywhere to rescan, scroll the list with a drag or the gutter, BOOT exits.
+- **WI-FI SCAN:** passive 2.4 GHz survey listing SSID, channel, RSSI and encryption; hidden networks show as `<hidden>`. The radio is 2.4 GHz only (channels 1-13), so a dual-band router's 5 GHz SSID appears here via its 2.4 GHz radio; see [docs/FAQ.md](docs/FAQ.md). Tap anywhere to rescan, scroll the list with a drag or the gutter, BOOT exits.
 - **PROBE SNIFF:** collects probe requests from nearby clients (MAC, SSID, RSSI), hopping channels every 150 ms into a paged rolling list.
 - **CHANNEL MAP:** live frame density for channels 1 to 13. Taller bars mean a busier channel; useful for picking a quiet channel before an engagement.
 - **DEAUTH IDS:** counts deauthentication and disassociation frames around you and keeps recent events with channel and subtype.
@@ -261,6 +261,16 @@ The firmware is one Arduino sketch split into modules: `ui.cpp` (theme-aware dra
 `SYSTEM -> THEME` switches the whole look at runtime and stores the pick in NVS. The picker pages all 20 rows through the right gutter, draws background / accent / secondary swatches and marks the active look `NOW`; tapping a row previews it live with a `n/20` counter. The preview screen shows six swatches (background, panel, text, accent, amber, bad) with hex values and `KEEP` / `CANCEL`; X or BOOT restores the previous look.
 
 Twenty themes ship: **Field Lens, Flipper, Penguin, Default, White, Dark Gray, Red, Orange, Yellow, Lime, Green, Dark Green, Lt Blue, Blue, Midnight, Purple, Magenta, Pink, Dolphin, Shark.** Indices 0 to 17 are the upgraded legacy palettes (Flipper and Penguin keep their flat and card layouts and header character, and White is the light theme). Each carries an explicit 15-colour palette that is already contrast-checked, plus full-skin descriptors: background pattern, panel and button shape, border ornament, icon glyphs, header, footer and tile style, brand tag and animated mascot. Index 18, **Dolphin**, is an ocean skin with waves and bubbles, pill-shaped panels and buttons, a wave header and footer and an original procedural dolphin. Index 19, **Shark**, is a deep-sea sonar skin with sonar rings, teeth and scanlines, chamfered corners, a fin header, hazard footer and an original procedural shark. NVS indices 0 to 17 are unchanged, so saved picks survive the update.
+
+![Cydra 20-theme gallery](docs/theme_gallery.svg)
+
+**Dolphin skin** (waves, bubbles, pill chrome, sonar rings, procedural mascot)
+
+![Dolphin theme preview](docs/theme_preview_dolphin.svg)
+
+**Shark skin** (sonar palette, teeth, chamfer chrome, fang header, hazard footer)
+
+![Shark theme preview](docs/theme_preview_shark.svg)
 
 ## Hardware and pins
 

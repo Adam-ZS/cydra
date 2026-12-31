@@ -224,7 +224,7 @@ int selectNetwork(UI &ui, Net *nets, int n, const char *title) {
       t.drawString(ssid, 10, y + 3, 2);
 
       char right[24];
-      snprintf(right, sizeof(right), "ch%u %d", nets[idx].ch, nets[idx].rssi);
+      snprintf(right, sizeof(right), "2.4G ch%u %d", nets[idx].ch, nets[idx].rssi);
       t.setTextDatum(TR_DATUM);
       t.setTextColor(nets[idx].rssi > -65 ? C_GOOD : C_MUTED, bg);
       t.drawString(right, W - 10, y + 3, 2);
@@ -238,7 +238,7 @@ int selectNetwork(UI &ui, Net *nets, int n, const char *title) {
       t.fillTriangle(W - 27, y, W - 11, y, W - 19, y + 10, C_AMBER);
     }
 
-    ui.footer("< / BOOT = BACK      TAP = TARGET");
+    ui.footer("2.4G ONLY   < / BOOT = BACK   TAP = TARGET");
 
     int x, y;
     bool got = ui.waitTap(x, y, true);
@@ -3488,7 +3488,7 @@ void wpsScan(UI &ui) {
         t.setTextDatum(TR_DATUM);
         t.setTextColor(C_AMBER, bg);
         char right[20];
-        snprintf(right, sizeof(right), "ch%u %d", results[idx].ch,
+        snprintf(right, sizeof(right), "2.4G ch%u %d", results[idx].ch,
                  results[idx].rssi);
         t.drawString(right, W - 34, y + 2, 2);
       }
@@ -3497,8 +3497,8 @@ void wpsScan(UI &ui) {
         int by = top + (visible - 1) * rowH + 20;
         t.fillTriangle(W - 24, by, W - 10, by, W - 17, by + 8, C_AMBER);
       }
-      ui.footer(count > visible ? "EDGE=SCROLL  TAP=RESCAN  X=BACK"
-                                : "TAP = RESCAN      BOOT = BACK");
+      ui.footer(count > visible ? "2.4G  EDGE=SCROLL TAP=RESCAN X=BACK"
+                                : "2.4G ONLY  TAP=RESCAN  BOOT=BACK");
 
       int x, y;
       bool got = ui.waitTap(x, y, true);

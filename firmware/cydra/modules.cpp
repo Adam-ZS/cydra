@@ -207,7 +207,7 @@ void wifiScan(UI &ui) {
         ui.textFit(ssid.c_str(), left, sizeof(left), rw - 124, 2);
         int rssi = WiFi.RSSI(idx);
         char right[20];
-        snprintf(right, sizeof(right), "ch%u %d", WiFi.channel(idx), rssi);
+        snprintf(right, sizeof(right), "2.4G ch%u %d", WiFi.channel(idx), rssi);
         t.setTextDatum(TL_DATUM);
         t.setTextColor(C_TEXT, bg);
         t.drawString(left, rx + 8, y + 3, 2);
@@ -240,7 +240,7 @@ void wifiScan(UI &ui) {
       drawPage();
     }
 
-    ui.footer("TAP = RESCAN  SIDE = PAGE  BOOT = BACK");
+    ui.footer("2.4G ONLY  TAP=RESCAN SIDE=PAGE BOOT=BACK");
 
     bool rescan = false;
     while (!rescan) {
@@ -2852,8 +2852,9 @@ void themePick(UI &ui) {
       t.fillRoundRect(cxg - 2, trackY, 4, trackH, 2, C_PANEL2);
       int knobH = trackH * VIS / n;
       if (knobH < 12) knobH = 12;
-      int span = n - VIS;
-      int knobY = trackY + (trackH - knobH) * (span > 0 ? first / span : 0);
+      int pages = (n + VIS - 1) / VIS;
+      int lastPage = pages > 1 ? pages - 1 : 1;
+      int knobY = trackY + (trackH - knobH) * (first / VIS) / lastPage;
       t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
       t.fillTriangle(cxg - 5, TOP + 11, cxg + 5, TOP + 11, cxg, TOP + 3,
                      first > 0 ? C_AMBER : C_GREEN_DIM);
@@ -2872,9 +2873,13 @@ void themePick(UI &ui) {
     if (!ui.waitTap(x, y, true)) return;  // header X or BOOT
     if (x >= W - GUT) {                   // gutter: page the list
       if (n > VIS) {
-        if (y < H / 2) first -= VIS; else first += VIS;
-        if (first > (int)n - VIS) first = (int)n - VIS;
-        if (first < 0) first = 0;
+        // Whole pages only, so the tail page (e.g. 4 rows of 20 at VIS=8)
+        // never overlaps the previous one.
+        if (y < H / 2) {
+          if (first >= VIS) first -= VIS;
+        } else if (first + VIS < n) {
+          first += VIS;
+        }
       }
       continue;
     }

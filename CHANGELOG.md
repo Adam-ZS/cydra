@@ -15,6 +15,7 @@
   no-op override so saved skins are never recoloured.
 
 ### Changed
+- Wi-Fi scan lists, device scan pickers and the phone dashboard now label AP channels as `2.4G chN`, with a 2.4 GHz-only note on scan screens and in the FAQ, so a shared-name 5 GHz SSID is not mistaken for 5 GHz support. Mock art examples renamed from `HomeNet-5G` to `HomeNet`.
 - Phone dashboard redesigned: sticky status header (mode, frames, channel),
   grouped cards, confirm modals, toast feedback, 13-channel bars, dedicated
   Pass Test / WPS scan+capture / Saved Credentials / SD cards, and
