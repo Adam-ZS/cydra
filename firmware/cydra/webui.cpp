@@ -138,11 +138,27 @@ bool gPrevReconnect = true;
 bool gPortalReq = false;
 bool gPortalStopReq = false;
 uint8_t gBeaconReq = 0;  // deferred /api/beacon: 0 none, 1 start, 2 stop
+bool gDeauthAllReq = false;
+int gDeauthReqIdx = -1;
+bool gAuthReq = false;
+bool gProbeReq = false;
+uint8_t gReconReq = 0;
+uint8_t gWpsReq = 0;     // deferred /api/wps: 0 none, 1 scan, 2 start, 3 stop
+int gWpsReqIdx = 0;
 int gPortalReqIdx = 0;
 int gPortalReqTwin = 0;
 String gPortalReqKey;  // optional manual WPA2 passphrase for style 4
-bool gPortalPendCred = false;
-String gPortalPendSsid, gPortalPendPass;  // saved after the POST reply is sent
+// Bounded FIFO of portal captures waiting for NVS: a failed save backs off
+// without letting a later capture overwrite the pending one.
+const int kPortalPendMax = 8;
+struct PortalPendCred {
+  String ssid;
+  String pass;
+  bool railed;
+};
+PortalPendCred gPortalPend[kPortalPendMax];
+int gPortalPendHead = 0, gPortalPendCount = 0;
+uint32_t gPortalPendAt = 0;
 volatile bool gPortalStaEvent = false;
 esp_netif_dns_info_t gPortalOldDns = {};
 uint8_t gPortalOldDnsEnable = 1;
@@ -159,6 +175,12 @@ float gFxAng = 0.0f;
 int gFxStep = 0;
 bool gSdOk = false;
 uint32_t gStopAt = 0;
+
+void waitBootRelease(uint32_t timeoutMs = 1500) {
+  uint32_t start = millis();
+  while (digitalRead(0) == LOW && (uint32_t)(millis() - start) < timeoutMs)
+    delay(10);
+}
 String gPairCode;   // 4-digit code printed on the panel; the dashboard needs it
 bool gPairDirty = false;
 uint8_t gControlCh = 6;
@@ -363,93 +385,190 @@ char gRnHex[2 * 32 + 1] = {0};
 uint16_t gPkeLen = 0, gPkrLen = 0, gEnLen = 0, gRnLen = 0;
 uint32_t gWpsAt = 0;
 
-// Stock WebServer parses on the first byte and blocks up to 5 s per line/body
-// chunk and 5 s on a dead send. Parse only once full headers and any declared
-// Content-Length body are buffered (checked with MSG_PEEK), drop silent or
-// partial sockets after 700 ms, and cap response writes to 180 ms.
+const long kFastMaxBody = 2048;
+const size_t kFastHdrMax = 1536;
+const uint32_t kFastReqDeadlineMs = 2000;
+
+// Parse an already-buffered request through WebServer's normal parser without
+// ever blocking on the socket.
+class BufferedClient : public WiFiClient {
+  const uint8_t *_buf;
+  size_t _len, _pos;
+
+ public:
+  BufferedClient(const uint8_t *buf, size_t len)
+      : _buf(buf), _len(len), _pos(0) {}
+  int available() override { return _pos < _len ? (int)(_len - _pos) : 0; }
+  int read() override { return _pos < _len ? (int)_buf[_pos++] : -1; }
+  int read(uint8_t *dst, size_t n) override {
+    if (!dst || !n || _pos >= _len) return 0;
+    size_t avail = _len - _pos;
+    if (n > avail) n = avail;
+    memcpy(dst, _buf + _pos, n);
+    _pos += n;
+    return (int)n;
+  }
+  int peek() override { return _pos < _len ? (int)_buf[_pos] : -1; }
+  uint8_t connected() override { return _pos < _len ? 1 : 0; }
+  void flush() override {}
+  void stop() override {}
+};
+
+// Stock WebServer parses on the first byte and its form reader busy-waits on a
+// trickling body. Drain each request here under one total deadline (headers +
+// capped body), validate framing, then hand the complete bytes to the parser.
 class FastWebServer : public WebServer {
-  uint32_t _txDeadline = 0;
+  enum Pump { P_WAIT, P_READY, P_BAD, P_TOOBIG, P_HDRTOO, P_TIMEOUT, P_MEM };
+
   bool _inHandle = false;
+  uint8_t *_reqBuf = nullptr;
+  size_t _reqLen = 0, _reqCap = 0, _reqNeed = 0;
+  bool _hdrDone = false;
 
   size_t txBounded(const uint8_t *buf, size_t len) {
     if (!buf || !len) return 0;
     int fd = _currentClient.fd();
     if (fd < 0 || !_currentClient.connected()) return 0;
+    uint32_t lastProgress = millis();
     size_t sent = 0;
     while (sent < len) {
-      if ((int32_t)(millis() - _txDeadline) >= 0) break;
       if (!_currentClient.connected()) break;
       int n = ::send(fd, buf + sent, len - sent, MSG_DONTWAIT);
       if (n > 0) {
         sent += (size_t)n;
+        lastProgress = millis();
         continue;
       }
       if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) break;
+      if ((uint32_t)(millis() - lastProgress) >= 200) break;
       fd_set set;
       FD_ZERO(&set);
       FD_SET(fd, &set);
       struct timeval tv;
       tv.tv_sec = 0;
-      tv.tv_usec = 10000;   // 10 ms slices, total capped by _txDeadline
+      tv.tv_usec = 10000;  // 10 ms slices; idle budget is 200 ms
       int r = ::select(fd + 1, nullptr, &set, nullptr, &tv);
       if (r < 0) break;
       yield();
     }
     return sent;
   }
+  void rejectRequest(int code, const char *reason) {
+    char hdr[128];
+    int n = snprintf(hdr, sizeof(hdr),
+                     "HTTP/1.1 %d %s\r\nConnection: close\r\n"
+                     "Content-Length: 0\r\n\r\n",
+                     code, reason);
+    if (n > 0) txBounded((const uint8_t *)hdr, (size_t)n);
+  }
 
-  bool headerComplete() {
-    int fd = _currentClient.fd();
-    int avail = _currentClient.available();
-    if (fd < 0 || avail <= 0) return false;
-    static uint8_t buf[1536];   // single-threaded loop; room for long headers
-    int want = avail < (int)sizeof(buf) ? avail : (int)sizeof(buf);
-    int n = ::recv(fd, buf, want, MSG_PEEK | MSG_DONTWAIT);
-    if (n <= 0) return false;
-    int hend = -1;
-    for (int i = 0; i + 3 < n; i++) {
-      if (buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' &&
-          buf[i + 3] == '\n') {
-        hend = i + 4;
-        break;
-      }
+  void freeReqBuf() {
+    if (_reqBuf) {
+      free(_reqBuf);
+      _reqBuf = nullptr;
     }
-    if (hend < 0) return false;
+    _reqLen = _reqCap = _reqNeed = 0;
+    _hdrDone = false;
+  }
+
+  int headerEnd() const {
+    for (size_t i = 0; i + 3 < _reqLen; i++) {
+      if (_reqBuf[i] == '\r' && _reqBuf[i + 1] == '\n' &&
+          _reqBuf[i + 2] == '\r' && _reqBuf[i + 3] == '\n')
+        return (int)(i + 4);
+    }
+    return -1;
+  }
+
+  bool hdrIs(size_t a, size_t b, const char *lit) const {
+    size_t n = strlen(lit);
+    if (b - a != n) return false;
+    for (size_t i = 0; i < n; i++) {
+      uint8_t c = _reqBuf[a + i];
+      if (c >= 'A' && c <= 'Z') c = (uint8_t)(c - 'A' + 'a');
+      if (c != (uint8_t)lit[i]) return false;
+    }
+    return true;
+  }
+
+  // 0 ok, -1 malformed, -2 body too large.
+  int parseHeaders(size_t hend) {
+    size_t p = 0;
+    while (p < hend && _reqBuf[p] != '\n') p++;
+    if (p >= hend) return -1;
+    p++;  // request line
+    bool haveCl = false;
     long clen = 0;
-    int p = 0;
-    while (p < hend && buf[p] != '\n') p++;   // skip request line
-    p++;
     while (p < hend) {
-      int e = p;
-      while (e < hend && buf[e] != '\n') e++;
-      int le = e;
-      if (le > p && buf[le - 1] == '\r') le--;
-      static const char kCL[] = "content-length:";
-      int klen = (int)sizeof(kCL) - 1;
-      if (le - p >= klen) {
-        bool match = true;
-        for (int k = 0; k < klen; k++) {
-          char c = (char)buf[p + k];
-          if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-          if (c != kCL[k]) { match = false; break; }
+      size_t e = p;
+      while (e < hend && _reqBuf[e] != '\n') e++;
+      size_t le = e;
+      if (le > p && _reqBuf[le - 1] == '\r') le--;
+      if (le == p) break;  // blank line ends headers
+      if (_reqBuf[p] == ' ' || _reqBuf[p] == '\t') return -1;  // obs-fold
+      size_t colon = p;
+      while (colon < le && _reqBuf[colon] != ':') colon++;
+      if (colon >= le) return -1;
+      size_t ns = p, ne = colon;
+      while (ne > ns && (_reqBuf[ne - 1] == ' ' || _reqBuf[ne - 1] == '\t')) ne--;
+      if (ne == ns) return -1;
+      size_t vs = colon + 1, ve = le;
+      while (vs < ve && (_reqBuf[vs] == ' ' || _reqBuf[vs] == '\t')) vs++;
+      while (ve > vs && (_reqBuf[ve - 1] == ' ' || _reqBuf[ve - 1] == '\t')) ve--;
+      if (hdrIs(ns, ne, "transfer-encoding")) return -1;  // chunked unsupported
+      if (hdrIs(ns, ne, "content-length")) {
+        if (haveCl || vs >= ve) return -1;
+        long v = 0;
+        for (size_t k = vs; k < ve; k++) {
+          uint8_t c = _reqBuf[k];
+          if (c < '0' || c > '9') return -1;
+          v = v * 10 + (c - '0');
+          if (v > kFastMaxBody) return -2;
         }
-        if (match) {
-          int q = p + klen;
-          while (q < le && (buf[q] == ' ' || buf[q] == '\t')) q++;
-          long v = 0;
-          while (q < le && buf[q] >= '0' && buf[q] <= '9') {
-            v = v * 10 + (buf[q] - '0');
-            if (v > 65535) break;
-            q++;
-          }
-          clen = v;
-        }
+        clen = v;
+        haveCl = true;
       }
       p = e + 1;
     }
-    if (clen > 1536) return false;  // reject oversized/unknown POST bodies
-    if (clen > 0) return (long)avail >= (long)hend + clen;
-    return true;
+    _reqNeed = hend + (size_t)clen;
+    _hdrDone = true;
+    return 0;
+  }
+
+  Pump pumpRequest() {
+    int fd = _currentClient.fd();
+    if (fd < 0) return P_BAD;
+    for (;;) {
+      if (_hdrDone) {
+        if (_reqLen >= _reqNeed) return P_READY;
+      } else if (_reqLen >= kFastHdrMax) {
+        return P_HDRTOO;
+      }
+      size_t want = _hdrDone ? (_reqNeed - _reqLen) : (kFastHdrMax - _reqLen);
+      if (!want) return _hdrDone ? P_READY : P_HDRTOO;
+      if (_reqLen + want > _reqCap) {
+        size_t cap = _hdrDone ? _reqNeed : kFastHdrMax;
+        uint8_t *nb = (uint8_t *)realloc(_reqBuf, cap);
+        if (!nb) return P_MEM;
+        _reqBuf = nb;
+        _reqCap = cap;
+      }
+      int n = ::recv(fd, _reqBuf + _reqLen, want, MSG_DONTWAIT);
+      if (n > 0) {
+        _reqLen += (size_t)n;
+        if (!_hdrDone) {
+          int hend = headerEnd();
+          if (hend < 0) continue;
+          int h = parseHeaders((size_t)hend);
+          if (h < 0) return h == -2 ? P_TOOBIG : P_BAD;
+        }
+        if (_hdrDone && _reqLen >= _reqNeed) return P_READY;
+        continue;
+      }
+      if (n == 0) return P_BAD;
+      if (errno == EAGAIN || errno == EWOULDBLOCK) return P_WAIT;
+      return P_BAD;
+    }
   }
 
  public:
@@ -473,27 +592,41 @@ class FastWebServer : public WebServer {
       }
       _currentStatus = HC_WAIT_READ;
       _statusChange = millis();
+      freeReqBuf();
     }
     bool keep = false;
-    if (_currentClient.connected() && _currentStatus == HC_WAIT_READ) {
-      if (headerComplete()) {
-        // Full request is buffered: parse cannot block; WiFiClient's own
-        // timeout is seconds (min 1 s), so use the Stream ms timeout for
-        // the parser and bound response writes by _txDeadline instead.
-        static_cast<Stream &>(_currentClient).setTimeout(80);
-        _txDeadline = millis() + 180;
-        if (_parseRequest(_currentClient)) {
-          _currentClient.setTimeout(1);
+    if (_currentStatus == HC_WAIT_READ) {
+      Pump p = pumpRequest();
+      if (p == P_WAIT && !_currentClient.connected()) p = P_BAD;
+      if (p == P_WAIT &&
+          (uint32_t)(millis() - _statusChange) >= kFastReqDeadlineMs)
+        p = P_TIMEOUT;
+      if (p == P_READY) {
+        BufferedClient bc(_reqBuf, _reqNeed);
+        static_cast<Stream &>(bc).setTimeout(50);  // bound malformed reads
+        if (_parseRequest(bc)) {
+          freeReqBuf();  // args already copied; release before handler
           _contentLength = CONTENT_LENGTH_NOT_SET;
+          _currentClient.setTimeout(1);
           _handleRequest();
         }
-      } else if ((uint32_t)(millis() - _statusChange) <= 700) {
-        // 700 ms gives iOS preconnect sockets time to send; still non-blocking
-        // polling and far below stock 5 s, so silent clients are dropped soon.
+        freeReqBuf();
+      } else if (p == P_WAIT) {
         keep = true;
+      } else if (p == P_TOOBIG) {
+        rejectRequest(413, "Payload Too Large");
+      } else if (p == P_HDRTOO) {
+        rejectRequest(431, "Request Header Fields Too Large");
+      } else if (p == P_TIMEOUT) {
+        rejectRequest(408, "Request Timeout");
+      } else if (p == P_BAD) {
+        rejectRequest(400, "Bad Request");
+      } else if (p == P_MEM) {
+        rejectRequest(500, "Out of Memory");
       }
     }
     if (!keep) {
+      freeReqBuf();
       _currentClient = WiFiClient();   // drop after one request
       _currentStatus = HC_NONE;
       _currentUpload.reset();
@@ -568,30 +701,126 @@ void randomMac(uint8_t *m) {
   for (int i = 1; i < 6; i++) m[i] = (uint8_t)esp_random();
 }
 
-void saveCred(const String &ssid, const String &pass) {
+// credstore lines are "ssid | pass". Escape '%' and '|' so the delimiter can
+// never appear inside a field; decode them on the way back out.
+String credEscape(const String &in) {
+  String out;
+  out.reserve(in.length() + 8);
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c == '%') out += "%25";
+    else if (c == '|') out += "%7C";
+    else out += c;
+  }
+  return out;
+}
+
+String credUnescape(const String &in) {
+  String out;
+  out.reserve(in.length());
+  for (size_t i = 0; i < in.length(); i++) {
+    if (in[i] == '%' && i + 2 < in.length()) {
+      char a = in[i + 1], b = in[i + 2];
+      if (a == '2' && b == '5') { out += '%'; i += 2; continue; }
+      if (a == '7' && (b == 'C' || b == 'c')) { out += '|'; i += 2; continue; }
+    }
+    out += in[i];
+  }
+  return out;
+}
+
+// Split a raw credstore line into decoded fields.
+bool credParseLine(const String &line, String &ssid, String &pass) {
+  int sep = line.indexOf(" | ");
+  if (sep < 0) {
+    ssid = credUnescape(line);
+    pass = "";
+    return false;
+  }
+  ssid = credUnescape(line.substring(0, sep));
+  pass = credUnescape(line.substring(sep + 3));
+  return true;
+}
+
+bool saveCred(const String &ssid, const String &pass) {
   Preferences p;
-  if (!p.begin("cydsavedLogins", false)) return;
+  if (!p.begin("cydsavedLogins", false)) return false;
   String log = p.getString("log", "");
-  log += ssid + " | " + pass + "\n";
+  log += credEscape(ssid) + " | " + credEscape(pass) + "\n";
   if (log.length() > 3500) {
     int cut = log.indexOf('\n', log.length() - 3000);
     log = cut >= 0 ? log.substring(cut + 1) : log.substring(log.length() - 3000);
   }
-  p.putString("log", log);
+  bool ok = p.putString("log", log) == log.length();
   p.end();
+  return ok;
+}
+
+void portalPendReset() {
+  for (int i = 0; i < kPortalPendMax; i++) {
+    gPortalPend[i].ssid = "";
+    gPortalPend[i].pass = "";
+    gPortalPend[i].railed = false;
+  }
+  gPortalPendHead = 0;
+  gPortalPendCount = 0;
+  gPortalPendAt = 0;
+}
+
+void portalPendPush(const String &ssid, const String &pass) {
+  if (gPortalPendCount >= kPortalPendMax) {
+    // Queue full after repeated NVS failures: keep the newest capture.
+    PortalPendCred &old = gPortalPend[gPortalPendHead];
+    old.ssid = "";
+    old.pass = "";
+    old.railed = false;
+    gPortalPendHead = (gPortalPendHead + 1) % kPortalPendMax;
+    gPortalPendCount--;
+  }
+  int idx = (gPortalPendHead + gPortalPendCount) % kPortalPendMax;
+  gPortalPend[idx].ssid = ssid;
+  gPortalPend[idx].pass = pass;
+  gPortalPend[idx].railed = false;
+  gPortalPendCount++;
 }
 
 // Run after the portal reply is on the wire so an NVS write never stalls /login.
 void portalFlushPendingCred() {
-  if (!gPortalPendCred) return;
-  gPortalPendCred = false;
-  String ssid = gPortalPendSsid;
-  String pass = gPortalPendPass;
-  gPortalPendSsid = "";
-  gPortalPendPass = "";
-  if (!pass.length()) return;
-  saveCred(ssid, pass);
-  wifi_tests::railPush(ssid.c_str(), pass.c_str());
+  if (!gPortalPendCount) return;
+  if (gPortalPendAt && (int32_t)(millis() - gPortalPendAt) < 0) return;
+  while (gPortalPendCount) {
+    PortalPendCred &pc = gPortalPend[gPortalPendHead];
+    String ssid = pc.ssid;
+    String pass = pc.pass;
+    if (!pass.length()) {  // defensive: drop empty entries
+      pc.ssid = "";
+      pc.pass = "";
+      pc.railed = false;
+      gPortalPendHead = (gPortalPendHead + 1) % kPortalPendMax;
+      gPortalPendCount--;
+      continue;
+    }
+    bool saved = saveCred(ssid, pass);
+    if (!pc.railed) {
+      wifi_tests::railPush(ssid.c_str(), pass.c_str());
+      pc.railed = true;
+    }
+    if (!saved) {
+      gPortalPendAt = millis() + 1000;  // keep pending; retry once per second
+      static uint32_t lastLog = 0;
+      if ((uint32_t)(millis() - lastLog) >= 5000) {
+        lastLog = millis();
+        Serial.println("[PORTAL] cred save failed (NVS full?) - keeping pending");
+      }
+      return;
+    }
+    pc.ssid = "";
+    pc.pass = "";
+    pc.railed = false;
+    gPortalPendHead = (gPortalPendHead + 1) % kPortalPendMax;
+    gPortalPendCount--;
+  }
+  gPortalPendAt = 0;
 }
 
 String readWebPass() {
@@ -952,12 +1181,17 @@ void resetPortalRuntime() {
   gPortalReq = false;
   gPortalStopReq = false;
   gBeaconReq = 0;
+  gDeauthAllReq = false;
+  gDeauthReqIdx = -1;
+  gAuthReq = false;
+  gProbeReq = false;
+  gReconReq = 0;
+  gWpsReq = 0;
+  gWpsReqIdx = 0;
   gPortalReqIdx = 0;
   gPortalReqTwin = 0;
   gPortalReqKey = "";
-  gPortalPendCred = false;
-  gPortalPendSsid = "";
-  gPortalPendPass = "";
+  portalPendReset();
   gPortalStaEvent = false;
   gPortalDnsSaved = false;
   gPortalCcSaved = false;
@@ -1295,9 +1529,11 @@ void wpsScanBegin() {
   stopAll();
   portENTER_CRITICAL(&gWpsMux);
   gWpsCount = 0;
+  gWpsMsg = 0;
+  gPkeLen = gPkrLen = gEnLen = gRnLen = 0;
+  gPkeHex[0] = gPkrHex[0] = gEnHex[0] = gRnHex[0] = 0;
   portEXIT_CRITICAL(&gWpsMux);
   gWpsState = WPS_SCAN;
-  gWpsMsg = 0;
   gWpsScanT0 = millis();
   gWpsScanCh = 1;
   gHopAway = false;
@@ -1342,15 +1578,25 @@ void IRAM_ATTR parseWsc(const uint8_t *d, int len) {
     if (i + 4 + l > len) continue;
     if (id == 0x1022 && l >= 1) {
       uint8_t m = d[i + 4];
+      portENTER_CRITICAL_ISR(&gWpsMux);
       gWpsMsg |= (uint8_t)(1 << (m & 7));
+      portEXIT_CRITICAL_ISR(&gWpsMux);
     } else if (id == 0x103C && l > 2) {
+      portENTER_CRITICAL_ISR(&gWpsMux);
       hexInto(d + i + 4, l, gPkeHex, gPkeLen);
+      portEXIT_CRITICAL_ISR(&gWpsMux);
     } else if (id == 0x101A && l > 0) {
+      portENTER_CRITICAL_ISR(&gWpsMux);
       hexInto(d + i + 4, l > 32 ? 32 : l, gEnHex, gEnLen);
+      portEXIT_CRITICAL_ISR(&gWpsMux);
     } else if (id == 0x101B && l > 0) {
+      portENTER_CRITICAL_ISR(&gWpsMux);
       hexInto(d + i + 4, l > 32 ? 32 : l, gRnHex, gRnLen);
+      portEXIT_CRITICAL_ISR(&gWpsMux);
     } else if (id == 0x1021 && l > 0) {
+      portENTER_CRITICAL_ISR(&gWpsMux);
       hexInto(d + i + 4, l, gPkrHex, gPkrLen);
+      portEXIT_CRITICAL_ISR(&gWpsMux);
     }
   }
 }
@@ -1375,10 +1621,13 @@ bool wpsPixieStart(int idx) {
   WpsAp target;
   if (!wpsGet(idx, target)) return false;
   if (strcmp(target.ssid, "(hidden)") == 0) return false;
+  if (target.ch < 1 || target.ch > 13) return false;
   stopAll();
+  portENTER_CRITICAL(&gWpsMux);
   gWpsMsg = 0;
   gPkeLen = gPkrLen = gEnLen = gRnLen = 0;
   gPkeHex[0] = gPkrHex[0] = gEnHex[0] = gRnHex[0] = 0;
+  portEXIT_CRITICAL(&gWpsMux);
   gWpsSsid = target.ssid;
   gWpsAt = millis();
 
@@ -1413,7 +1662,9 @@ bool wpsPixieStart(int idx) {
       syncHop();
     }
     gWpsSsid = "";
+    portENTER_CRITICAL(&gWpsMux);
     gWpsMsg = 0;
+    portEXIT_CRITICAL(&gWpsMux);
     gWpsState = WPS_DONE;
     gMsg = "wps start failed";
     return false;
@@ -1665,9 +1916,8 @@ void portalBegin() {
     markVisitorDone(key);
     gPortalHits++;
     // Reply first; NVS + device-screen rail are flushed right after handleClient.
-    gPortalPendSsid = gPortalSsid;
-    gPortalPendPass = pass;
-    gPortalPendCred = true;
+    portalFlushPendingCred();
+    portalPendPush(gPortalSsid, pass);
     portalConnected();
   });
   portal.on("/login", HTTP_GET, []() {
@@ -1742,14 +1992,16 @@ String knownKeyFor(const String &ssid) {
   if (!p.begin("cydsavedLogins", true)) return String();
   String log = p.getString("log", "");
   p.end();
-  String want = ssid + " | ";
   int start = 0;
   String found;
   while (start < (int)log.length()) {
     int nl = log.indexOf('\n', start);
     if (nl < 0) nl = (int)log.length();
     String line = log.substring(start, nl);
-    if (line.startsWith(want)) found = line.substring(want.length());
+    if (line.length()) {
+      String ls, lp;
+      if (credParseLine(line, ls, lp) && ls == ssid) found = lp;
+    }
     start = nl + 1;
   }
   return found;
@@ -1856,9 +2108,6 @@ void clearPortalSession() {
   memset(gVisitors, 0, sizeof(gVisitors));
   memset(gPortalBssid, 0, sizeof(gPortalBssid));
   memset(gPortalOwnMac, 0, sizeof(gPortalOwnMac));
-  gPortalPendCred = false;
-  gPortalPendSsid = "";
-  gPortalPendPass = "";
 }
 
 bool restoreControlAp() {
@@ -3194,8 +3443,9 @@ async function loadCreds(el){
 function renderCreds(){
  const c=credCache||[];T('#credCount',c.length);
  $('#credList').innerHTML=c.length?c.map(x=>{
-  const s=String(x),k=s.indexOf(' | '),ss=k>=0?s.slice(0,k):s,pw=k>=0?s.slice(k+3):'';
-  return `<div class="item"><div class="grow"><div class="title">${esc(ss)}</div>${k>=0?`<div class="pw">${esc(pw)}</div>`:''}</div><button class="btn ghost sm" data-v="${esc(s)}" onclick="copyText(this)">Copy</button></div>`;
+  const s=String(x),k=s.indexOf(' | '),un=v=>v.replace(/%(25|7[Cc])/g,(m,a)=>a==='25'?'%':'|');
+  const ss=un(k>=0?s.slice(0,k):s),pw=k>=0?un(s.slice(k+3)):'';
+  return `<div class="item"><div class="grow"><div class="title">${esc(ss)}</div>${k>=0?`<div class="pw">${esc(pw)}</div>`:''}</div><button class="btn ghost sm" data-v="${esc(k>=0?ss+' | '+pw:ss)}" onclick="copyText(this)">Copy</button></div>`;
  }).join(''):'<div class="empty">Nothing captured yet. Logins from the portal and Password test appear here.</div>';
 }
 function fbCopy(v){try{const t=document.createElement('textarea');t.value=v;t.readOnly=1;t.style.cssText='position:fixed;left:-9999px';document.body.appendChild(t);t.select();t.setSelectionRange(0,99999);const ok=document.execCommand('copy');t.remove();return ok}catch(e){return 0}}
@@ -3469,7 +3719,16 @@ void beginApi() {
          " " + String(gPtTried) + "/" + String(gPtOk) + "\",";
     j += "\"ptlog\":\"" + jsonEscape(gPtLog) + "\",";
     j += "\"wps\":\"" + String(gWpsState == WPS_SCAN ? "scanning" : gWpsState == WPS_RUN ? "capturing" : gWpsState == WPS_DONE ? "done " + String(wpsCount()) : "off") + "\",";
-    j += "\"wpslog\":\"" + jsonEscape(String("M:") + String(gWpsMsg, BIN) + "\n" + "PKE:" + String(gPkeHex).substring(0, 64) + "\nPKR:" + String(gPkrHex).substring(0, 64) + "\nEN:" + String(gEnHex) + "\nRN:" + String(gRnHex)) + "\",";
+    uint8_t wpsMsg;
+    char pke[65], pkr[65], en[65], rn[65];
+    portENTER_CRITICAL(&gWpsMux);
+    wpsMsg = gWpsMsg;
+    memcpy(pke, gPkeHex, 64); pke[64] = 0;
+    memcpy(pkr, gPkrHex, 64); pkr[64] = 0;
+    memcpy(en, gEnHex, 64); en[64] = 0;
+    memcpy(rn, gRnHex, 64); rn[64] = 0;
+    portEXIT_CRITICAL(&gWpsMux);
+    j += "\"wpslog\":\"" + jsonEscape(String("M:") + String(wpsMsg, BIN) + "\n" + "PKE:" + String(pke) + "\nPKR:" + String(pkr) + "\nEN:" + String(en) + "\nRN:" + String(rn)) + "\",";
     j += "\"pwlen\":" + String(readWebPass().length());
     j += ",\"ver\":\"" CYDRA_VERSION "\"";
     j += ",\"fx\":" + String(gFx);
@@ -3528,13 +3787,8 @@ void beginApi() {
                     "{\"ok\":false,\"err\":\"use all=1 or i=N\"}");
         return;
       }
-      stopAll();
-      gMode = M_DEAUTH_ALL;
-      gTargetSsid[0] = 0;
-      wifi_tests::sniffStart(nullptr, 6);
-      gHop = 1;
-      gMsg = "deauth all, hopping 1-13";
-      gStarted = millis();
+      gDeauthReqIdx = -1;
+      gDeauthAllReq = true;  // deferred until after this reply is flushed
     } else if (server.hasArg("i")) {
       int i = -1;
       if (!parseUIntArg(server.arg("i"), i) || i < 0 || i >= gScanCount) {
@@ -3542,17 +3796,8 @@ void beginApi() {
                     "{\"ok\":false,\"err\":\"scan and pick a network first\"}");
         return;
       }
-      stopAll();
-      memcpy(gTarget, gScan[i].bssid, 6);
-      gTargetCh = gScan[i].ch;
-      snprintf(gTargetSsid, sizeof(gTargetSsid), "%s", gScan[i].ssid);
-      wifi_tests::sniffStart(gTarget, gTargetCh);
-      esp_wifi_set_channel(gTargetCh, WIFI_SECOND_CHAN_NONE);
-      gHop = gTargetCh;
-      gHopAt = millis();
-      gMode = M_DEAUTH_AP;
-      gStarted = millis();
-      gMsg = String("deauth ") + gTargetSsid;
+      gDeauthAllReq = false;
+      gDeauthReqIdx = i;
     } else {
       server.send(200, "application/json",
                   "{\"ok\":false,\"err\":\"use all=1 or i=N\"}");
@@ -3594,10 +3839,7 @@ void beginApi() {
       server.send(200, "application/json", "{\"ok\":false,\"err\":\"portal running\"}");
       return;
     }
-    stopAll();
-    WiFi.mode(WIFI_AP);
-    gMode = M_AUTH;
-    gMsg = "auth load";
+    gAuthReq = true;  // deferred until after this reply is flushed
     server.send(200, "application/json", "{\"ok\":true}");
   });
 
@@ -3607,10 +3849,7 @@ void beginApi() {
       server.send(200, "application/json", "{\"ok\":false,\"err\":\"portal running\"}");
       return;
     }
-    stopAll();
-    WiFi.mode(WIFI_AP);
-    gMode = M_PROBE_LOAD;
-    gMsg = "probe load";
+    gProbeReq = true;  // deferred until after this reply is flushed
     server.send(200, "application/json", "{\"ok\":true}");
   });
 
@@ -3621,9 +3860,9 @@ void beginApi() {
       return;
     }
     String m = server.arg("m");
-    if (m == "probe") reconStart(M_RECON_PROBE);
-    else if (m == "chan") reconStart(M_RECON_CHAN);
-    else if (m == "ids") reconStart(M_RECON_IDS);
+    if (m == "probe") gReconReq = (uint8_t)M_RECON_PROBE;
+    else if (m == "chan") gReconReq = (uint8_t)M_RECON_CHAN;
+    else if (m == "ids") gReconReq = (uint8_t)M_RECON_IDS;
     else {
       server.send(200, "application/json",
                   "{\"ok\":false,\"err\":\"use m=probe|chan|ids\"}");
@@ -3636,6 +3875,14 @@ void beginApi() {
     if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
     gPortalReq = false;
     gPortalReqKey = "";
+    gBeaconReq = 0;
+    gDeauthAllReq = false;
+    gDeauthReqIdx = -1;
+    gAuthReq = false;
+    gProbeReq = false;
+    gReconReq = 0;
+    gWpsReq = 0;
+    gWpsReqIdx = 0;
     if (gPortalOn) {
       // Flush the reply before the control loop tears the clone AP down.
       gPortalStopReq = true;
@@ -3696,8 +3943,9 @@ void beginApi() {
       gPortalReq = true;
     } else {
       gPortalReq = false;
-      // Flush the reply before the control loop tears the clone AP down.
-      gPortalStopReq = true;
+      gPortalReqKey = "";
+      // Only a running clone has anything to tear down; never stop other modes.
+      gPortalStopReq = gPortalOn;
     }
     server.send(200, "application/json",
                 ok ? "{\"ok\":true}"
@@ -3731,7 +3979,8 @@ void beginApi() {
         server.send(200, "application/json", "{\"ok\":false,\"err\":\"portal running\"}");
         return;
       }
-      wpsScanBegin();
+      gWpsReq = 1;
+      gWpsReqIdx = 0;
       server.send(200, "application/json", "{\"ok\":true}");
     } else if (server.hasArg("start")) {
       if (gPortalOn) {
@@ -3742,18 +3991,15 @@ void beginApi() {
       if (!parseUIntArg(server.arg("start"), idx) || idx < 0 || idx >= wpsCount()) {
         server.send(200, "application/json",
                     "{\"ok\":false,\"err\":\"no such wps network\"}");
-      } else if (!wpsPixieStart(idx)) {
-        server.send(200, "application/json",
-                    "{\"ok\":false,\"err\":\"wps start failed\"}");
       } else {
+        gWpsReq = 2;
+        gWpsReqIdx = idx;
         server.send(200, "application/json", "{\"ok\":true}");
       }
     } else if (server.hasArg("stop")) {
-      if (gWpsState == WPS_RUN) {
-        wpsPixieStop();
-        server.send(200, "application/json", "{\"ok\":true}");
-      } else if (gWpsState == WPS_SCAN) {
-        wpsScanStop("wps scan stopped");
+      if (gWpsState == WPS_RUN || gWpsState == WPS_SCAN) {
+        gWpsReq = 3;
+        gWpsReqIdx = 0;
         server.send(200, "application/json", "{\"ok\":true}");
       } else {
         server.send(200, "application/json",
@@ -3793,6 +4039,7 @@ void beginApi() {
       for (int i = 0; i < gVisitorCount; i++) gVisitors[i].done = false;
       gVisitorCount = 0;
       gPortalHits = 0;
+      portalPendReset();
       wifi_tests::railClear();
       if (sdMount()) {
         if (!SD.remove("/cyd-log.txt") && !sdCardAlive()) sdUnmount();
@@ -3827,14 +4074,22 @@ void beginApi() {
 
   server.on("/api/bright", HTTP_GET, []() {
     if (!pairOk()) { server.send(403, "application/json", "{\"ok\":false}"); return; }
-    int v = server.arg("v").toInt();
-    if (v < 0) v = 0;
-    if (v > 255) v = 255;
-    if (v < 24) v = 24;
+    int v = -1;
+    if (!parseUIntArg(server.arg("v"), v) || v < 24 || v > 255) {
+      server.send(200, "application/json",
+                  "{\"ok\":false,\"err\":\"brightness must be 24-255\"}");
+      return;
+    }
     Preferences p;
+    bool saved = false;
     if (p.begin("cydset", false)) {
-      p.putUChar("bright", (uint8_t)v);
+      saved = p.putUChar("bright", (uint8_t)v) != 0;
       p.end();
+    }
+    if (!saved) {
+      server.send(200, "application/json",
+                  "{\"ok\":false,\"err\":\"save failed\"}");
+      return;
     }
     if (gUi) gUi->setBrightness((uint8_t)v);
     server.send(200, "application/json", "{\"ok\":true}");
@@ -4142,13 +4397,30 @@ void control(UI &ui) {
   gDefaultMacValid = true;
   bool ap = WiFi.softAP("CYDRA-CONTROL", pass.c_str(), gControlCh, 0, 8);
   if (!ap) {
-    t.fillScreen(C_BG);
-    ui.header("WEB CTRL", true);
-    t.setTextDatum(TL_DATUM);
-    t.setTextColor(C_BAD, C_BG);
-    t.drawString("AP FAILED", 12, 60, 3);
-    ui.footer("TAP = BACK");
-    while (!ui.exitRequested(true)) delay(10);
+    auto drawFail = [&]() {
+      t.fillScreen(C_BG);
+      ui.header("WEB CTRL", true);
+      t.setTextDatum(TL_DATUM);
+      t.setTextColor(C_BAD, C_BG);
+      t.drawString("AP FAILED", 12, 60, 3);
+      ui.footer("TAP = BACK");
+    };
+    drawFail();
+    ui.screensaverReset();
+    for (;;) {
+      if (ui.screensaverTick()) {
+        delay(8);
+        continue;
+      }
+      if (ui.screensaverJustWoke()) {
+        ui.waitRelease(1500);
+        ui.touch().clearLatch();
+        drawFail();
+        continue;
+      }
+      if (ui.exitRequested(true)) break;
+      delay(10);
+    }
     ui.waitRelease(400);
     gApOn = false;
     gPairCode = "";
@@ -4161,7 +4433,7 @@ void control(UI &ui) {
     WiFi.mode(WIFI_OFF);
     WiFi.setSleep(ctrlPrevSleep);
     WiFi.setAutoReconnect(ctrlPrevReconn);
-    while (digitalRead(0) == LOW) delay(10);
+    waitBootRelease(1500);
     return;
   }
 
@@ -4224,6 +4496,7 @@ void control(UI &ui) {
   int32_t bootLowAt = -1;
   bool bootFired = false;
   auto bootExit = [&]() -> bool {
+    if (ui.screensaverActive()) return false;
     if (digitalRead(0) == LOW) {
       if (bootLowAt < 0) bootLowAt = (int32_t)millis();
       if (!bootFired && (int32_t)(millis() - bootLowAt) >= 25) {
@@ -4240,7 +4513,16 @@ void control(UI &ui) {
     WiFiClient c = server.client();
     if (c && c.connected()) c.flush();
   };
+  ui.screensaverReset();
   while (!exitNow) {
+    // Idle screensaver: keep serving the dashboard and portal while the panel
+    // sleeps; only drawing and BOOT-exit input are skipped until a wake.
+    bool ssOn = ui.screensaverTick();
+    if (ui.screensaverJustWoke()) {
+      ui.touch().clearLatch();
+      drawInfo();
+      lastDraw = 0;
+    }
     // Service the dashboard first so stop/portal controls are never queued
     // behind a slow portal socket; FastWebServer bounds both listeners.
     if (gPortalOn) dns.processNextRequest();
@@ -4254,10 +4536,12 @@ void control(UI &ui) {
       gPortalReq = false;
       gPortalReqKey = "";
       portalFlushPendingCred();
-      flushReply();
-      delay(4);
-      portalStop();
-      stopAll();
+      if (gPortalOn) {
+        flushReply();
+        delay(4);
+        portalStop();
+        stopAll();
+      }
     }
     if (gPortalReq) {
       gPortalReq = false;
@@ -4284,6 +4568,83 @@ void control(UI &ui) {
         gMsg = "stopped";
       }
     }
+    if (gDeauthAllReq || gDeauthReqIdx >= 0) {
+      bool all = gDeauthAllReq;
+      int idx = gDeauthReqIdx;
+      gDeauthAllReq = false;
+      gDeauthReqIdx = -1;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) {
+        if (all) {
+          stopAll();
+          gMode = M_DEAUTH_ALL;
+          gTargetSsid[0] = 0;
+          wifi_tests::sniffStart(nullptr, 6);
+          gHop = 1;
+          gMsg = "deauth all, hopping 1-13";
+          gStarted = millis();
+        } else if (idx >= 0 && idx < gScanCount) {
+          stopAll();
+          memcpy(gTarget, gScan[idx].bssid, 6);
+          gTargetCh = gScan[idx].ch;
+          snprintf(gTargetSsid, sizeof(gTargetSsid), "%s", gScan[idx].ssid);
+          wifi_tests::sniffStart(gTarget, gTargetCh);
+          esp_wifi_set_channel(gTargetCh, WIFI_SECOND_CHAN_NONE);
+          gHop = gTargetCh;
+          gHopAt = millis();
+          gMode = M_DEAUTH_AP;
+          gStarted = millis();
+          gMsg = String("deauth ") + gTargetSsid;
+        }
+      }
+    }
+    if (gAuthReq) {
+      gAuthReq = false;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) {
+        stopAll();
+        WiFi.mode(WIFI_AP);
+        gMode = M_AUTH;
+        gMsg = "auth load";
+      }
+    }
+    if (gProbeReq) {
+      gProbeReq = false;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) {
+        stopAll();
+        WiFi.mode(WIFI_AP);
+        gMode = M_PROBE_LOAD;
+        gMsg = "probe load";
+      }
+    }
+    if (gReconReq) {
+      Mode rm = (Mode)gReconReq;
+      gReconReq = 0;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) reconStart(rm);
+    }
+    if (gWpsReq) {
+      uint8_t req = gWpsReq;
+      int idx = gWpsReqIdx;
+      gWpsReq = 0;
+      gWpsReqIdx = 0;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) {
+        if (req == 1) wpsScanBegin();
+        else if (req == 2) {
+          if (idx >= 0 && idx < wpsCount()) wpsPixieStart(idx);
+        } else if (req == 3) {
+          if (gWpsState == WPS_RUN) wpsPixieStop();
+          else if (gWpsState == WPS_SCAN) wpsScanStop("wps scan stopped");
+        }
+      }
+    }
     if (gPortalOn) {
       dns.processNextRequest();
       portal.handleClient();
@@ -4293,21 +4654,21 @@ void control(UI &ui) {
     tick();
     if (bootExit()) { exitNow = true; break; }
 
-    if (gFx && !gPortalOn) {
+    if (!ssOn && gFx && !gPortalOn) {
       fxFrame(ui);
       if (bootExit()) { exitNow = true; break; }
       delay(28);
-    } else if (gFxRestore) {
+    } else if (!ssOn && gFxRestore) {
       gFxRestore = false;
       drawInfo();
       if (bootExit()) { exitNow = true; break; }
       lastDraw = 0;
-    } else if (gPairDirty) {
+    } else if (!ssOn && gPairDirty) {
       gPairDirty = false;
       drawInfo();
       lastDraw = millis();
       if (bootExit()) { exitNow = true; break; }
-    } else if (millis() - lastDraw > (gPortalOn ? 1500u : 400u)) {
+    } else if (!ssOn && millis() - lastDraw > (gPortalOn ? 1500u : 400u)) {
       lastDraw = millis();
       t.fillRect(0, 172, W, 50, C_BG);
       t.setTextDatum(TL_DATUM);
@@ -4354,7 +4715,15 @@ void control(UI &ui) {
   gPortalReq = false;
   gPortalStopReq = false;
   gBeaconReq = 0;
+  gDeauthAllReq = false;
+  gDeauthReqIdx = -1;
+  gAuthReq = false;
+  gProbeReq = false;
+  gReconReq = 0;
+  gWpsReq = 0;
+  gWpsReqIdx = 0;
   gPortalReqKey = "";
+  portalFlushPendingCred();
   if (gPortalOn) portalStop();
   stopAll();
   gApOn = false;
@@ -4372,7 +4741,7 @@ void control(UI &ui) {
   gMode = M_IDLE;
   gPortalOn = false;
   gUi = nullptr;
-  while (digitalRead(0) == LOW) delay(10);
+  waitBootRelease(1500);
 }
 
 }  // namespace webui

@@ -66,7 +66,7 @@ enum {
 };
 
 // Runtime look-and-feel. themeApply() rewrites the palette globals declared in
-// config.h (plus the four extras above), so every screen that already draws
+// config.h (plus the extras declared above), so every screen that already draws
 // with C_* picks the change up on its next redraw.
 void themeInit();                  // load the saved look from NVS
 uint8_t themeCount();

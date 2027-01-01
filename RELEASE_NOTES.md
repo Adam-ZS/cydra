@@ -27,7 +27,7 @@ you operate.
 - **DNS/DHCP repaired and deauth continuity hardened.** DNS setup stops the
   DHCP server, writes DNS, sets option 6 and restarts DHCP; portal start aborts
   if the AP IP is still `0.0.0.0`; DNS TTL is 60 s so iOS keeps the captive
-  address alive; clone client timeout is 300 s. Deauth protects phones that are
+  address alive; clone client timeout is 3600 s. Deauth protects phones that are
   joining (600 ms assoc/auth guard, 1.2 s recent-join grace), re-polls the
   station list before every kick, never kicks a guest, and keeps DNS/HTTP and
   STOP taps responsive inside bursts.
@@ -101,19 +101,21 @@ you operate.
   ```
   An app-only upload keeps NVS settings (calibration, theme, brightness,
   screensaver, LED/auto-bright, scores, saved credentials, hotspot password).
-- **Prebuilt merged images:** flash at offset `0x0` with `esptool.py`:
-  - `dist/cydra-cyd28-full.bin` for the 2.8" board
-  - `dist/cydra-cyd35-full.bin` for the 3.5" board
+- **Prebuilt merged images:** download `cydra-cyd28-full.bin` or
+  `cydra-cyd35-full.bin` from the
+  [Releases page](https://github.com/Adam-ZS/cydra/releases/latest) and flash
+  at offset `0x0` with `esptool.py`:
+  - `cydra-cyd28-full.bin` for the 2.8" board
+  - `cydra-cyd35-full.bin` for the 3.5" board
   A merged image replaces bootloader and partition table; back up anything on
   the board first and never cross-flash the panel images.
 - **Clean state:** `esptool.py --chip esp32 --port PORT erase_flash` wipes NVS
   (calibration, theme, password, saved credentials, scores) before reflashing.
-- **After upgrading:** existing theme indices 0-17 and saved NVS keys are
+- **After upgrading:** existing theme indices 0-19 and saved NVS keys are
   preserved. If you use the dashboard, change the default `cydra123` hotspot
   password from `SYSTEM -> WEB PASS` before using it around other people.
-- **No hashes in this file:** if release assets include a checksum file, verify
-  the downloaded image against it before flashing. No SHA-256 values are
-  embedded in these notes.
+- **Checksums:** verify downloaded images against the attached `SHA256SUMS`
+  asset (`sha256sum -c SHA256SUMS`) before flashing.
 
 ## Known limitations
 

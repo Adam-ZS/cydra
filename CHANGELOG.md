@@ -89,7 +89,7 @@
   cleanly when `softAPIP()` is 0.0.0.0; handlers register and DNS/HTTP
   start before DHCP option 6; DNS TTL raised from 2 s to 60 s so iOS
   does not expire the resolved address mid-request; clone client
-  timeout raised to 300 s.
+  timeout raised to 3600 s.
 - Evil Portal deauth continuity: 1.2 s recent-join protection for
   power-saving phones that briefly vanish from the softAP station
   list, 600 ms association/auth guard, fresh station poll before every

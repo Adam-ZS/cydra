@@ -72,7 +72,8 @@ public:
 
   // Idle screensaver: 10 s without touch enters a black screen with a small
   // white/cyan dolphin mark and clock. Returns true while active; any touch
-  // wakes it, restores brightness, consumes the tap and sets justWoke once.
+  // or BOOT wakes it, restores brightness, consumes the wake press and sets
+  // justWoke once.
   bool screensaverTick();
   bool screensaverJustWoke();
   bool screensaverActive() const { return _ssActive; }
@@ -105,7 +106,8 @@ private:
   TFT_eSPI _tft;
   TouchXPT _touch;
   bool _backShown = false;
-  int32_t _bootLowAt = -1;
+  uint32_t _bootLowAt = 0;
+  bool _bootLowValid = false;
   bool _bootFired = false;
   uint8_t _brightness = 255;
   bool _ssActive = false;

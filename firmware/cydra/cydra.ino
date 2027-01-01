@@ -11,6 +11,9 @@
 #include <TFT_eSPI.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <lwip/apps/sntp.h>
+#include <stdlib.h>
+#include <time.h>
 #include <esp_sleep.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -24,6 +27,27 @@
 #include "fieldapps.h"
 
 UI ui;
+
+// --- Wall clock: no RTC on the CYD, SNTP syncs whenever STA has internet ---
+// POSIX TZ for local wall time (build host: Asia/Dubai, UTC+4, no DST).
+// Change to your zone, e.g. "UTC0" or "CET-1CEST,M3.5.0,M10.5.0/3".
+static const char *const kClockTz = "<+04>-4";
+
+// Arm SNTP without touching TZ (set once in setup). Tools join STA only
+// briefly, so re-arm once on each WiFi connect edge; the SNTP client survives
+// WiFi.mode(WIFI_OFF) between tools.
+static void clockSyncArm() {
+  if (sntp_enabled()) sntp_stop();
+  sntp_setoperatingmode(SNTP_OPMODE_POLL);
+  sntp_setservername(0, "pool.ntp.org");
+  sntp_setservername(1, "time.google.com");
+  sntp_init();
+}
+
+static void onStaGotIp(WiFiEvent_t event) {
+  (void)event;
+  clockSyncArm();
+}
 
 // --- Idle dimmer, boot helpers, serial keys --------------------------------
 static volatile uint8_t gIdleIdx = 0;
@@ -84,6 +108,7 @@ static bool idleSwallowWake() {
 // Consumes the wake tap, restores backlight and restarts the idle timer when
 // the screensaver has just exited. The caller repaints its own screen.
 static bool screenSaverWake() {
+  if (ui.screensaverActive()) return false;
   if (!ui.screensaverJustWoke()) return false;
   bool wakeDim = gIdleDim || gIdleWakePending;
   gIdleWakePending = false;
@@ -93,6 +118,76 @@ static bool screenSaverWake() {
   ui.touch().clearLatch();
   ui.screensaverReset();
   return true;
+}
+
+// Idle dimmer/auto-bright/backlight bookkeeping runs on the loop task only;
+// backgroundTask handles non-UI work (board I/O) and never touches UI/touch/PWM.
+static void idleTick() {
+  static uint32_t lastRun = 0;
+  uint32_t now = millis();
+  if ((uint32_t)(now - lastRun) < 20) return;
+  lastRun = now;
+  if (ui.screensaverActive()) {
+    gIdleLast = now;
+    return;
+  }
+
+  // Keep a wake latch alive while the finger / BOOT is still down, then
+  // expire it if the tap never returned to an ino-owned screen.
+  if (gIdleWakePending) {
+    if (ui.touch().hasLatch() || digitalRead(0) == LOW)
+      gWakePendingUntil = now + 450;
+    else if ((int32_t)(now - gWakePendingUntil) >= 0)
+      gIdleWakePending = false;
+  }
+
+  if (gIdleDim) {
+    if (ui.touch().hasLatch() || digitalRead(0) == LOW) {
+      gIdleWakePending = true;
+      gWakePendingUntil = now + 450;
+      idleRestore();
+    } else {
+      uint8_t cur = ui.brightness();
+      if (cur > IDLE_DIM_LEVEL) {
+        uint8_t next = cur > IDLE_DIM_LEVEL + 10 ? cur - 10 : IDLE_DIM_LEVEL;
+        ui.setBrightness(next);
+      }
+    }
+  } else {
+    if (board_io::hasLdr() && board_io::autoBright() && !gAutoBrightPaused) {
+      static uint32_t lastAuto = 0;
+      if ((uint32_t)(now - lastAuto) >= 250) {
+        lastAuto = now;
+        uint8_t target = board_io::ldrBrightness();
+        if (target < 24) target = 24;
+        int cur = ui.brightness();
+        if (cur < 24) cur = 24;
+        int diff = (int)target - cur;
+        if (diff > 2 || diff < -2) {
+          int step = diff / 4;
+          if (step == 0) step = diff > 0 ? 1 : -1;
+          int next = cur + step;
+          if (next < 24) next = 24;
+          if (next > 255) next = 255;
+          ui.setBrightness((uint8_t)next);
+        }
+      }
+    } else if (!board_io::autoBright()) {
+      uint8_t cur = ui.brightness();
+      if (cur >= 24) gManualBright = cur;
+    }
+
+    if (gIdleArmed) {
+      uint8_t idx = gIdleIdx;
+      uint32_t timeout = kIdleMs[idx & 3];
+      if (timeout && (uint32_t)(now - gIdleLast) >= timeout) {
+        if (ui.touch().hasLatch() || digitalRead(0) == LOW)
+          gIdleLast = now;
+        else
+          gIdleDim = true;
+      }
+    }
+  }
 }
 
 enum : uint8_t { SS_WAIT_TAP = 0, SS_WAIT_CANCEL, SS_WAIT_WOKE };
@@ -111,11 +206,13 @@ static uint8_t ssWaitTap(int &x, int &y, bool allowBoot) {
 
   for (;;) {
     bool active = ui.screensaverTick();
-    if (screenSaverWake()) return SS_WAIT_WOKE;
     if (active) {
+      idleTick();
       delay(10);
       continue;
     }
+    if (screenSaverWake()) return SS_WAIT_WOKE;
+    idleTick();
     if (allowBoot && digitalRead(0) == LOW) {
       delay(25);
       if (digitalRead(0) == LOW) {
@@ -163,67 +260,8 @@ static void autoBrightSet(bool on) {
 }
 
 static void backgroundTask(void *) {
-  uint32_t lastAuto = 0;
   for (;;) {
-    uint32_t now = millis();
     board_io::tick();
-
-    // Keep a wake latch alive while the finger / BOOT is still down, then
-    // expire it if the tap never returned to an ino-owned screen.
-    if (gIdleWakePending) {
-      if (ui.touch().hasLatch() || digitalRead(0) == LOW)
-        gWakePendingUntil = now + 450;
-      else if ((int32_t)(now - gWakePendingUntil) >= 0)
-        gIdleWakePending = false;
-    }
-
-    if (gIdleDim) {
-      if (ui.touch().hasLatch() || digitalRead(0) == LOW) {
-        gIdleWakePending = true;
-        gWakePendingUntil = now + 450;
-        idleRestore();
-      } else {
-        uint8_t cur = ui.brightness();
-        if (cur > IDLE_DIM_LEVEL) {
-          uint8_t next = cur > IDLE_DIM_LEVEL + 10 ? cur - 10 : IDLE_DIM_LEVEL;
-          ui.setBrightness(next);
-        }
-      }
-    } else {
-      if (board_io::hasLdr() && board_io::autoBright() &&
-          !gAutoBrightPaused) {
-        if ((uint32_t)(now - lastAuto) >= 250) {
-          lastAuto = now;
-          uint8_t target = board_io::ldrBrightness();
-          if (target < 24) target = 24;
-          int cur = ui.brightness();
-          if (cur < 24) cur = 24;
-          int diff = (int)target - cur;
-          if (diff > 2 || diff < -2) {
-            int step = diff / 4;
-            if (step == 0) step = diff > 0 ? 1 : -1;
-            int next = cur + step;
-            if (next < 24) next = 24;
-            if (next > 255) next = 255;
-            ui.setBrightness((uint8_t)next);
-          }
-        }
-      } else if (!board_io::autoBright()) {
-        uint8_t cur = ui.brightness();
-        if (cur >= 24) gManualBright = cur;
-      }
-
-      if (gIdleArmed) {
-        uint8_t idx = gIdleIdx;
-        uint32_t timeout = kIdleMs[idx & 3];
-        if (timeout && (uint32_t)(now - gIdleLast) >= timeout) {
-          if (ui.touch().hasLatch() || digitalRead(0) == LOW)
-            gIdleLast = now;
-          else
-            gIdleDim = true;
-        }
-      }
-    }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
@@ -689,6 +727,7 @@ static void systemMenu() {
         int tw = W - 40;
         bool done = false;
 
+        bool brightSaveErr = false;
         auto drawBright = [&]() {
           ui.paintBackground();
           ui.header("BRIGHTNESS", true);
@@ -716,7 +755,8 @@ static void systemMenu() {
           t.setTextDatum(TR_DATUM);
           t.drawString("MAX", W - 14, 136, 1);
           t.setTextDatum(TL_DATUM);
-          ui.footer("TAP TRACK OR ARROWS    X = BACK");
+          ui.footer(brightSaveErr ? "NVS SAVE FAILED    X = BACK"
+                                  : "TAP TRACK OR ARROWS    X = BACK");
         };
 
         gAutoBrightPaused = true;
@@ -729,7 +769,10 @@ static void systemMenu() {
           if (ev == SS_WAIT_WOKE) continue;
           if (idleSwallowWake()) continue;
           if (ev != SS_WAIT_TAP) break;
-          if (x < 48 && y < HEADER_H) break;
+          if (ui.isBack(x, y)) {
+            ui.waitRelease(1200);
+            break;
+          }
 
           uint8_t before = level;
           if (y >= 150 && y < 194) {
@@ -745,15 +788,20 @@ static void systemMenu() {
             level = (uint8_t)nv;
           }
           if (level < 24) level = 24;
+          if (level > 255) level = 255;
 
           if (level != before) {
             gManualBright = level;
             if (board_io::autoBright()) board_io::setAutoBright(false);
             ui.setBrightness(level);
             Preferences p;
-            p.begin("cydset", false);
-            p.putUChar("bright", level);
-            p.end();
+            bool saved = false;
+            if (p.begin("cydset", false)) {
+              saved = p.putUChar("bright", (uint8_t)level) != 0;
+              p.end();
+            }
+            brightSaveErr = !saved;
+            if (brightSaveErr) Serial.println("[BRIGHT] NVS save failed");
           }
         }
         gAutoBrightPaused = false;
@@ -887,6 +935,11 @@ void setup() {
   // default 240 MHz. The radio work still has plenty of headroom.
   setCpuFrequencyMhz(160);
 
+  WiFi.onEvent(onStaGotIp, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+  setenv("TZ", kClockTz, 1);
+  tzset();
+  clockSyncArm();  // start SNTP; real time appears once STA has internet
+
   ui.begin();
   board_io::init();
   {
@@ -956,10 +1009,14 @@ void setup() {
 
 void loop() {
   if (ui.screensaverTick()) {
+    idleTick();
     delay(10);
     return;
   }
-  screenSaverWake();
+  if (screenSaverWake()) {
+    // Wake tap swallowed and dim restored; ui.home() repaints fresh below.
+  }
+  idleTick();
   serialKeys();
   static const char *labels[] = {
       "WI-FI",

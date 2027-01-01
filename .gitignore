@@ -16,6 +16,10 @@ __pycache__/
 *.map
 *.hex
 
+# Local logs and secrets
+*.log
+.env
+
 # Editor and OS
 .vscode/
 .idea/

@@ -887,16 +887,21 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
 }
 
 bool UI::exitRequested(bool anyTap) {
+  if (_ssActive) return false;
   // Non-blocking BOOT check: require 25 ms of continuous low so a floating
   // pin or a bounce cannot fire; fires once per press, no while(LOW) stall.
   if (digitalRead(0) == LOW) {
-    if (_bootLowAt < 0) _bootLowAt = (int32_t)millis();
-    if (!_bootFired && (int32_t)millis() - _bootLowAt >= 25) {
+    uint32_t now = millis();
+    if (!_bootLowValid) {
+      _bootLowAt = now;
+      _bootLowValid = true;
+    }
+    if (!_bootFired && (uint32_t)(now - _bootLowAt) >= 25UL) {
       _bootFired = true;
       return true;
     }
   } else {
-    _bootLowAt = -1;
+    _bootLowValid = false;
     _bootFired = false;
   }
 
@@ -910,7 +915,7 @@ bool UI::exitRequested(bool anyTap) {
 }
 
 bool UI::backTapped() {
-  if (!_backShown) return false;
+  if (!_backShown || _ssActive) return false;
   // Latched, non-blocking: sample once, consume only header-band taps.
   int rx, ry;
   _touch.read(rx, ry);
@@ -1609,6 +1614,7 @@ int UI::home(const char *title, const char *const *labels,
       }
       if (ss) {
         woke = true;
+        (void)screensaverJustWoke();
         waitRelease(1500);
         _touch.clearLatch();
         break;
@@ -1694,11 +1700,9 @@ int UI::home(const char *title, const char *const *labels,
         _tft.drawCircle(tx + tw - 22, ty + 17, 14, C_AMBER);
       }
     }
-    for (int i = 0; i < 120 && _touch.read(x, y); i++) delay(6);
-    if (hit >= 0) {
-      delay(90);
-      return hit;
-    }
+    if (hit >= 0) delay(90);
+    waitRelease(1200);
+    if (hit >= 0) return hit;
   }
 }
 
@@ -1825,6 +1829,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       }
       if (ss) {
         woke = true;
+        (void)screensaverJustWoke();
         waitRelease(1500);
         _touch.clearLatch();
         break;
@@ -2327,6 +2332,7 @@ void UI::smiley(int holdMs) {
     }
     if (ss) {
       // Screensaver woke: swallow the wake tap, repaint and restart hold.
+      (void)screensaverJustWoke();
       waitRelease(1500);
       _touch.clearLatch();
       drawFace(false);
@@ -2409,18 +2415,14 @@ void ssDrawDolphin(TFT_eSPI &t, int x, int y) {
 
 void ssFormatTime(char *out, size_t n) {
   time_t now = time(nullptr);
-  if (now >= (time_t)1609459200) {  // 2021-01-01 UTC
-    struct tm tmv;
-    if (localtime_r(&now, &tmv) && tmv.tm_year + 1900 > 2020) {
-      snprintf(out, n, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min,
-               tmv.tm_sec);
-      return;
-    }
+  struct tm tmv;
+  // SNTP sets TZ via configTzTime() in cydra.ino; localtime_r applies it.
+  if (now >= (time_t)1609459200 && localtime_r(&now, &tmv)) {  // 2021-01-01 UTC
+    snprintf(out, n, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+    return;
   }
-  uint32_t sec = millis() / 1000UL;
-  snprintf(out, n, "%02lu:%02lu:%02lu", (unsigned long)(sec / 3600UL),
-           (unsigned long)((sec / 60UL) % 60UL),
-           (unsigned long)(sec % 60UL));
+  // No RTC and no sync yet: never show boot uptime as if it were wall time.
+  snprintf(out, n, "--:--:--");
 }
 
 void ssDrawTime(TFT_eSPI &t, int cx, int cy, const char *s) {
@@ -2453,11 +2455,15 @@ bool UI::screensaverTick() {
 
   if (_ssActive) {
     uint32_t held = (uint32_t)(now - _ssLastActivity);
-    if (down || _touch.hasLatch() || _touch.idleMs() < held) {
+    bool boot = false;
+    if (digitalRead(0) == LOW) {
+      delay(25);
+      boot = digitalRead(0) == LOW;
+    }
+    if (down || _touch.hasLatch() || _touch.idleMs() < held || boot) {
       _touch.clearLatch();
       _ssSwallow = down;
       _ssActive = false;
-      _ssLastActivity = now;
       _ssJustWoke = true;
       // Exact pre-screensaver level: backlightOff leaves 0, setBrightness
       // would clamp it up to 24.
@@ -2465,6 +2471,12 @@ bool UI::screensaverTick() {
 #ifdef TFT_BL
       ledcWrite(7, _ssSavedBright);
 #endif
+      if (boot) {
+        // Swallow the BOOT press that woke the panel so holding it does not
+        // immediately exit the screen underneath.
+        while (digitalRead(0) == LOW) delay(10);
+      }
+      _ssLastActivity = millis();
       return false;
     }
     if ((uint32_t)(now - _ssLastDraw) >= 1000UL) {

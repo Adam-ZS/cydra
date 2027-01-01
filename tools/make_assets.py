@@ -82,7 +82,7 @@ def banner(path, w, h, title_size, tag_size):
     )
     d.text(
         (margin, int(h * 0.2) + title_size + 28 + tag_size + 16),
-        "Wireless assessment console  ·  touch diagnostics  ·  tiny games",
+        "Wireless assessment console  -  touch diagnostics  -  tiny games",
         font=font(SANS, int(tag_size * 0.62)),
         fill=TEXT,
     )

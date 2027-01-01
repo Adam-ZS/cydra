@@ -14,6 +14,8 @@ constexpr uint16_t kRawMax = 4015;
 constexpr uint16_t kMaxSpread = 500;   // retry an axis once when this noisy
 constexpr int kJitterPx = 3;           // mapped micro-move hysteresis
 constexpr int kDragPx = 18;            // movement that counts as a drag
+// Serializes the bit-banged clock edges against WiFi/BT IRQ preemption.
+portMUX_TYPE kXptMux = portMUX_INITIALIZER_UNLOCKED;
 
 inline int iabs(int v) { return v < 0 ? -v : v; }
 inline int iMax(int a, int b) { return a > b ? a : b; }
@@ -86,7 +88,11 @@ bool TouchXPT::begin(int screenW, int screenH) {
 }
 
 // Clock one command byte out, then shift in the 12-bit conversion result.
+// The whole CS-low..CS-high transaction is one critical section so another
+// task cannot split the edge sequence mid-conversion.
 uint16_t TouchXPT::xptRead(uint8_t cmd) {
+  uint16_t value = 0;
+  portENTER_CRITICAL(&kXptMux);
   digitalWrite(TOUCH_CS, LOW);
   delayMicroseconds(2);
 
@@ -98,7 +104,6 @@ uint16_t TouchXPT::xptRead(uint8_t cmd) {
     delayMicroseconds(2);
   }
 
-  uint16_t value = 0;
   for (uint8_t i = 0; i < 12; i++) {
     digitalWrite(TOUCH_CLK, LOW);
     delayMicroseconds(2);
@@ -109,6 +114,7 @@ uint16_t TouchXPT::xptRead(uint8_t cmd) {
 
   digitalWrite(TOUCH_CLK, LOW);
   digitalWrite(TOUCH_CS, HIGH);
+  portEXIT_CRITICAL(&kXptMux);
   return value;
 }
 

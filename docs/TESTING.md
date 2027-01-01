@@ -233,7 +233,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 | Channel and country | Pick a test AP on channel 12 or 13: the clone starts, and on exit the saved Wi-Fi country is restored. |
 | Portal cleanup | After visitors and captures, exit the portal: visitors and the capture rail are empty on the next portal run. |
 | Deauth clone | Pick your test AP: clone starts with no deauth during the calm window; kicks run faster than CAPTIVE CLONE; once a test phone joins the clone, broadcast kicks stop and only unicast kicks for other real-AP clients continue. |
-| Quiet windows and join protection | Joining the clone is not interrupted by a kick burst during handshake or the 1.2 s recent-join grace; after capture there is a quiet gap before kicks resume; STOP taps and DNS stay responsive during bursts. |
+| Join protection | Joining the clone is not interrupted by a kick burst during the 600 ms handshake guard or the 1.2 s recent-join grace; broadcasts stop once a guest is associated; STOP taps and DNS stay responsive during bursts. |
 | Hidden target | Pick a hidden AP, enter a typed SSID, and confirm the clone starts hidden, open, with the exact typed SSID on our own BSSID; pressing back cancels cleanly. |
 | `NEW SSID + PAGE` | Starts an unrelated SSID with no deauth; each provider page (GOOGLE, INSTAGRAM, FACEBOOK, MICROSOFT, APPLE, EMAIL) loads with its own layout and error copy; submitting the form posts to `/social`, records the entry and shows the confirmation page. |
 | Clean exit | Exiting by header X, BOOT, or tap stops HTTP and DNS, restores the factory softAP MAC, turns Wi-Fi off, and a later portal or dashboard starts with the normal MAC and no stale state. |

@@ -161,12 +161,13 @@ the splash and home screens; `drawPenguin()` and the aperture/globe helpers
 cover the legacy decorations.
 
 The theme picker (`themePick()` in `modules.cpp`) lists all `themeCount()` (20)
-themes with `VIS` rows per page, swatch chips, a `NOW` marker and right-gutter
-paging arrows with a `first-last/20` footer hint. Tapping a row calls
-`themeApply(idx, false)` and `uiPolishPalette()`, then paints a live preview
-with an `n/20` counter. `KEEP` calls `themeApply(idx, true)` to persist in NVS;
-`CANCEL`, header X and BOOT restore the original theme with
-`themeApply(orig, false)`.
+themes as preview cards with mini-skin samples, palette dots and a `NOW`
+marker, with Dolphin and Shark listed first. It uses one column by three rows
+on the 320x240 panel and two columns by three rows on the 480x320 panel, with
+right-gutter paging. Tapping a card calls `themeApply(idx, false)` and
+`uiPolishPalette()`, then paints a live preview with an `n/20` counter. `KEEP`
+calls `themeApply(idx, true)` to persist in NVS; `CANCEL`, header X and BOOT
+restore the original theme with `themeApply(orig, false)`.
 
 ### Touch input
 
@@ -248,7 +249,7 @@ and the tool switches to `WIFI_OFF`). No two device tools run at once.
     the clone BSSID.
   - Association and authentication frames addressed to the clone BSSID set the
     assoc-pending flag and add the client to a short per-MAC join guard
-    (6 slots, 8 seconds) so a phone joining the clone is not kicked mid
+    (6 slots, 600 ms) so a phone joining the clone is not kicked mid
     handshake.
   - Beacons and probe responses teach the AP table (up to 40 entries).
   - Association and reassociation requests add client entries (up to 80).
@@ -295,10 +296,13 @@ and the tool switches to `WIFI_OFF`). No two device tools run at once.
     channel, starts a filtered sniffer for that BSSID, and sends unicast kicks
     only to clients it has observed. Broadcast frames are a fallback while no
     client has been seen. It uses the same exit and cleanup path.
-- **`BEACON SPAM`** (`wifi_tests::beaconTest`): runs as a station interface and
-  emits beacon frames with a stable spoofed BSSID per bait name. The name set
-  is chosen at start (`ALL`, `ARABIC ONLY`, `ENGLISH ONLY`), channels 1 to 13
-  are hopped every 120 ms, and tap or BOOT stops it.
+- **`BEACON SPAM`** (`wifi_tests::beaconTest`): raises a hidden carrier softAP
+  and asks for a `NAME SET` (`ALL`, `ARABIC ONLY`, `ENGLISH ONLY`, `REALISTIC`,
+  `RANDOM MIX`). It rotates up to 30 visible names, three copies per name,
+  parks on channels 6, 1 and 11 for 2.8 s each, and emits WPA2-PSK/CCMP RSN
+  information elements with ESS, privacy and short-slot capabilities, 100 TU
+  beacons, a rising TSF and a stable FNV-1a BSSID (locally administered
+  unicast) per SSID. Tap or BOOT stops it.
 - **`EVIL PORTAL`** (`wifi_tests::portalTest`):
   - Modes: `CAPTIVE CLONE`, `DEAUTH CLONE`, and `NEW SSID + PAGE`.
   - Target clones scan up to 24 networks and let the operator pick one. A
@@ -321,24 +325,24 @@ and the tool switches to `WIFI_OFF`). No two device tools run at once.
     start, verify, then `softAPConfig(192.168.4.1/24)` and `softAP`. A zero
     `softAPIP()` aborts startup. Channels 12 and 13 use a temporary 1-13
     country override (EU, restored on exit) because the default `01` country
-    rejects them. The clone starts with a 2 second calm window, raises the
-    beacon interval to 100 TU if needed, raises TX power to the hardware
-    maximum (saved and restored on exit), pins the channel (re-pinned if it
-    drifts), and points DHCP DNS option 6 at the AP IP before starting DNS and
-    HTTP. DNS TTL is 60 seconds, and the softAP client timeout is 300 seconds
-    so phones are not dropped mid-entry.
+    rejects them. The clone waits 250 ms at startup, raises the beacon
+    interval to 100 TU if needed, raises TX power to the hardware maximum
+    (saved and restored on exit), pins the channel (re-pinned if it drifts),
+    and points DHCP DNS option 6 at the AP IP before starting DNS and HTTP.
+    DNS TTL is 60 seconds, and the softAP inactive timeout is raised to
+    3600 seconds (restored on exit) so phones are not dropped mid-entry.
   - DNS/DHCP setup stops the DHCP server, writes `ESP_NETIF_DNS_MAIN`, applies
     the domain-name-server option and restarts the DHCP server, logging errors
     without aborting the portal; old DNS settings are restored on exit.
   - Deauth cadence (CAPTIVE CLONE and DEAUTH CLONE): sniffer tracks real-AP
     clients and clone association traffic. While the clone has no guest, kicks
-    run every 120 ms using unicast kicks for learned real-AP clients, with
-    broadcast fallback bursts only when no unicast client is kicked or skipped.
-    Once a guest joins, broadcasts stop and only unicast kicks remain for other
-    real-AP clients. Quiet windows hold kicks for 8 seconds after a join or
-    assoc/auth frame and 6 seconds after a capture. Association/auth traffic
-    toward the clone arms a 600 ms join guard and recently seen station MACs
-    keep a 1.2 s grace window; the station table is re-polled before every
+    run every 180 ms in CAPTIVE CLONE and every 120 ms in DEAUTH CLONE, pairing
+    unicast kicks for learned real-AP clients with a broadcast burst when no
+    guard or recent-join entry is active. Once a guest joins, broadcasts stop
+    and only unicast kicks remain for other real-AP clients, every 240 ms.
+    Association/auth traffic toward the clone arms a 600 ms join guard and
+    recently seen station MACs keep a 1.2 s grace window; the station table is
+    re-polled before every
     unicast and broadcast burst, and DNS/HTTP plus touch/BOOT are serviced
     inside bursts. Learned-on-clone clients and guard-listed MACs are skipped.
   - Captive pages: portal HTTP handlers are registered before
@@ -421,8 +425,9 @@ calls `pairOk()` first:
 
 - The code is accepted as query argument `k` or header `X-Pair`.
 - Missing or wrong codes get `403` with `{"ok":false}`.
-- After 8 wrong codes supplied in a row, pairing is locked for 30 seconds and
-  the failure counter resets. A valid code resets the counter.
+- After 8 wrong codes supplied in a row, pairing locks exponentially (30 s,
+  then 60/120/240/480 and a 900 s cap) and the pair code rotates. A valid code
+  resets the failure counter and lock level.
 - Opening `WEB CTRL` again regenerates the code. The `GET /` dashboard HTML
   page itself is served without pairing; it prompts for the code.
 
@@ -451,7 +456,7 @@ calls `pairOk()` first:
 | `GET /api/sd` | optional `path` | Mounts SD on demand, returns free/total bytes and up to 100 directory entries (directories sorted first) with a `more` flag. Paths are canonical relative paths; traversal, absolute paths, backslashes and control bytes are rejected. |
 | `GET /api/sd/file` | `path` | Pair-gated text preview: first and last 4 KB of a text file, or a binary size notice. Path is canonicalized like `/api/sd`. |
 | `GET /api/sd/raw` | `path` | Pair-gated download of a card file with a sanitized ASCII attachment filename and bounded write timeouts. |
-| `GET /api/save` | none | Appends a session marker to `/cyd-log.txt` on SD: timestamp, firmware version, credential entry count. Never writes credential values. |
+| `GET` or `POST /api/save` | none | Appends a session marker to `/cyd-log.txt` on SD: timestamp, firmware version, credential entry count. Never writes credential values. |
 
 All `/api/*` routes are pair-gated: missing or wrong codes return `403 {"ok":false}`.
 After 8 wrong codes pairing locks exponentially (30 s, then 60/120/240/480
@@ -471,15 +476,14 @@ writes. Unmatched routes return 404 `no`.
 1. **Stop grace:** after a stop request, engines wait 250 ms.
 2. **Portal owns the radio:** while `gPortalOn`, the tick pins the clone
    channel, retries the DNS bind every 500 ms if needed, polls the softAP
-   station list, remembers MACs that joined the clone, and extends the quiet
-   window on station list changes, AP station events, assoc/auth frames, and
-   captures. Unicast kicks run once the quiet window has passed, even while a
-   guest is on the clone, skipping the own STA list, the clone MAC,
-   guard-listed MACs and visitors that ever joined; exact-BSSID clones also
-   hold a 1.5 s fresh-client window. A broadcast fallback fires only when no
-   unicast client was kicked (`kicked == 0`) and no guest is on the clone
-   (`sta == 0`), including exact-BSSID clones. Up to 4 kicks per 450 ms are
-   sent without retuning. `tick()`
+   station list every 25 ms, remembers MACs that joined the clone, and arms a
+   450 ms join-progress hold on station list changes, AP station events,
+   assoc/auth frames, and newly guard-protected clone MACs. Kicks run every
+   140 ms while the clone is empty and every 240 ms while a guest is
+   associated; each tick re-polls the station list, sends up to 2 unicast
+   kicks to real-AP clients that are not in the own STA list, not guard-listed
+   and never joined, and while zero stations are associated and no join hold
+   is active also sends a broadcast deauth/disassoc burst. `tick()`
    returns before any other engine runs.
 3. **Pass Test:** `ptStep()` advances the `PT_OFF`, `PT_RUN`, `PT_DONE` state
    machine. It uses a 12-key list (`12345678`, `123456789`, `1234567890`,
@@ -545,13 +549,14 @@ Portal:
   dashboard is never lost. `portalStop()` restores the original control AP MAC and restarts
   `CYDRA-CONTROL` on channel 6 with the stored password, then restores saved
   TX power and radio preferences.
-- Radio tuning: 2.5 s calm start, 100 TU beacon interval, maximum TX power
+- Radio tuning: 100 TU beacon interval, maximum TX power
   (saved and restored), channels 12 and 13 use a 1-13 country override restored
   on stop, DNS/HTTP start before DHCP option 6 is set, DNS TTL is 60 s, and
   the portal HTTP server on port 80 plus wildcard DNS run alongside the
   control server on 8080. The DNS setup stops the DHCP server, writes DNS,
   applies option 6 and restarts DHCP, and start aborts if `softAPIP()` is
-  still `0.0.0.0`. The softAP client timeout is 300 s. The control server on
+  still `0.0.0.0`. The softAP inactive timeout is raised to 3600 s and
+  restored on stop. The control server on
   8080 keeps running in software while the control AP's SSID is replaced by
   the clone; the operator rejoins the clone and opens
   `http://192.168.4.1:8080`. The portal card shows the live auth state via

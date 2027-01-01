@@ -3,8 +3,8 @@
 #include <Preferences.h>
 #include <TFT_eSPI.h>
 
-// Palette globals declared in config.h plus the four extras declared in
-// theme.h. Every draw call keeps using C_* and follows the active theme.
+// Palette globals declared in config.h plus the extras declared in theme.h.
+// Every draw call keeps using C_* and follows the active theme.
 uint16_t C_BG;
 uint16_t C_PANEL;
 uint16_t C_PANEL2;
@@ -37,7 +37,7 @@ struct ThemeDef {
   uint16_t pri, sec, bg;
   uint8_t layout;  // 0 = classic cards, 1 = flat list
   uint8_t deco;    // 0 none, 1 penguin, 2 dolphin, 3 shark
-  // Appended palette (15 explicit slots):
+  // Appended palette (12 explicit slots; 15 with pri/sec/bg):
   uint16_t panel, panel2, border, cyan, text, muted, good, warn, bad;
   uint16_t sel, pressed, track;
   // Appended skin:

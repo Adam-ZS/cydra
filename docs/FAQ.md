@@ -56,9 +56,10 @@ and the original is not listed separately:
   Required` / `INSTALL UPDATE`); `NEW SSID + PAGE` serves provider-styled
   social login pages. Both are simulation pages for authorized tests only.
 - Captive sheet timing depends on the phone completing association, DHCP, and
-  its captive probe. The portals start with a calm window, hold quiet windows
-  after joins and auth/assoc frames, keep a 1.2 s recent-join grace for
-  power-saving phones, pin the channel, use 100 TU beacons, start DNS and HTTP
+  its captive probe. The portals protect joining phones with a 600 ms
+  association/auth guard and a 1.2 s recent-join grace for power-saving
+  phones, never kick a joined guest, pin the channel, use 100 TU beacons,
+  raise the clone AP inactive timeout to 3600 s, start DNS and HTTP
   before DHCP option 6, use a 60 s DNS TTL, and use a 1-13 country override
   restored on exit for channels 12 and 13. DNS setup stops the DHCP server,
   writes DNS, applies option 6 and restarts the server; portal start fails

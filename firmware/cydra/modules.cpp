@@ -3844,7 +3844,7 @@ class KeyServerCb : public NimBLEServerCallbacks {
   void onDisconnect(NimBLEServer *) override {
     gBleLinked = false;
     gBleConn = false;
-    NimBLEDevice::startAdvertising();
+    // advertiseOnDisconnect(true) restarts advertising; do not start it twice.
   }
 };
 
@@ -4151,7 +4151,7 @@ void bleKeyboard(UI &ui) {
         }
       }
     } else if (wasDown) {
-      if (lastY < HEADER_H) break;
+      if (ui.isBack(lastX, lastY)) break;
       if (lpHandled) {
         status();
         wasDown = down;

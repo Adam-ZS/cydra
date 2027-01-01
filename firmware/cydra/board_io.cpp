@@ -375,8 +375,8 @@ void setLedMode(uint8_t mode) {
 uint8_t ledMode() { return _mode; }
 
 void flashError(uint16_t ms) {
-  _mode = BOARD_LED_ERROR;
 #if CYD_HAS_RGB_LED
+  _mode = BOARD_LED_ERROR;
   uint32_t now = millis();
   _bootPending = false;
   _bootActive = false;
@@ -387,6 +387,7 @@ void flashError(uint16_t ms) {
   beginFade(now);
 #else
   (void)ms;
+  _mode = BOARD_LED_IDLE;
 #endif
 }
 

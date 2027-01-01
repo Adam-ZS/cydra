@@ -12,6 +12,20 @@ namespace {
 inline bool inRect(int x, int y, int rx, int ry, int rw, int rh) {
   return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
 }
+
+// Module-owned loops must poll the screensaver every pass. When it owns the
+// panel, skip drawing and input; repaint when it wakes.
+bool ssActive(UI &ui, uint32_t ms = 8) {
+  if (!ui.screensaverTick()) return false;
+  delay(ms);
+  return true;
+}
+
+bool ssJustWoke(UI &ui) {
+  if (!ui.screensaverJustWoke()) return false;
+  ui.waitRelease(500);
+  return true;
+}
 }  // namespace
 
 namespace fieldapps {
@@ -79,15 +93,26 @@ void stopwatch(UI &ui) {
     t.drawString(line, W / 2, cardY + 78, 2);
   };
 
-  ui.paintBackground();
-  ui.header("STOPWATCH", true);
-  ui.footer("START/STOP   LAP   RESET   BOOT = BACK");
-  ui.glassPanel(cardX, cardY, cardW, cardH, 12, C_PANEL);
-  drawCtl();
-  paintTime(true);
-  paintLap();
+  auto drawAll = [&]() {
+    ui.paintBackground();
+    ui.header("STOPWATCH", true);
+    ui.footer("START/STOP   LAP   RESET   BOOT = BACK");
+    ui.glassPanel(cardX, cardY, cardW, cardH, 12, C_PANEL);
+    drawCtl();
+    shownCs = 0xFFFFFFFFUL;
+    paintTime(true);
+    dirtyLap = true;
+    paintLap();
+  };
+  ui.screensaverReset();
+  drawAll();
 
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      drawAll();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       ui.settleExit();
       return;
@@ -161,17 +186,17 @@ void timer(UI &ui) {
     return remainMs == totalMs ? 0 : 1;         // READY / PAUSED
   };
 
-  ui.paintBackground();
-  ui.header("TIMER", true);
-  ui.footer("TAP = PAUSE/RESUME   RESET   BOOT = BACK");
-  ui.glassPanel(cardX, cardY, cardW, cardH, 12, C_PANEL);
-  ui.button(btnX, btnY, btnW, btnH, "RESET", 0, 2);
+  auto drawAll = [&]() {
+    ui.paintBackground();
+    ui.header("TIMER", true);
+    ui.footer("TAP = PAUSE/RESUME   RESET   BOOT = BACK");
+    ui.glassPanel(cardX, cardY, cardW, cardH, 12, C_PANEL);
+    ui.button(btnX, btnY, btnW, btnH, "RESET", 0, 2);
+  };
+  ui.screensaverReset();
+  drawAll();
 
   for (;;) {
-    if (ui.exitRequested(false)) {
-      ui.settleExit();
-      return;
-    }
     uint32_t now = millis();
     if (running) {
       uint32_t dt = now - lastTick;
@@ -183,6 +208,17 @@ void timer(UI &ui) {
       } else {
         remainMs -= dt;
       }
+    }
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      shownSec = -1;
+      shownSt = -1;
+      drawAll();
+      continue;
+    }
+    if (ui.exitRequested(false)) {
+      ui.settleExit();
+      return;
     }
     int x = 0, y = 0;
     if (ui.touch().takeTap(x, y)) {
@@ -348,16 +384,25 @@ void dice(UI &ui) {
     drawHist();
   };
 
-  ui.paintBackground();
-  ui.header("DICE", true);
-  ui.footer("TAP = ROLL   BOOT = BACK");
-  ui.termText("RECENT ROLLS", histX0, 158, 1, C_MUTED, C_BG, TL_DATUM);
-  ui.glassPanel(stageX, stageY, stageW, stageH, 12, C_PANEL);
-  clearBed();
-  drawDie(78, cy - dieH / 2, face);
-  drawHist();
+  auto drawAll = [&]() {
+    ui.paintBackground();
+    ui.header("DICE", true);
+    ui.footer("TAP = ROLL   BOOT = BACK");
+    ui.termText("RECENT ROLLS", histX0, 158, 1, C_MUTED, C_BG, TL_DATUM);
+    ui.glassPanel(stageX, stageY, stageW, stageH, 12, C_PANEL);
+    clearBed();
+    drawDie(78, cy - dieH / 2, face);
+    drawHist();
+  };
+  ui.screensaverReset();
+  drawAll();
 
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      drawAll();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       ui.settleExit();
       return;
@@ -490,15 +535,24 @@ void passwordGen(UI &ui) {
     t.drawString(sb, cx, cardY + 68, 2);
   };
 
-  ui.paintBackground();
-  ui.header("PASSWORD", true);
-  ui.footer("TAP = NEW   CHIPS = OPTIONS   BOOT = BACK");
-  drawLenRow();
-  drawModeRow();
+  auto drawAll = [&]() {
+    ui.paintBackground();
+    ui.header("PASSWORD", true);
+    ui.footer("TAP = NEW   CHIPS = OPTIONS   BOOT = BACK");
+    drawLenRow();
+    drawModeRow();
+    drawScreen();
+  };
+  ui.screensaverReset();
   makePass();
-  drawScreen();
+  drawAll();
 
   for (;;) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
+      drawAll();
+      continue;
+    }
     if (ui.exitRequested(false)) {
       ui.settleExit();
       return;
