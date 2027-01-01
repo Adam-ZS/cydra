@@ -19,9 +19,20 @@
 > [!WARNING]
 > **Authorized testing only.** Use Cydra only on networks and devices you own or have explicit written permission to assess. Wireless transmission is regulated differently in every country; you are responsible for following local rules. Educational use only, no warranty.
 
+## Overview
+
+Cydra turns an ESP32 Cheap Yellow Display (CYD) into a self-contained 2.4 GHz wireless assessment console. It combines a touch-first terminal-style UI, 16 entries in the `WI-FI / TOUCH` menu (14 radio tools plus `CALIBRATE` and `TOUCH READ`), a full-clone Evil Portal workflow with a router-update captive page, Pass Test, WPS survey and capture, BLE scan and advertising tests, a BLE HID keyboard, four field apps, six games with a high-score board, 20 full-skin themes, an on-device SD manager and a mobile-first phone dashboard served from the board's own hotspot. Everything runs on the board: no laptop, no cloud account, no telemetry, no external service.
+
+- **No companion app.** Tool logic, captive DNS and HTTP portal, credential store and dashboard all live in firmware. A phone, when used, is only a browser on the board's private hotspot.
+- **Two panels, one codebase.** `cyd28` targets the 2.8-inch ILI9341 board (320x240 landscape); `cyd35` targets the 3.5-inch ST7796 board (480x320 landscape).
+- **Local storage only.** Settings, scores and saved logins stay in NVS. The microSD card gets a file manager and a `/cyd-log.txt` session marker, never credential values.
+- **Touch-first with a hard exit.** Large menu rows, explainer cards before tools, a full-width header X that acts as back on tool screens, and BOOT that always exits.
+- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimmed animated ASCII ocean screensaver after 10 s idle.
+- **Open and readable.** One Arduino sketch split into focused modules, MIT licensed, with architecture, hardware, testing and FAQ docs in the repository.
+
 ## Videos
 
-<video src="https://github.com/user-attachments/assets/d5f8c791-48c2-4abc-a52c-3dd2cef5fefe" controls autoplay loop muted playsinline></video>
+https://github.com/user-attachments/assets/d5f8c791-48c2-4abc-a52c-3dd2cef5fefe
 
 ## Screenshots and visuals
 
@@ -54,17 +65,6 @@
 </p>
 
 <p align="center"><sub><strong>Hardware pinout.</strong> Board map and pin tables for the display HSPI bus, XPT2046 touch, microSD VSPI slot, BOOT, RGB status LED, LDR and backlight.</sub></p>
-
-## Overview
-
-Cydra turns an ESP32 Cheap Yellow Display (CYD) into a self-contained 2.4 GHz wireless assessment console. It combines a touch-first terminal-style UI, 16 entries in the `WI-FI / TOUCH` menu (14 radio tools plus `CALIBRATE` and `TOUCH READ`), a full-clone Evil Portal workflow with a router-update captive page, Pass Test, WPS survey and capture, BLE scan and advertising tests, a BLE HID keyboard, four field apps, six games with a high-score board, 20 full-skin themes, an on-device SD manager and a mobile-first phone dashboard served from the board's own hotspot. Everything runs on the board: no laptop, no cloud account, no telemetry, no external service.
-
-- **No companion app.** Tool logic, captive DNS and HTTP portal, credential store and dashboard all live in firmware. A phone, when used, is only a browser on the board's private hotspot.
-- **Two panels, one codebase.** `cyd28` targets the 2.8-inch ILI9341 board (320x240 landscape); `cyd35` targets the 3.5-inch ST7796 board (480x320 landscape).
-- **Local storage only.** Settings, scores and saved logins stay in NVS. The microSD card gets a file manager and a `/cyd-log.txt` session marker, never credential values.
-- **Touch-first with a hard exit.** Large menu rows, explainer cards before tools, a full-width header X that acts as back on tool screens, and BOOT that always exits.
-- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimmed animated ASCII ocean screensaver after 10 s idle.
-- **Open and readable.** One Arduino sketch split into focused modules, MIT licensed, with architecture, hardware, testing and FAQ docs in the repository.
 
 ## What's new in v0.5.0
 
