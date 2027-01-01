@@ -70,10 +70,10 @@ public:
   uint8_t brightness() const { return _brightness; }
   void backlightOff();
 
-  // Idle screensaver: 10 s without touch enters a black screen with a small
-  // white/cyan dolphin mark and clock. Returns true while active; any touch
-  // or BOOT wakes it, restores brightness, consumes the wake press and sets
-  // justWoke once.
+  // Idle screensaver: 10 s without touch enters a dimmed animated ASCII ocean
+  // on black (leaping dolphin, waves, bubbles, periodic ASCII popups).
+  // Returns true while active; any touch or BOOT wakes it, restores the exact
+  // saved brightness, consumes the wake press and sets justWoke once.
   bool screensaverTick();
   bool screensaverJustWoke();
   bool screensaverActive() const { return _ssActive; }

@@ -288,10 +288,13 @@ off). Both preferences live in `cydset`.
 ### 22. How does the screensaver work?
 
 `SYSTEM -> SCREENSAVER` offers OFF, 30 SECONDS, 1 MINUTE and 3 MINUTES
-(stored as `cydset/idle`). After the idle time the backlight dims to 24. The
-first tap or BOOT press wakes the screen and is swallowed, so it does not
-activate the control underneath; tap again to act. Screens that poll the shared
-wait helpers and screensaver tick repaint themselves after waking.
+(stored as `cydset/idle`). After 10 seconds without input the panel enters a
+dimmed animated ASCII ocean screensaver (waves, leaping dolphin, bubbles and
+periodic ASCII popups, no clock) with the backlight capped at 36. The
+first tap or BOOT press wakes the screen, restores the saved brightness and is
+swallowed, so it does not activate the control underneath; tap again to act.
+Screens that poll the shared wait helpers and screensaver tick repaint
+themselves after waking.
 
 ### 23. Why do BEACON SPAM names appear as secured WPA2 networks?
 

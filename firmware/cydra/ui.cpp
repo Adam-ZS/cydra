@@ -1,7 +1,6 @@
 #include "ui.h"
 #include "theme.h"
 #include <ctype.h>
-#include <time.h>
 #include <Preferences.h>
 #include <WiFi.h>
 
@@ -201,6 +200,12 @@ void skinField(TFT_eSPI &t, int x, int y, int w, int h, int r, uint16_t fill,
       t.drawFastHLine(x + in, y + h - 2, w - 2 * in, skinShade(fill, 22));
   }
   skinStroke(t, x, y, w, h, r, edge);
+}
+
+// Bounded wait for BOOT release so a stuck or long-held pin cannot hang a screen.
+void waitBootRelease(uint32_t maxMs) {
+  uint32_t t0 = millis();
+  while (digitalRead(0) == LOW && millis() - t0 < maxMs) delay(10);
 }
 
 }  // namespace
@@ -848,7 +853,7 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
     if (allowBoot && digitalRead(0) == LOW) {
       delay(25);
       if (digitalRead(0) == LOW) {
-        while (digitalRead(0) == LOW) delay(10);
+        waitBootRelease(1500);
         return false;
       }
     }
@@ -1622,7 +1627,7 @@ int UI::home(const char *title, const char *const *labels,
       if (digitalRead(0) == LOW) {
         delay(25);
         if (digitalRead(0) == LOW) {
-          while (digitalRead(0) == LOW) delay(10);
+          waitBootRelease(1500);
           return -1;
         }
       }
@@ -1837,7 +1842,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       if (digitalRead(0) == LOW) {
         delay(25);
         if (digitalRead(0) == LOW) {
-          while (digitalRead(0) == LOW) delay(10);
+          waitBootRelease(1500);
           break;
         }
       }
@@ -1964,7 +1969,8 @@ bool UI::waitRawPress(int &rx, int &ry) {
         rx = a;
         ry = b;
       }
-      while (_touch.readRaw(a, b)) delay(10);
+      uint32_t rel = millis();
+      while (_touch.readRaw(a, b) && millis() - rel < 1500) delay(10);
       return true;
     }
     delay(10);
@@ -2389,50 +2395,280 @@ void ssRestoreText(TFT_eSPI &t, const SsTextState &s) {
   t.setTextPadding(s.pad);
 }
 
-// 60x36 px white/cyan dolphin facing right, drawn inside the box at (x, y).
-void ssDrawDolphin(TFT_eSPI &t, int x, int y) {
-  // tail flukes
-  t.fillTriangle(x + 16, y + 18, x + 2, y + 6, x + 11, y + 21, TFT_WHITE);
-  t.fillTriangle(x + 14, y + 23, x + 4, y + 33, x + 20, y + 24, TFT_WHITE);
-  // swept dorsal fin
-  t.fillTriangle(x + 35, y + 14, x + 25, y + 3, x + 43, y + 13, TFT_WHITE);
-  // body, melon head, rostrum
-  t.fillEllipse(x + 33, y + 20, 21, 9, TFT_WHITE);
-  t.fillCircle(x + 50, y + 18, 7, TFT_WHITE);
-  t.fillTriangle(x + 55, y + 14, x + 60, y + 22, x + 53, y + 24, TFT_WHITE);
-  // cyan belly and pectoral fin
-  t.fillEllipse(x + 35, y + 25, 15, 4, TFT_CYAN);
-  t.fillTriangle(x + 34, y + 26, x + 23, y + 35, x + 42, y + 29, TFT_CYAN);
-  // eye and smile
-  t.fillCircle(x + 51, y + 16, 2, TFT_BLACK);
-  t.drawPixel(x + 50, y + 15, TFT_CYAN);
-  t.drawLine(x + 52, y + 22, x + 58, y + 21, TFT_CYAN);
-  // water dashes
-  t.drawFastHLine(x + 2, y + 34, 10, TFT_CYAN);
-  t.drawFastHLine(x + 14, y + 35, 5, TFT_CYAN);
-  t.drawFastHLine(x + 46, y + 34, 12, TFT_CYAN);
+struct SsBox {
+  int x, y, w, h;
+};
+
+// ASCII ocean scene: all art lives in flash, no frame buffer or heap.
+const uint8_t kSsDimLevel = 36;
+const uint32_t kSsFrameMs = 110UL;
+const uint32_t kSsDolphinCycle = 9000UL;
+const uint32_t kSsPopupPeriod = 6500UL;
+const uint32_t kSsPopupHold = 2600UL;
+const int kSsDolphinCols = 14;
+const int kSsDolphinRows = 4;
+const int kSsBubbles = 4;
+
+const char *const kSsDolphinArt[kSsDolphinRows] = {
+    "      __",
+    R"(   __/  \__)",
+    R"(<_/ o     \__>)",
+    R"(  \__   __/)",
+};
+
+const char *const kSsPopups[] = {
+    R"(    .-.
+  <o)))><
+    ~ ~)",
+    R"(     .-----.
+    / o     \
+  <(  .___.  )~
+    \_______/)",
+    R"(    ) )
+  .------.
+  |      |]
+  '------')",
+    R"(   *   .   *
+ .   *   .   *
+   *  .   *)",
+    R"(  o   .   o
+     bloop
+  .   o   .)",
+    "just keep swimming",
+    "all quiet below",
+    "deep blue idle",
+};
+
+void ssClearBox(TFT_eSPI &t, const SsBox &b, int W, int H) {
+  int x0 = b.x < 0 ? 0 : b.x;
+  int y0 = b.y < 0 ? 0 : b.y;
+  int x1 = b.x + b.w;
+  int y1 = b.y + b.h;
+  if (x1 > W) x1 = W;
+  if (y1 > H) y1 = H;
+  if (x1 > x0 && y1 > y0)
+    t.fillRect(x0, y0, x1 - x0, y1 - y0, TFT_BLACK);
 }
 
-void ssFormatTime(char *out, size_t n) {
-  time_t now = time(nullptr);
-  struct tm tmv;
-  // SNTP sets TZ via configTzTime() in cydra.ino; localtime_r applies it.
-  if (now >= (time_t)1609459200 && localtime_r(&now, &tmv)) {  // 2021-01-01 UTC
-    snprintf(out, n, "%02d:%02d:%02d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
-    return;
-  }
-  // No RTC and no sync yet: never show boot uptime as if it were wall time.
-  snprintf(out, n, "--:--:--");
+void ssClearCell(TFT_eSPI &t, int x, int y, int W, int H) {
+  int x0 = x < 0 ? 0 : x;
+  int y0 = y < 0 ? 0 : y;
+  int x1 = x + 6;
+  int y1 = y + 8;
+  if (x1 > W) x1 = W;
+  if (y1 > H) y1 = H;
+  if (x1 > x0 && y1 > y0)
+    t.fillRect(x0, y0, x1 - x0, y1 - y0, TFT_BLACK);
 }
 
-void ssDrawTime(TFT_eSPI &t, int cx, int cy, const char *s) {
-  t.fillRect(0, cy - 16, t.width(), 32, TFT_BLACK);
-  t.setTextColor(TFT_WHITE, TFT_BLACK);
-  t.setTextFont(4);
-  t.setTextSize(1);
+void ssDrawWaves(TFT_eSPI &t, int W, int waveY, uint32_t now) {
+  static const char kPatA[] = "~  ~   ^ ~~  ~    ~ ~   ^~~ ~  ";
+  static const char kPatB[] = "  ~ ~~   ~  ^ ~    ~  ~~ ^ ~   ";
+  int cols = W / 12 + 2;
+  if (cols > 46) cols = 46;
+  char row[48];
+  t.setTextFont(1);
+  t.setTextSize(2);
+  t.setTextDatum(TL_DATUM);
   t.setTextPadding(0);
-  t.setTextDatum(MC_DATUM);
-  t.drawString(s, cx, cy);
+
+  int lenA = (int)strlen(kPatA);
+  int shiftA = (int)((now / 36UL) % (uint32_t)(lenA * 12));
+  int baseA = shiftA / 12;
+  for (int i = 0; i < cols; i++) row[i] = kPatA[(baseA + i) % lenA];
+  row[cols] = 0;
+  t.setTextColor(TFT_DARKCYAN, TFT_BLACK);
+  t.drawString(row, -(shiftA % 12), waveY);
+
+  int lenB = (int)strlen(kPatB);
+  int shiftB = (int)((now / 27UL) % (uint32_t)(lenB * 12));
+  int baseB = shiftB / 12;
+  for (int i = 0; i < cols; i++) row[i] = kPatB[(baseB + i) % lenB];
+  row[cols] = 0;
+  t.setTextColor(TFT_CYAN, TFT_BLACK);
+  t.drawString(row, -(shiftB % 12), waveY + 16);
+}
+
+void ssDolphinPos(uint32_t now, int W, int waveY, int zoneTop, int scale,
+                  int &x, int &y) {
+  int sw = kSsDolphinCols * 6 * scale;
+  int sh = kSsDolphinRows * 8 * scale;
+  uint32_t cyc = now % kSsDolphinCycle;
+  float p = (float)cyc / (float)kSsDolphinCycle;
+  x = -sw + (int)(p * (float)(W + sw));
+  int baseTop = waveY - sh + 12;
+  int topLimit = zoneTop + 2;
+  if (baseTop < topLimit + 8) baseTop = topLimit + 8;
+  int peak = baseTop - topLimit;
+  if (peak < 0) peak = 0;
+  float q = (p - 0.2f) / 0.6f;
+  int lift = 0;
+  if (q > 0.0f && q < 1.0f) lift = (int)((float)peak * sinf(q * PI));
+  y = baseTop - lift;
+}
+
+SsBox ssDolphinBox(uint32_t now, int W, int waveY, int zoneTop, int scale) {
+  int x, y;
+  ssDolphinPos(now, W, waveY, zoneTop, scale, x, y);
+  int sh = kSsDolphinRows * 8 * scale;
+  SsBox b;
+  b.x = x - 15 * scale - 8;
+  b.y = y - 4;
+  b.w = kSsDolphinCols * 6 * scale + 15 * scale + 14;
+  b.h = sh + 4 * scale + 16;
+  return b;
+}
+
+void ssDrawDolphin(TFT_eSPI &t, uint32_t now, int W, int waveY,
+                   int zoneTop, int scale) {
+  int x, y;
+  ssDolphinPos(now, W, waveY, zoneTop, scale, x, y);
+  int sh = kSsDolphinRows * 8 * scale;
+  t.setTextFont(1);
+  t.setTextDatum(TL_DATUM);
+  t.setTextPadding(0);
+  t.setTextSize(1);
+  t.setTextColor(TFT_CYAN, TFT_BLACK);
+  char bub[2] = {'o', 0};
+  int bobA = (int)(3.0f * sinf((float)(now % 1257UL) * 0.005f));
+  int bobB = (int)(3.0f * sinf((float)((now + 400UL) % 1257UL) * 0.005f));
+  int bobC = (int)(3.0f * sinf((float)((now + 800UL) % 1257UL) * 0.005f));
+  t.drawString(bub, x - 8 * scale, y + sh - 8 * scale + bobA);
+  bub[0] = '.';
+  t.drawString(bub, x - 15 * scale, y + sh + 2 * scale + bobB);
+  bub[0] = 'o';
+  t.drawString(bub, x - 4 * scale, y + sh + 4 * scale + bobC);
+
+  t.setTextSize(scale);
+  t.setTextColor(TFT_WHITE, TFT_BLACK);
+  int ch = 8 * scale;
+  for (int i = 0; i < kSsDolphinRows; i++)
+    t.drawString(kSsDolphinArt[i], x, y + i * ch);
+}
+
+void ssBubblePos(uint32_t now, int i, int W, int waveY, int &x, int &y) {
+  uint32_t period = 5200UL + (uint32_t)i * 900UL;
+  uint32_t cyc = (now + (uint32_t)i * 1700UL) % period;
+  float p = (float)cyc / (float)period;
+  int rise = 58 + i * 6;
+  float sway = sinf(p * 6.2831853f + (float)i * 1.7f);
+  x = (W * (i + 1)) / (kSsBubbles + 1) + (int)(6.0f * sway);
+  y = waveY - 2 - (int)(p * (float)rise);
+}
+
+void ssDrawBubbles(TFT_eSPI &t, uint32_t now, int W, int waveY) {
+  t.setTextFont(1);
+  t.setTextSize(1);
+  t.setTextDatum(TL_DATUM);
+  t.setTextPadding(0);
+  t.setTextColor(TFT_CYAN, TFT_BLACK);
+  for (int i = 0; i < kSsBubbles; i++) {
+    int x, y;
+    ssBubblePos(now, i, W, waveY, x, y);
+    uint32_t period = 5200UL + (uint32_t)i * 900UL;
+    uint32_t cyc = (now + (uint32_t)i * 1700UL) % period;
+    char buf[2];
+    buf[0] = (cyc * 10UL < period * 5UL) ? '.' : 'o';
+    buf[1] = 0;
+    t.drawString(buf, x, y);
+  }
+}
+
+void ssPopupSize(const char *s, int &lines, int &cols) {
+  lines = 1;
+  cols = 0;
+  int cur = 0;
+  for (const char *p = s;; ++p) {
+    if (*p == '\n' || *p == 0) {
+      if (cur > cols) cols = cur;
+      if (*p == 0) break;
+      lines++;
+      cur = 0;
+    } else {
+      cur++;
+    }
+  }
+}
+
+SsBox ssPopupBox(int id, int W, int H) {
+  int lines = 1, cols = 0;
+  ssPopupSize(kSsPopups[id], lines, cols);
+  int px = (W - cols * 12) / 2;
+  int py = (H >= 300) ? 16 : 8;
+  SsBox b;
+  b.x = px - 4;
+  b.y = py - 4;
+  b.w = cols * 12 + 8;
+  b.h = lines * 16 + 8;
+  return b;
+}
+
+int ssPopupAt(uint32_t now) {
+  uint32_t phase = now % kSsPopupPeriod;
+  if (phase >= kSsPopupHold) return -1;
+  uint32_t slot = now / kSsPopupPeriod;
+  uint32_t h = slot * 2654435761u + 0x9E3779B9u;
+  h ^= h >> 16;
+  return (int)(h % (uint32_t)(sizeof(kSsPopups) / sizeof(kSsPopups[0])));
+}
+
+void ssDrawPopup(TFT_eSPI &t, int id, int W, int H) {
+  t.setTextFont(1);
+  t.setTextSize(2);
+  t.setTextColor(TFT_WHITE, TFT_BLACK);
+  t.setTextDatum(TL_DATUM);
+  t.setTextPadding(0);
+  int py = (H >= 300) ? 16 : 8;
+  const char *s = kSsPopups[id];
+  int len = (int)strlen(s);
+  char line[32];
+  int row = 0;
+  int i = 0;
+  while (i <= len) {
+    int n = 0;
+    while (i < len && s[i] != '\n') {
+      if (n < (int)sizeof(line) - 1) line[n++] = s[i];
+      i++;
+    }
+    line[n] = 0;
+    int lw = n * 12;
+    t.drawString(line, (W - lw) / 2, py + row * 16);
+    row++;
+    if (i >= len) break;
+    i++;
+  }
+}
+
+void ssDrawFrame(TFT_eSPI &t, uint32_t prevT, uint32_t now, bool first) {
+  int W = t.width();
+  int H = t.height();
+  int waveY = H - 36;
+  int zoneTop = H / 3;
+  int scale = (W >= 420) ? 3 : 2;
+
+  int prevPop = ssPopupAt(prevT);
+  int curPop = ssPopupAt(now);
+  if (!first && prevPop >= 0 && prevPop != curPop)
+    ssClearBox(t, ssPopupBox(prevPop, W, H), W, H);
+
+  ssClearBox(t, ssDolphinBox(prevT, W, waveY, zoneTop, scale), W, H);
+  ssClearBox(t, ssDolphinBox(now, W, waveY, zoneTop, scale), W, H);
+
+  for (int i = 0; i < kSsBubbles; i++) {
+    int x, y;
+    ssBubblePos(prevT, i, W, waveY, x, y);
+    ssClearCell(t, x, y, W, H);
+    ssBubblePos(now, i, W, waveY, x, y);
+    ssClearCell(t, x, y, W, H);
+  }
+
+  int bandTop = waveY - 2;
+  t.fillRect(0, bandTop, W, H - bandTop, TFT_BLACK);
+  ssDrawWaves(t, W, waveY, now);
+  ssDrawDolphin(t, now, W, waveY, zoneTop, scale);
+  ssDrawBubbles(t, now, W, waveY);
+  if (curPop >= 0 && (first || curPop != prevPop))
+    ssDrawPopup(t, curPop, W, H);
 }
 
 }  // namespace
@@ -2474,18 +2710,17 @@ bool UI::screensaverTick() {
       if (boot) {
         // Swallow the BOOT press that woke the panel so holding it does not
         // immediately exit the screen underneath.
-        while (digitalRead(0) == LOW) delay(10);
+        waitBootRelease(1500);
       }
       _ssLastActivity = millis();
       return false;
     }
-    if ((uint32_t)(now - _ssLastDraw) >= 1000UL) {
+    if ((uint32_t)(now - _ssLastDraw) >= kSsFrameMs) {
+      uint32_t prev = _ssLastDraw;
       _ssLastDraw = now;
       SsTextState save;
       ssSaveText(_tft, save);
-      char ts[16];
-      ssFormatTime(ts, sizeof(ts));
-      ssDrawTime(_tft, _tft.width() / 2, _tft.height() / 2 + 20, ts);
+      ssDrawFrame(_tft, prev, now, false);
       ssRestoreText(_tft, save);
     }
     return true;
@@ -2503,16 +2738,15 @@ bool UI::screensaverTick() {
   _ssSavedBright = _brightness;
   _ssLastDraw = now;
   _touch.clearLatch();
+#ifdef TFT_BL
+  // Dim the panel while the screensaver runs; wake restores the exact level.
+  uint8_t dim = _ssSavedBright < kSsDimLevel ? _ssSavedBright : kSsDimLevel;
+  ledcWrite(7, dim);
+#endif
   SsTextState save;
   ssSaveText(_tft, save);
   _tft.fillScreen(TFT_BLACK);
-  int W = _tft.width();
-  int H = _tft.height();
-  int logoY = H / 2 - 44;
-  ssDrawDolphin(_tft, W / 2 - 30, logoY);
-  char ts[16];
-  ssFormatTime(ts, sizeof(ts));
-  ssDrawTime(_tft, W / 2, logoY + 64, ts);
+  ssDrawFrame(_tft, now, now, true);
   ssRestoreText(_tft, save);
   return true;
 }

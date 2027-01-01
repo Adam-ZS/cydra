@@ -220,7 +220,7 @@ void init() {
   Preferences p;
   if (p.begin("cydset", true)) {
     _ledOn = p.getBool("led", true);
-    _autoBright = p.getBool("autob", false);
+    _autoBright = CYD_HAS_LDR && p.getBool("autob", false);
     _ledScale = p.getUChar("ledbri", 255);
     p.end();
   }
@@ -406,6 +406,7 @@ void setLedBrightness(uint8_t brightness) {
 uint8_t ledBrightness() { return _ledScale; }
 
 void setAutoBright(bool on) {
+  if (!CYD_HAS_LDR) on = false;
   _autoBright = on;
   Preferences p;
   if (p.begin("cydset", false)) {

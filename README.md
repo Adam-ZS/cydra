@@ -21,33 +21,9 @@
 
 ## Videos
 
-The GIFs below are compressed previews. The linked MP4 files are the full-quality renders published with release v0.5.0.
-
-<p align="center">
-  <a href="https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-edit-1080x1920-long.mp4"><img src="docs/assets/demo-edit.gif" alt="Vertical walkthrough of the Cydra touch UI, wireless tools, Evil Portal flow and phone dashboard" width="370"></a>
-</p>
-
-<p align="center">
-  <strong>Full walkthrough - 64 s vertical edit</strong><br>
-  GIF preview above (9:16, compressed). <a href="https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-edit-1080x1920-long.mp4"><strong>Watch the full MP4</strong></a> (1080x1920, full quality).
-</p>
-
-<p align="center">
-  <a href="https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-short-overview.mp4"><img src="docs/assets/demo-edit-2.gif" alt="16:9 overview of the main Cydra screens and workflows" width="560"></a>
-</p>
-
-<p align="center">
-  <strong>16 s overview short</strong><br>
-  GIF preview above (16:9, compressed). <a href="https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-short-overview.mp4"><strong>Watch the 16 s overview MP4</strong></a> (full quality).
-</p>
+<video src="https://github.com/user-attachments/assets/d5f8c791-48c2-4abc-a52c-3dd2cef5fefe" controls autoplay loop muted playsinline></video>
 
 ## Screenshots and visuals
-
-<p align="center">
-  <img src="docs/device-trio.png" alt="Three Cydra screens on the Cheap Yellow Display: home grid, scan results and theme preview" width="86%">
-</p>
-
-<p align="center"><sub><strong>Device screens.</strong> Home grid, scan results and theme preview on the 2.8-inch CYD.</sub></p>
 
 <p align="center">
   <img src="docs/assets/feature-grid.svg" alt="Cydra feature grid: 16 tools, Evil Portal, BLE toolkit, 20 themes, phone dashboard, arcade, SD and NVS storage" width="100%">
@@ -87,7 +63,7 @@ Cydra turns an ESP32 Cheap Yellow Display (CYD) into a self-contained 2.4 GHz wi
 - **Two panels, one codebase.** `cyd28` targets the 2.8-inch ILI9341 board (320x240 landscape); `cyd35` targets the 3.5-inch ST7796 board (480x320 landscape).
 - **Local storage only.** Settings, scores and saved logins stay in NVS. The microSD card gets a file manager and a `/cyd-log.txt` session marker, never credential values.
 - **Touch-first with a hard exit.** Large menu rows, explainer cards before tools, a full-width header X that acts as back on tool screens, and BOOT that always exits.
-- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimming screensaver and a 10 s black dolphin-clock idle screen.
+- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimmed animated ASCII ocean screensaver after 10 s idle.
 - **Open and readable.** One Arduino sketch split into focused modules, MIT licensed, with architecture, hardware, testing and FAQ docs in the repository.
 
 ## What's new in v0.5.0
@@ -160,7 +136,7 @@ Use the image that matches your panel. A full image replaces the bootloader and 
 3. **Navigate.** Tap a tile or row to open it; Wi-Fi and System entries first show a short explainer card. The header X or BOOT goes back, and BOOT always exits. Long-press a Wi-Fi or BLE scan row for a detail overlay.
 4. **Start the phone dashboard (optional).** `SYSTEM -> WEB CTRL` raises the `CYDRA-CONTROL` hotspot and shows a 4-digit pair code. Join the hotspot with password `cydra123` and open `http://192.168.4.1:8080`.
 
-After 10 s without touch, the panel switches to the black dolphin-and-clock idle screen; the first tap or BOOT wakes it and is swallowed. `SYSTEM -> SCREENSAVER` sets the later backlight dim timeout (OFF, 30 s, 1 min, 3 min).
+After 10 s without touch, the panel enters a dimmed animated ASCII ocean screensaver (leaping dolphin, waves, bubbles and periodic ASCII popups); the first tap or BOOT wakes it, restores brightness and is swallowed. `SYSTEM -> SCREENSAVER` sets the later backlight dim timeout (OFF, 30 s, 1 min, 3 min).
 
 | Action | Result |
 | --- | --- |
@@ -170,7 +146,7 @@ After 10 s without touch, the panel switches to the black dolphin-and-clock idle
 | Long-press a scan row | Wi-Fi or BLE detail overlay |
 | Long-press an SD row or empty space | SD action sheet (`INFO`, `RENAME`, `DELETE`, `NEW FOLDER`) |
 | Drag a list vertically | Scroll; tap the right gutter to page on paged lists |
-| Leave the device idle | Dolphin-clock screen after 10 s; first tap or BOOT wakes it and is swallowed |
+| Leave the device idle | Dimmed ASCII ocean screensaver after 10 s; first tap or BOOT wakes it and is swallowed |
 
 > **Default hotspot password is `cydra123`.** Change it from `SYSTEM -> WEB PASS` before using the dashboard around other people. The new password must be 8 to 10 printable characters with no spaces and takes effect after a reboot. The 4-digit pair code is regenerated each time `WEB CTRL` opens; every `/api/*` call requires it, and repeated wrong codes trigger a lockout.
 
@@ -185,7 +161,7 @@ Menus follow on-device order: `WI-FI / TOUCH` (16 entries), `BLUETOOTH` (`BLE SC
 | **Load tests** | `AUTH FLOOD`, `PROBE FLOOD` | Rotating random MACs; auth flood pins an AP channel, probe flood hops from channel 6 with fresh random SSIDs. |
 | **Wi-Fi survey** | `WI-FI SCAN`, `PROBE SNIFF`, `CHANNEL MAP`, `DEAUTH IDS`, `OPEN WIFI` | Blocking 2.4 GHz sweep with detail overlay, client probe collection, 13-channel density bars, live deauth monitor and open-AP join check. |
 | **Pass Test and WPS** | `PASS TEST`, `SAVED CREDS`, `WPS SCAN`, `WPS CAPTURE` | Shared failed-BSSID cache, NVS credential log, WPS survey and on-screen EAPOL fields for offline `pixiewps` on a PC. |
-| **BLE toolkit** | `BLE SCAN`, `BLE SPAM`, `BLE KEYS` | Passive advertising scan, Apple / Fast Pair / Swift Pair advertising tests and a HID keyboard advertising as `CYDRA KEYS`. No BLE deauth, jamming or GATT sniffing. |
+| **BLE toolkit** | `BLE SCAN`, `BLE SPAM`, `BLE KEYS` | Passive advertising scan, `BLE SPAM` picker for `IPHONE`, `ANDROID`, `SAMSUNG`, `SWIFTPAIR` and `EVERYTHING` rotating payloads with tap-to-next-mode, and a HID keyboard advertising as `CYDRA KEYS`. No BLE deauth, jamming or GATT sniffing. |
 | **Field apps and games** | `STOPWATCH`, `TIMER`, `DICE`, `PASSWORD GEN`; `SNAKE`, `ORBIT`, `MATRIX`, `PONG`, `REACTION`, `MEMORY`, `HIGH SCORES` | Local utilities under `TOOLS -> FIELD APPS`, six games with swipe, drag and tap controls, and saved best scores in NVS. |
 | **Storage and diagnostics** | `SD CARD`, `COLOR TEST`, `SMILEY TEST`, `CALIBRATE`, `TOUCH READ`, `SYSTEM INFO`, `ABOUT` | FAT32 browser with `INFO`, `RENAME`, `DELETE` and `NEW FOLDER`; touch and display diagnostics; two-page system info. |
 

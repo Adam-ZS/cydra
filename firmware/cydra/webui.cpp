@@ -145,6 +145,7 @@ bool gProbeReq = false;
 uint8_t gReconReq = 0;
 uint8_t gWpsReq = 0;     // deferred /api/wps: 0 none, 1 scan, 2 start, 3 stop
 int gWpsReqIdx = 0;
+uint8_t gCtlReq = 0;     // deferred radio ops: 1 stop, 2 stop+scan, 3 pt run, 4 pt clear
 int gPortalReqIdx = 0;
 int gPortalReqTwin = 0;
 String gPortalReqKey;  // optional manual WPA2 passphrase for style 4
@@ -1188,6 +1189,7 @@ void resetPortalRuntime() {
   gReconReq = 0;
   gWpsReq = 0;
   gWpsReqIdx = 0;
+  gCtlReq = 0;
   gPortalReqIdx = 0;
   gPortalReqTwin = 0;
   gPortalReqKey = "";
@@ -3751,7 +3753,7 @@ void beginApi() {
     if (server.hasArg("start")) {
       if (gMode != M_IDLE || gPt != PT_OFF || gWpsState == WPS_SCAN ||
           gWpsState == WPS_RUN)
-        stopAll();
+        gCtlReq = 2;  // deferred stop before the reply is flushed
       gScanCount = 0;
       gScanErr = "";
       WiFi.scanDelete();
@@ -3883,12 +3885,13 @@ void beginApi() {
     gReconReq = 0;
     gWpsReq = 0;
     gWpsReqIdx = 0;
+    gCtlReq = 0;
     if (gPortalOn) {
       // Flush the reply before the control loop tears the clone AP down.
       gPortalStopReq = true;
     } else {
       gPortalStopReq = false;
-      stopAll();
+      gCtlReq = 1;
     }
     gMsg = "stopped";
     server.send(200, "application/json", "{\"ok\":true}");
@@ -3959,15 +3962,9 @@ void beginApi() {
       return;
     }
     if (server.arg("clear") == "1") {
-      ptReset();
-      gPtFail = "";
-      Preferences failPrefs;
-      if (failPrefs.begin("cydpasstest", false)) {
-        failPrefs.remove("fail");
-        failPrefs.end();
-      }
+      gCtlReq = 4;  // deferred so the STA teardown waits for the reply
     } else {
-      ptStart();
+      gCtlReq = 3;  // deferred so WIFI_AP_STA waits for the reply
     }
     server.send(200, "application/json", "{\"ok\":true}");
   });
@@ -4541,6 +4538,30 @@ void control(UI &ui) {
         delay(4);
         portalStop();
         stopAll();
+      }
+    }
+    if (gCtlReq) {
+      uint8_t req = gCtlReq;
+      gCtlReq = 0;
+      flushReply();
+      delay(4);
+      if (!gPortalOn) {
+        if (req == 1) {
+          stopAll();
+        } else if (req == 2) {
+          stopAll();
+          gScanPending = true;
+        } else if (req == 3) {
+          ptStart();
+        } else {
+          ptReset();
+          gPtFail = "";
+          Preferences failPrefs;
+          if (failPrefs.begin("cydpasstest", false)) {
+            failPrefs.remove("fail");
+            failPrefs.end();
+          }
+        }
       }
     }
     if (gPortalReq) {

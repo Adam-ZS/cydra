@@ -181,7 +181,7 @@ panel-specific code. Keep a test log with the result column filled in as
 | Calibration persistence | Reboot and upload the app again without erasing; calibration still works and `[CAL]` shows stored values. |
 | Touch read and fallback | `TOOLS -> TOUCH READ` reports raw and mapped coordinates, pressure and sample counters; BACK and QUIT leave; with no stored calibration the warning is shown. |
 | Brightness | SYSTEM -> BRIGHTNESS and dashboard brightness change the panel; a reboot restores the saved level and never boots below the visible floor. |
-| Screensaver | Set SCREENSAVER to 30 SECONDS, leave the board idle: backlight dims to 24; first tap or BOOT wakes without activating a control; timeout persists across reboot. |
+| Screensaver | Leave the board idle 10 s: dimmed animated ASCII ocean screensaver appears (no clock, backlight capped at 36); first tap or BOOT wakes, restores brightness and does not activate a control. Set SCREENSAVER to 30 SECONDS: timeout persists across reboot. |
 | Auto-brightness and status LED | On a 2.8" board, AUTO-BRIGHT follows the LDR (manual brightness turns it off) and STATUS LED shows boot/idle/scan/portal/error patterns; settings persist. On the 3.5" board both entries have no hardware effect. |
 
 ### Exit, X, and BOOT behavior

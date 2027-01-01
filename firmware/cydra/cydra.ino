@@ -678,7 +678,7 @@ static void systemMenu() {
       "Panel backlight from dim to full.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
       "Changes the dashboard hotspot password.\n8 to 10 printable characters, no spaces.",
-      "Screen dims after a set idle time.\nTap or BOOT wakes it and is swallowed.\nOff / 30s / 1m / 3m, saved to NVS.",
+      "Screensaver timeout.\nDimmed animated ASCII dolphin screensaver.\nTap or BOOT wakes it and is swallowed.\nOff / 30s / 1m / 3m, saved to NVS.",
       "Panel brightness follows the onboard LDR.\nSmoothed, 40..255; overrides manual while on.\nSaved to NVS.",
       "Onboard RGB LED shows idle / scan / portal / error.\nNon-blocking patterns; saved to NVS.\nConfirmed on the 2.8\" CYD only.",
       "Powers down after a short countdown.\nTouch or BOOT wakes it, and BOOT cancels before sleep.",
@@ -697,7 +697,7 @@ static void systemMenu() {
     const char *introText = sysIntro[sel];
     if (sel == 6) {
       snprintf(introBuf, sizeof(introBuf),
-               "Screensaver timeout.\nCurrent: %s.\nDims backlight when idle; tap or BOOT wakes and is swallowed.",
+               "Screensaver timeout.\nCurrent: %s.\nAnimated ASCII ocean, dimmed; tap or BOOT wakes and is swallowed.",
                kIdleLabels[gIdleIdx]);
       introText = introBuf;
     } else if (sel == 7) {

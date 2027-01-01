@@ -187,8 +187,8 @@ String jsonEscape(const String &in) {
   return out;
 }
 
-// credstore lines are "ssid | pass". Escape '%' and '|' so the delimiter can
-// never appear inside a field; decode them on the way back out.
+// credstore lines are "ssid | pass". Escape '%', '|' and line breaks so none
+// can appear inside a field; decode them on the way back out.
 String credEscape(const String &in) {
   String out;
   out.reserve(in.length() + 8);
@@ -196,6 +196,8 @@ String credEscape(const String &in) {
     char c = in[i];
     if (c == '%') out += "%25";
     else if (c == '|') out += "%7C";
+    else if (c == '\n') out += "%0A";
+    else if (c == '\r') out += "%0D";
     else out += c;
   }
   return out;
@@ -209,6 +211,8 @@ String credUnescape(const String &in) {
       char a = in[i + 1], b = in[i + 2];
       if (a == '2' && b == '5') { out += '%'; i += 2; continue; }
       if (a == '7' && (b == 'C' || b == 'c')) { out += '|'; i += 2; continue; }
+      if (a == '0' && (b == 'A' || b == 'a')) { out += '\n'; i += 2; continue; }
+      if (a == '0' && (b == 'D' || b == 'd')) { out += '\r'; i += 2; continue; }
     }
     out += in[i];
   }
@@ -755,10 +759,12 @@ void stopClientSniff() {
   memset(gCloneMac, 0, sizeof(gCloneMac));
   portENTER_CRITICAL(&gSniffMux);
   gClientCount = 0;
+  gJoinedCount = 0;
   gGuardCount = 0;
   for (int i = 0; i < JOIN_GUARD_MAX; i++) gGuardUntil[i] = 0;
   for (int i = 0; i < 8; i++) gRecentJoinUntil[i] = 0;
   portEXIT_CRITICAL(&gSniffMux);
+  gAssocPending = false;
 }
 
 int copyClients(ClientInfo *out, int maxN) {
@@ -3098,6 +3104,7 @@ void portalTest(UI &ui) {
 
    public:
     FastWebServer(uint16_t port) : WebServer(port) {}
+    ~FastWebServer() { freeReqBuf(); }
 
     size_t _currentClientWrite(const char *b, size_t l) override {
       return txBounded((const uint8_t *)b, l);
@@ -4228,8 +4235,8 @@ void credTest(UI &ui) {
       char fbuf[24];
       snprintf(fbuf, sizeof(fbuf), "skipped %d", skipped);
       t.drawString(fbuf, 12, 130, 1);
-      uint32_t skipUntil = millis() + 250;
-      while (millis() < skipUntil) {
+      uint32_t skipStart = millis();
+      while ((uint32_t)(millis() - skipStart) < 250) {
         if (ssActive(ui)) continue;
         if (ssJustWoke(ui)) continue;
         if (digitalRead(0) == LOW || ui.touch().pressed()) break;
@@ -4602,6 +4609,7 @@ void wpsScan(UI &ui) {
       if (wr == SS_WAIT_WOKE) continue;
       if (wr == SS_WAIT_BACK || (x < 48 && y < HEADER_H)) {
         ui.waitRelease(400);
+        restoreWifiDefaults();
         WiFi.mode(WIFI_OFF);
         return;
       }
@@ -5188,8 +5196,8 @@ void savedLogins(UI &ui) {
       t.setTextDatum(TL_DATUM);
       t.setTextColor(C_GOOD, C_BG);
       t.drawString("cleared.", 12, 64, 2);
-      uint32_t until = millis() + 700;
-      while (millis() < until) {
+      uint32_t clearStart = millis();
+      while ((uint32_t)(millis() - clearStart) < 700) {
         if (!ssActive(ui)) delay(10);
       }
     }
@@ -5814,8 +5822,7 @@ int sniffCopy(ClientRef *out, int max) {
 
 void sendDeauth(const ClientRef &c) {
   static uint16_t seq;
-  uint16_t s = seq++;
-  sendDeauthBurst(c.mac, c.ap, c.ch, s);
+  sendDeauthBurst(c.mac, c.ap, c.ch, seq);
 }
 
 void sniffSetCloneMac(const uint8_t *mac) {
