@@ -102,6 +102,8 @@
 </tr>
 </table>
 
+Full-quality MP4 versions: [64 s vertical edit](https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-edit-1080x1920-long.mp4) and [16 s overview short](https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-short-overview.mp4) (release v0.5.0 assets).
+
 ## Visual tour
 
 Interface, artwork, workflow and architecture at a glance. Every diagram and mascot is drawn in-repo; the full asset set lives in [`docs/assets/`](docs/assets).
