@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/Adam-ZS/cydra"><img src="docs/banner.svg" alt="Cydra Field Lens: pocket 2.4 GHz wireless assessment console for the ESP32 Cheap Yellow Display" width="100%"></a>
+  <a href="https://github.com/Adam-ZS/cydra"><img src="docs/assets/banner.svg" alt="Cydra banner: pocket 2.4 GHz wireless assessment console for the ESP32 Cheap Yellow Display" width="100%"></a>
 </p>
 
 <h1 align="center">Cydra</h1>
