@@ -1,4 +1,6 @@
 #include "touch.h"
+#include "soc/gpio_reg.h"
+#include "soc/soc.h"
 
 namespace {
 constexpr uint8_t kCmdX = 0x90;
@@ -14,11 +16,30 @@ constexpr uint16_t kRawMax = 4015;
 constexpr uint16_t kMaxSpread = 500;   // retry an axis once when this noisy
 constexpr int kJitterPx = 3;           // mapped micro-move hysteresis
 constexpr int kDragPx = 18;            // movement that counts as a drag
+constexpr uint32_t kLatchMs = 400;     // tap latch window after release
 // Serializes the bit-banged clock edges against WiFi/BT IRQ preemption.
 portMUX_TYPE kXptMux = portMUX_INITIALIZER_UNLOCKED;
 
 inline int iabs(int v) { return v < 0 ? -v : v; }
 inline int iMax(int a, int b) { return a > b ? a : b; }
+
+// Direct GPIO writes keep the bit-bang transaction short and IRAM-safe inside
+// the critical section (Arduino digitalWrite may live in flash).
+static inline void IRAM_ATTR xptSetPin(uint8_t pin, bool high) {
+  if (pin < 32) {
+    uint32_t bit = (uint32_t)1 << pin;
+    REG_WRITE(high ? GPIO_OUT_W1TS_REG : GPIO_OUT_W1TC_REG, bit);
+  } else {
+    uint32_t bit = (uint32_t)1 << (pin - 32);
+    REG_WRITE(high ? GPIO_OUT1_W1TS_REG : GPIO_OUT1_W1TC_REG, bit);
+  }
+}
+
+static inline bool IRAM_ATTR xptReadPin(uint8_t pin) {
+  if (pin < 32)
+    return (REG_READ(GPIO_IN_REG) & ((uint32_t)1 << pin)) != 0;
+  return (REG_READ(GPIO_IN1_REG) & ((uint32_t)1 << (pin - 32))) != 0;
+}
 }
 
 bool TouchXPT::calibrationSane(const TouchCal &c) {
@@ -89,31 +110,33 @@ bool TouchXPT::begin(int screenW, int screenH) {
 
 // Clock one command byte out, then shift in the 12-bit conversion result.
 // The whole CS-low..CS-high transaction is one critical section so another
-// task cannot split the edge sequence mid-conversion.
-uint16_t TouchXPT::xptRead(uint8_t cmd) {
+// task cannot split the edge sequence mid-conversion. Half-period is 1 us
+// (500 kHz), comfortably inside the XPT2046 2 MHz limit, so the lock stays
+// under ~50 us per conversion while the edge sequence remains atomic.
+uint16_t IRAM_ATTR TouchXPT::xptRead(uint8_t cmd) {
   uint16_t value = 0;
   portENTER_CRITICAL(&kXptMux);
-  digitalWrite(TOUCH_CS, LOW);
-  delayMicroseconds(2);
+  xptSetPin(TOUCH_CS, false);
+  delayMicroseconds(1);
 
   for (int8_t i = 7; i >= 0; i--) {
-    digitalWrite(TOUCH_CLK, LOW);
-    digitalWrite(TOUCH_MOSI, (cmd >> i) & 0x01);
-    delayMicroseconds(2);
-    digitalWrite(TOUCH_CLK, HIGH);
-    delayMicroseconds(2);
+    xptSetPin(TOUCH_CLK, false);
+    xptSetPin(TOUCH_MOSI, ((cmd >> i) & 0x01) != 0);
+    delayMicroseconds(1);
+    xptSetPin(TOUCH_CLK, true);
+    delayMicroseconds(1);
   }
 
   for (uint8_t i = 0; i < 12; i++) {
-    digitalWrite(TOUCH_CLK, LOW);
-    delayMicroseconds(2);
-    digitalWrite(TOUCH_CLK, HIGH);
-    value = (value << 1) | (digitalRead(TOUCH_MISO) ? 1 : 0);
-    delayMicroseconds(2);
+    xptSetPin(TOUCH_CLK, false);
+    delayMicroseconds(1);
+    xptSetPin(TOUCH_CLK, true);
+    value = (value << 1) | (xptReadPin(TOUCH_MISO) ? 1 : 0);
+    delayMicroseconds(1);
   }
 
-  digitalWrite(TOUCH_CLK, LOW);
-  digitalWrite(TOUCH_CS, HIGH);
+  xptSetPin(TOUCH_CLK, false);
+  xptSetPin(TOUCH_CS, true);
   portEXIT_CRITICAL(&kXptMux);
   return value;
 }
@@ -305,7 +328,6 @@ bool TouchXPT::read(int &sx, int &sy) {
 }
 
 bool TouchXPT::hasLatch() const {
-  constexpr uint32_t kLatchMs = 50;
   if (!_hasLatch) return false;
   return !(_latchReleasedAt && millis() - _latchReleasedAt > kLatchMs);
 }
@@ -331,6 +353,17 @@ bool TouchXPT::takeTap(int &x, int &y) {
 void TouchXPT::clearLatch() {
   _hasLatch = false;
   _latchReleasedAt = 0;
+}
+
+bool TouchXPT::consumeAnyLatch(int &x, int &y) {
+  // Any valid latch is a wake tap; takeTap already samples and clears it.
+  return takeTap(x, y);
+}
+
+bool TouchXPT::hasTouch() {
+  int x, y;
+  read(x, y);
+  return hasLatch();
 }
 
 bool TouchXPT::readSmooth(int &sx, int &sy) {

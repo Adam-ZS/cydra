@@ -1,5 +1,98 @@
 # Changelog
 
+## [0.6.0] - 2027-01-02
+
+### Added
+- Rotating ASCII screensaver with six animated scenes (ocean, party parrot,
+  matrix rain, warp starfield, spinning donut, walking turtle). A new random
+  scene that never repeats the current one starts every 15 s, with no clock.
+  Scene and rotation helpers live in `firmware/cydra/ss_scenes.h` and
+  `firmware/cydra/ss_rot.h`; the ocean scene redraws dirty regions only.
+- `SYSTEM -> SCREENSAVER` now drives the screensaver directly on both boards
+  with OFF (default), 30 seconds, 1 minute and 3 minutes timeouts stored in
+  `cydset/idle`. The backlight is capped at 36 while active; the first tap or
+  BOOT wakes the screen, restores the exact pre-screensaver brightness and is
+  swallowed. The legacy 10 s idle dimmer was retired.
+- Host-side rotation test `tools/test_screensaver_rot.cpp` covering the 15 s
+  boundary, wrap-safe timing, phase anchoring, seeding and the no-repeat
+  picker.
+- Shared Pass Test key list (`kPtKeys`) and per-pair result cache stored under
+  `cydpasstest/tft` and `cydpasstest/web` as bounded `M`/`H` + 8-hex
+  FNV-1a tokens. Both surfaces read the merged cache, track skipped pairs,
+  and support clearing the cache and forgetting hits.
+- Scrollable portal capture rail: the newest capture stays pinned in a
+  `NEW PASS` card above a merged, newest-first feed of captures and visitor
+  visits (five visible rows, tap rail to scroll, page counter, auto reset to
+  the top on a new capture).
+- System Info page dots and swipe/tap paging; About stays a single page.
+
+### Changed
+- Touch driver: XPT2046 bit-bang now uses IRAM direct-GPIO register writes
+  with a 1 us half-period (about 50 us per conversion), and the tap latch
+  window is 400 ms. Added `consumeAnyLatch` and `hasTouch` helpers.
+- All modal, picker and detail waits moved from the old blocking `ssWaitTap`
+  loop to the shared `UI::waitTap` path (`ssWaitTapDraw` redraws on wake).
+  Converted Evil Twin network selection, Wi-Fi/BLE detail overlays, BLE SPAM,
+  Pass Test, WPS, portal, System Info, field apps and games.
+- Evil Twin network picker rebuilt on `waitTap`: row 0 taps register, arrow
+  bands are W-32..W-8, scrolling and wake redraw work for all four callers.
+- BLE SPAM device-type picker (`IPHONE`, `ANDROID`, `SAMSUNG`, `SWIFTPAIR`,
+  `EVERYTHING`) now uses the shared wait path; tapping a row starts that
+  mode, tapping while running advances to the next mode, wakes redraw, and
+  X exits.
+- Header back hit box follows the exact drawn X rect (margin, 4, 38, 24)
+  plus 6 px slop instead of accepting the whole header band; `waitTap`,
+  `exitRequested`, `backTapped` and `menu` share the same `isBack` test.
+- `platformio.ini` now keeps shared build flags in `[env]` and only the panel
+  driver, geometry and backlight pins in `[env:cyd28]` / `[env:cyd35]`.
+- `docs/TESTING.md` documents the host screensaver test; README, FAQ,
+  architecture, hardware and testing docs updated for v0.6.0.
+
+### Fixed
+- Reaction, Snake, Pong, field apps, BLE scan and portal screens lost taps
+  because release edges and latch clears raced the main loop. Unified tap
+  tracking on press/release edges with the shared latch and redraw handling.
+- Header X/back failed in several features because the full header band or
+  stale modal loops swallowed or misplaced taps; all header waits now use the
+  drawn X rect.
+- System Info could not scroll to page 2; vertical swipes (36 px or more)
+  and content taps now flip pages on both panels.
+- Evil Twin network selection ignored taps on row 0 and scrolled the wrong
+  rows; BLE SPAM picker taps did not register.
+- Pass Test cache: a single shared comma-separated fail string could be
+  clobbered by one surface and skipped open networks; the new per-pair NVS
+  cache is isolated per surface, merged on read, bounded to 3500 chars and
+  prunes confirmed hits on request.
+- Screen lag and stutter: wait loops no longer call touch read on every tick,
+  the ocean screensaver redraws dirty regions via `startWrite`/`endWrite`,
+  and the Arduino loop task stack is raised to 12 KB for portal/HTTP work.
+- Screensaver wake no longer leaks the wake tap into the screen underneath;
+  brightness restores to the exact saved level (including auto-brightness).
+- Web dashboard: credential values escape CR/LF (and decode them), `/login`
+  accepts only printable characters, `/api/pass` rejects a failed NVS write,
+  WPS copies SSIDs up to the 32-byte field length with error checks,
+  `FastWebServer` frees its request buffers in the destructor and `close()`,
+  and portal password posts reject non-printable bytes.
+- Client sniffer and association flags use critical sections and an atomic
+  pending flag so the sniffer callback and loop task no longer race.
+- PlatformIO default environment builds `cyd28` and both panel flag sets stay
+  isolated in their own environments.
+- Documentation corrections for current behavior: BLE SPAM mode names, SD
+  preview limits for files over 4 KB, SD mount failure text, and portal,
+  pairing and screensaver notes across README, FAQ, architecture, hardware and
+  testing docs. The obsolete `docs/features-grid.svg` and
+  `docs/assets/screensaver-dolphin.svg` files were removed.
+
+### Security
+- Dashboard pairing replaces the global rotating lockout with a per-client
+  table: 8 wrong codes from one client cost 30 s, then 60, 120, 240, 480 and
+  900 s (15 min cap). The pair code is not rotated; the correct code always
+  works and resets that client's counter, and other clients are unaffected.
+- Dashboard and portal HTTP hardening continues: `FastWebServer` destructor
+  and `close()` release request buffers, request parsing stays bounded, and
+  `/login` plus portal password submission reject control and non-printable
+  characters.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added
@@ -572,12 +665,6 @@
   profile instead of colliding with a saved key, and the screen says
   `BSSID CLONE FAILED`.
 
-# Changelog
-
-All notable changes to Cydra are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
 ## [0.2.7] - 2026-12-07
 
 ### Fixed
@@ -695,12 +782,11 @@ All notable changes to Cydra are recorded here. The format follows
   `JOINED` for any visitor as soon as one client was associated.
 - Commit authorship normalised to the repository owner.
 
-## [0.2.1]
+## [0.2.1] - 2026-12-02
 
 ### Fixed
 - Learn nearby client MACs from probe requests so idle stations can be deauthenticated, not just stations actively passing data.
 - Retry raw 802.11 TX up to 8 times when the ESP32 driver reports `ESP_ERR_NO_MEM`, so deauth frames are not silently dropped under load.
- - 2026-12-02
 
 ### Fixed
 

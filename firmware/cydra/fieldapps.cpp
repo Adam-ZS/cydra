@@ -24,6 +24,7 @@ bool ssActive(UI &ui, uint32_t ms = 8) {
 bool ssJustWoke(UI &ui) {
   if (!ui.screensaverJustWoke()) return false;
   ui.waitRelease(500);
+  ui.touch().clearLatch();
   return true;
 }
 }  // namespace
@@ -107,10 +108,13 @@ void stopwatch(UI &ui) {
   ui.screensaverReset();
   drawAll();
 
+  bool wasDown = false;
+  int tapX = 0, tapY = 0;
   for (;;) {
     if (ssActive(ui)) continue;
     if (ssJustWoke(ui)) {
       drawAll();
+      wasDown = false;
       continue;
     }
     if (ui.exitRequested(false)) {
@@ -119,7 +123,17 @@ void stopwatch(UI &ui) {
     }
     int x = 0, y = 0;
     bool force = false;
-    if (ui.touch().takeTap(x, y)) {
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      if (!wasDown) {
+        tapX = x;
+        tapY = y;
+      }
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      x = tapX;
+      y = tapY;
       if (ui.isBack(x, y)) {
         ui.settleExit();
         return;
@@ -196,6 +210,8 @@ void timer(UI &ui) {
   ui.screensaverReset();
   drawAll();
 
+  bool wasDown = false;
+  int tapX = 0, tapY = 0;
   for (;;) {
     uint32_t now = millis();
     if (running) {
@@ -214,6 +230,7 @@ void timer(UI &ui) {
       shownSec = -1;
       shownSt = -1;
       drawAll();
+      wasDown = false;
       continue;
     }
     if (ui.exitRequested(false)) {
@@ -221,7 +238,17 @@ void timer(UI &ui) {
       return;
     }
     int x = 0, y = 0;
-    if (ui.touch().takeTap(x, y)) {
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      if (!wasDown) {
+        tapX = x;
+        tapY = y;
+      }
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      x = tapX;
+      y = tapY;
       if (ui.isBack(x, y)) {
         ui.settleExit();
         return;
@@ -397,10 +424,13 @@ void dice(UI &ui) {
   ui.screensaverReset();
   drawAll();
 
+  bool wasDown = false;
+  int tapX = 0, tapY = 0;
   for (;;) {
     if (ssActive(ui)) continue;
     if (ssJustWoke(ui)) {
       drawAll();
+      wasDown = false;
       continue;
     }
     if (ui.exitRequested(false)) {
@@ -408,7 +438,17 @@ void dice(UI &ui) {
       return;
     }
     int x = 0, y = 0;
-    if (ui.touch().takeTap(x, y)) {
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      if (!wasDown) {
+        tapX = x;
+        tapY = y;
+      }
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      x = tapX;
+      y = tapY;
       if (ui.isBack(x, y)) {
         ui.settleExit();
         return;
@@ -547,10 +587,13 @@ void passwordGen(UI &ui) {
   makePass();
   drawAll();
 
+  bool wasDown = false;
+  int tapX = 0, tapY = 0;
   for (;;) {
     if (ssActive(ui)) continue;
     if (ssJustWoke(ui)) {
       drawAll();
+      wasDown = false;
       continue;
     }
     if (ui.exitRequested(false)) {
@@ -558,7 +601,17 @@ void passwordGen(UI &ui) {
       return;
     }
     int x = 0, y = 0;
-    if (ui.touch().takeTap(x, y)) {
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      if (!wasDown) {
+        tapX = x;
+        tapY = y;
+      }
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      x = tapX;
+      y = tapY;
       if (ui.isBack(x, y)) {
         ui.settleExit();
         return;

@@ -170,7 +170,7 @@ access remounts the card.
 ### Serial console
 
 - Monitor speed is 115200 in `platformio.ini` (8N1).
-- At boot the firmware prints a banner with `Cydra` and the version (0.5.0 in
+- At boot the firmware prints a banner with `Cydra` and the version (0.6.0 in
   this tree) plus the reset reason.
   `UI::begin()` logs `[UI] panel WxH, touch calibrated|uncalibrated` and the
   `[CAL]` calibration map. Touch calibration prints corner and center values.
@@ -246,7 +246,9 @@ the image that matches the board.
   the clone SSID and reopen `http://192.168.4.1:8080`.
 - **SD cards:** FAT32 only, 32 GB or smaller. exFAT and larger cards are not
   supported by this firmware. The slot is mounted with retries at 10, 4, and
-  1 MHz and shows `CARD_NONE` or `MOUNT FAILED` with `RETRY` / `EXIT`.
+  1 MHz; a missing card or failed FAT32 mount shows `MOUNT FAILED` (`no card
+  or FAT32 mount failed`) with auto-retry plus `RETRY` / `EXIT`. `NO CARD`
+  appears only in the SD header info when no card is detected.
 - **Portal softAP behavior:** portals start as plain `WIFI_AP` on the target
   channel. Forcing the STA channel before `softAP()` was observed to make the
   AP fail to come up on some CYD boards, so the firmware configures the AP

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://github.com/Adam-ZS/cydra"><img src="docs/assets/banner.svg" alt="Cydra banner: pocket 2.4 GHz wireless assessment console for the ESP32 Cheap Yellow Display" width="100%"></a>
+  <a href="https://github.com/Adam-ZS/cydra"><img src="docs/banner.svg" alt="Cydra Field Lens: pocket 2.4 GHz wireless assessment console for the ESP32 Cheap Yellow Display" width="100%"></a>
 </p>
 
 <h1 align="center">Cydra</h1>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.5.0-35E07A?style=flat-square" alt="Version v0.5.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.6.0-35E07A?style=flat-square" alt="Version v0.6.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-F5A623?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/Adam-ZS/cydra/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-cyd28%20%2B%20cyd35-22B8CF?style=flat-square&amp;logo=githubactions&amp;logoColor=white" alt="CI builds cyd28 and cyd35"></a>
   <img src="https://img.shields.io/badge/board-ESP32%20CYD%202.8%20%2B%203.5-35E07A?style=flat-square&amp;logo=espressif&amp;logoColor=white" alt="Board: ESP32 CYD 2.8 and 3.5">
@@ -27,7 +27,7 @@ Cydra turns an ESP32 Cheap Yellow Display (CYD) into a self-contained 2.4 GHz wi
 - **Two panels, one codebase.** `cyd28` targets the 2.8-inch ILI9341 board (320x240 landscape); `cyd35` targets the 3.5-inch ST7796 board (480x320 landscape).
 - **Local storage only.** Settings, scores and saved logins stay in NVS. The microSD card gets a file manager and a `/cyd-log.txt` session marker, never credential values.
 - **Touch-first with a hard exit.** Large menu rows, explainer cards before tools, a full-width header X that acts as back on tool screens, and BOOT that always exits.
-- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimmed animated ASCII ocean screensaver after 10 s idle.
+- **Hardware aware.** Onboard RGB status LED and LDR auto-brightness on the confirmed 2.8-inch CYD, plus a dimmed rotating ASCII art screensaver with a selectable idle timeout on both boards.
 - **Open and readable.** One Arduino sketch split into focused modules, MIT licensed, with architecture, hardware, testing and FAQ docs in the repository.
 
 ## Videos
@@ -70,17 +70,16 @@ https://github.com/user-attachments/assets/2452c58a-8e30-4db6-8f1e-99e10ba6bb7e
 
 <p align="center"><sub><strong>Hardware pinout.</strong> Board map and pin tables for the display HSPI bus, XPT2046 touch, microSD VSPI slot, BOOT, RGB status LED, LDR and backlight.</sub></p>
 
-## What's new in v0.5.0
+## What's new in v0.6.0
 
-**The field-console release.** v0.5.0 finishes the Evil Twin flow, rebuilds the beacon engine for modern iOS scanning, turns the dashboard into a mobile-first console and adds board extras, field apps and a high-score board. Full notes: [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md).
+**The input and reliability release.** v0.6.0 rebuilds touch and tap handling across every screen, fixes the header X/back hit box, the Evil Twin network picker, the BLE spam picker, scrolling info screens and the Pass Test cache, hardens the web dashboard, and upgrades the screensaver to a rotating six-scene ASCII gallery on a selectable idle timeout. Full notes: [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-- **Evil Twin:** router-update captive page (`Firmware Update Required` / `INSTALL UPDATE`, then `Firmware update complete`), saved or typed WPA2 keys, repaired DNS and DHCP ordering, join-safe deauth, per-visitor capture completion and a 3600 s clone client timeout.
-- **Beacon engine:** iOS-friendly `BEACON SPAM` with `NAME SET` (`ALL`, `ARABIC ONLY`, `ENGLISH ONLY`, `REALISTIC`, `RANDOM MIX`), WPA2 RSN IE, stable hashed BSSIDs, 100 TU beacons and parking on channels 6/1/11.
-- **Mobile dashboard:** bottom tabs (`Scan`, `Attack`, `Portal`, `Tools`, `Device`), modals, toasts, brightness slider, SD file browser with text preview and download, exponential pair-code lockout and bounded HTTP handling.
-- **Board extras:** RGB status LED patterns (boot rainbow, idle, scan, portal, error), LDR auto-brightness and a screensaver timeout on the confirmed 2.8-inch CYD.
-- **Field apps and games:** `STOPWATCH`, `TIMER`, `DICE` and `PASSWORD GEN` under `TOOLS -> FIELD APPS`, plus `HIGH SCORES` in `GAMES`.
-- **SD manager and diagnostics:** on-device SD actions (`INFO`, `RENAME`, `DELETE`, `NEW FOLDER`), Wi-Fi and BLE scan detail overlays, two-page `SYSTEM INFO`, BLE keyboard shift/caps layer and touch diagnostics.
-- **Themes and touch:** rebuilt theme picker with preview cards and live preview, layered soft surfaces, shaped chrome, animated mascots, redesigned boot splash and a new XPT2046 driver with filtering, pressure gating and gesture helpers.
+- **Touch and navigation:** 1 us IRAM direct-GPIO XPT2046 reads with a 400 ms tap latch, a shared `waitTap` path for modal and picker screens, fixed tap handling in games and field apps, the exact header X/back hit box with 6 px slop, and no unintended header-band exits.
+- **Pickers and scrolling:** Evil Twin network selection rebuilt on `waitTap` (row 0 taps, arrow bands, scrolling), the BLE SPAM picker fixed and redrawn on wake (`IPHONE`, `ANDROID`, `SAMSUNG`, `SWIFTPAIR`, `EVERYTHING`), System Info paging by swipe or content tap with page dots, and a scrollable portal capture rail with a pinned `NEW PASS` card.
+- **Screensaver:** `SYSTEM -> SCREENSAVER` sets the idle timeout (OFF by default, 30 s, 1 min, 3 min); when it elapses the panel enters a dimmed rotating ASCII screensaver (ocean, party parrot, matrix rain, warp starfield, spinning donut, walking turtle; a new random scene every 15 s) with the backlight capped at 36. The first tap or BOOT wakes it, restores exact brightness and is swallowed.
+- **Pass Test and radio:** shared Pass Test key list with a per-pair result cache stored per surface (`cydpasstest/tft` and `cydpasstest/web`) and merged on read, skip counters, cache clear and forget-hits actions; sniffer and association state protected by critical sections; improves BLE scan tap responsiveness and portal capture ordering.
+- **Web dashboard hardening:** CR/LF credential escaping, printable-only portal passwords, failed NVS write reporting, 32-byte WPS SSID handling, `FastWebServer` destructor/close buffer cleanup, and per-client pairing lockout (8 failures from one client trigger 30 s up to 900 s; the pair code is not rotated and the correct code always works).
+- **Build and docs:** shared `[env]` base flags in `platformio.ini`, refreshed architecture, FAQ, hardware, testing and security docs, a host-side screensaver rotation test in `tools/test_screensaver_rot.cpp`, and the Field Lens banner restored.
 
 ## Quick start
 
@@ -111,18 +110,18 @@ pio device monitor
 
 - Add `--upload-port /dev/ttyUSB0` (or `COMx` on Windows) to select a port.
 - No `pio` on PATH: use the PlatformIO virtualenv binary, for example `.venv/bin/pio`.
-- `pio run` with no environment builds both `cyd28` and `cyd35`; CI builds both in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
-- Arduino IDE: install **TFT_eSPI** and **NimBLE-Arduino**, open `firmware/cydra/cydra.ino` for **ESP32 Dev Module** and mirror the `-D` flags from `platformio.ini` into TFT_eSPI's `User_Setup.h`.
+- Plain `pio run` builds only the default `cyd28` environment (`platformio.ini`); `pio run -e cyd28 -e cyd35` builds both. CI builds both in [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+- Arduino IDE: use the PlatformIO pins (`espressif32@6.9.0`, `TFT_eSPI 2.5.43`, `NimBLE-Arduino 1.4.3`), open `firmware/cydra/cydra.ino` for **ESP32 Dev Module**, mirror the `-D` flags from `platformio.ini` into TFT_eSPI's `User_Setup.h`, select partition scheme **Huge APP (3MB No OTA/1MB SPIFFS)** (`huge_app.csv`) and add the `-Wl,--allow-multiple-definition` linker flag (required for the raw-frame sanity-check override). PlatformIO is the only fully supported build path.
 
 ### Release binaries
 
-Each release publishes merged full-flash images for both panels and a checksum file on [GitHub Releases](https://github.com/Adam-ZS/cydra/releases/tag/v0.5.0):
+Each release publishes merged full-flash images for both panels and a checksum file on [GitHub Releases](https://github.com/Adam-ZS/cydra/releases/tag/v0.6.0):
 
 | Asset | Board | Link |
 | --- | --- | --- |
-| `cydra-cyd28-full.bin` | 2.8-inch CYD (ILI9341) | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-cyd28-full.bin) |
-| `cydra-cyd35-full.bin` | 3.5-inch CYD (ST7796) | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/cydra-cyd35-full.bin) |
-| `SHA256SUMS` | Both images | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.5.0/SHA256SUMS) |
+| `cydra-cyd28-full.bin` | 2.8-inch CYD (ILI9341) | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.6.0/cydra-cyd28-full.bin) |
+| `cydra-cyd35-full.bin` | 3.5-inch CYD (ST7796) | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.6.0/cydra-cyd35-full.bin) |
+| `SHA256SUMS` | Both images | [Download](https://github.com/Adam-ZS/cydra/releases/download/v0.6.0/SHA256SUMS) |
 
 Flash the image that matches your panel at offset `0x0`:
 
@@ -140,7 +139,7 @@ Use the image that matches your panel. A full image replaces the bootloader and 
 3. **Navigate.** Tap a tile or row to open it; Wi-Fi and System entries first show a short explainer card. The header X or BOOT goes back, and BOOT always exits. Long-press a Wi-Fi or BLE scan row for a detail overlay.
 4. **Start the phone dashboard (optional).** `SYSTEM -> WEB CTRL` raises the `CYDRA-CONTROL` hotspot and shows a 4-digit pair code. Join the hotspot with password `cydra123` and open `http://192.168.4.1:8080`.
 
-After 10 s without touch, the panel enters a dimmed animated ASCII ocean screensaver (leaping dolphin, waves, bubbles and periodic ASCII popups); the first tap or BOOT wakes it, restores brightness and is swallowed. `SYSTEM -> SCREENSAVER` sets the later backlight dim timeout (OFF, 30 s, 1 min, 3 min).
+`SYSTEM -> SCREENSAVER` sets the idle timeout (OFF, 30 s, 1 min, 3 min; default OFF). When it elapses without touch, the panel enters a dimmed rotating ASCII art screensaver (six scenes: ocean, parrot, matrix, stars, donut, turtle; a new random scene every 15 s) with the backlight capped at 36; the first tap or BOOT wakes it, restores brightness and is swallowed.
 
 | Action | Result |
 | --- | --- |
@@ -150,9 +149,9 @@ After 10 s without touch, the panel enters a dimmed animated ASCII ocean screens
 | Long-press a scan row | Wi-Fi or BLE detail overlay |
 | Long-press an SD row or empty space | SD action sheet (`INFO`, `RENAME`, `DELETE`, `NEW FOLDER`) |
 | Drag a list vertically | Scroll; tap the right gutter to page on paged lists |
-| Leave the device idle | Dimmed ASCII ocean screensaver after 10 s; first tap or BOOT wakes it and is swallowed |
+| Leave the device idle | Dimmed rotating ASCII art screensaver (new random scene every 15 s) after the timeout selected in `SYSTEM -> SCREENSAVER` (OFF by default; 30 s, 1 min or 3 min); first tap or BOOT wakes it, restores brightness and is swallowed |
 
-> **Default hotspot password is `cydra123`.** Change it from `SYSTEM -> WEB PASS` before using the dashboard around other people. The new password must be 8 to 10 printable characters with no spaces and takes effect after a reboot. The 4-digit pair code is regenerated each time `WEB CTRL` opens; every `/api/*` call requires it, and repeated wrong codes trigger a lockout.
+> **Default hotspot password is `cydra123`.** Change it from `SYSTEM -> WEB PASS` before using the dashboard around other people. The new password must be 8 to 10 printable characters with no spaces and takes effect after a reboot. The 4-digit pair code is regenerated each time `WEB CTRL` opens; every `/api/*` call requires it, and repeated wrong codes from one client trigger a per-client lockout without changing the code.
 
 ## Toolkit summary
 
@@ -169,7 +168,7 @@ Menus follow on-device order: `WI-FI / TOUCH` (16 entries), `BLUETOOTH` (`BLE SC
 | **Field apps and games** | `STOPWATCH`, `TIMER`, `DICE`, `PASSWORD GEN`; `SNAKE`, `ORBIT`, `MATRIX`, `PONG`, `REACTION`, `MEMORY`, `HIGH SCORES` | Local utilities under `TOOLS -> FIELD APPS`, six games with swipe, drag and tap controls, and saved best scores in NVS. |
 | **Storage and diagnostics** | `SD CARD`, `COLOR TEST`, `SMILEY TEST`, `CALIBRATE`, `TOUCH READ`, `SYSTEM INFO`, `ABOUT` | FAT32 browser with `INFO`, `RENAME`, `DELETE` and `NEW FOLDER`; touch and display diagnostics; two-page system info. |
 
-**Behavior notes:** clients using 802.11w (PMF) may ignore deauth and disassoc frames, and auth and probe floods are load tests that rarely disconnect anyone reliably. WPS PIN recovery is an offline step because the ESP32 SDK has no registrar API, and many modern APs disable WPS or reject handshakes. Captured credential values stay on the board: the SD card and `/cyd-log.txt` never receive them, and default builds do not print them to serial.
+**Behavior notes:** clients using 802.11w (PMF) may ignore deauth and disassoc frames, and auth and probe floods are load tests that rarely disconnect anyone reliably. WPS PIN recovery is an offline step because the ESP32 SDK has no registrar API, and many modern APs disable WPS or reject handshakes. Captured credential values stay on the board: there is no cloud or telemetry upload, the SD card and `/cyd-log.txt` never receive them, and default builds do not print them to serial; they are visible on the device and through the local pair-gated dashboard over plain HTTP.
 
 ## Phone dashboard
 
@@ -183,9 +182,9 @@ Menus follow on-device order: `WI-FI / TOUCH` (16 entries), `BLUETOOTH` (`BLE SC
 | **Tools** | `Password test` (12-key sweep with shared fail cache), `WPS test`, `Listen` (probe sniff, channel map, deauth watch, 13-channel bars), `SD card` browser and `Fun` screen effects plus canvas Snake. |
 | **Device** | Hotspot name, password and pair code, firmware version and uptime, live counters, brightness slider (24 to 255), `Change hotspot password` and `Restart device`. |
 
-**Pairing and security.** Every `/api/*` route requires the 4-digit pair code shown on the CYD (query argument `k` or header `X-Pair`); missing or wrong codes return `403`. Eight wrong tries in a row trigger an exponential lockout from 30 s up to 900 s and rotate the code. The connection is plain HTTP on the local hotspot with a 4-digit code, not multi-factor authentication, so change the default AP password before using the dashboard around other people.
+**Pairing and security.** Every `/api/*` route requires the 4-digit pair code shown on the CYD (query argument `k` or header `X-Pair`); missing or wrong codes return `403`. Eight wrong tries from one client trigger a per-client exponential lockout from 30 s up to 900 s; the pair code is not rotated, and the correct code still works and resets that client's failure count. The connection is plain HTTP on the local hotspot with a 4-digit code, not multi-factor authentication, so change the default AP password before using the dashboard around other people.
 
-**SD file browser.** `GET /api/sd` lists folders and files (directories first, 100-entry cap, `more` flag, free and total bytes), `GET /api/sd/file` previews text files (first and last 4 KB; binary files return a size notice) and `GET /api/sd/raw` downloads a file. All three are pair-gated and reject absolute paths, backslashes, control bytes, `..` segments and paths over 200 characters. `SAVE SESSION MARKER` appends timestamp, firmware version and credential-entry count to `/cyd-log.txt`; credential values stay in NVS.
+**SD file browser.** `GET /api/sd` lists folders and files (directories first, 100-entry cap, `more` flag, free and total bytes), `GET /api/sd/file` previews text files (checks the first and last 4 KB for binary content; files larger than 4 KB return only the last ~4 KB, and binary files return a size notice) and `GET /api/sd/raw` downloads a file. All three are pair-gated and reject absolute paths, backslashes, control bytes, `..` segments and paths over 200 characters. `SAVE SESSION MARKER` appends timestamp, firmware version and credential-entry count to `/cyd-log.txt`; credential values stay in NVS.
 
 ## Themes
 
@@ -223,7 +222,7 @@ Both environments set `-DUSE_HSPI_PORT=1` so TFT_eSPI and the microSD slot use s
 - [docs/HARDWARE.md](docs/HARDWARE.md): supported boards, pin map, buses, power, serial, flashing and hardware caveats.
 - [docs/TESTING.md](docs/TESTING.md): build matrix, static checks and manual device test matrix.
 - [docs/FAQ.md](docs/FAQ.md): pairing, portals, beacons, SD, field apps, board extras and troubleshooting.
-- [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md): full change history and v0.5.0 release notes.
+- [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES.md](RELEASE_NOTES.md): full change history and v0.6.0 release notes.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [LICENSE](LICENSE).
 
 Repository links: [GitHub](https://github.com/Adam-ZS/cydra) | [Releases](https://github.com/Adam-ZS/cydra/releases) | [Latest release](https://github.com/Adam-ZS/cydra/releases/latest) | [Issues](https://github.com/Adam-ZS/cydra/issues) | [Actions](https://github.com/Adam-ZS/cydra/actions).

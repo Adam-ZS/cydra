@@ -24,7 +24,7 @@ pinout details see [HARDWARE.md](HARDWARE.md). For build and test commands see
 | `firmware/cydra/wifi_tests.h/.cpp` | Device-side 2.4 GHz tools and the shared raw-frame engine: client/AP tracking, raw TX, deauth bursts, opening Wi-Fi connect, deauth flood and target deauth, beacon spam, Evil Portal, Pass Test, WPS scan and capture, auth and probe floods, probe sniff, channel map, deauth monitor, saved credentials, and the live capture rail. |
 | `firmware/cydra/webui.h/.cpp` | `webui::control`, the `CYDRA-CONTROL` hotspot and phone dashboard. Hosts the HTTP server on port 8080, JSON API, pairing, dashboard-side radio engines, web portal, web Pass Test, web WPS, SD helpers, and screen effects. `webui::sdReleased` clears the cached SD mount state. |
 | `platformio.ini` | Two build environments (`cyd28`, `cyd35`), pinned libraries, panel flags, and partition table selection. |
-| `tools/make_assets.py`, `tools/render_docs.py` | Regenerate README and docs artwork with Pillow. Not part of the firmware. |
+| `tools/make_assets.py`, `tools/render_docs.py` | Regenerate `docs/banner.png`, `docs/device-trio.png`, and `docs/social-preview.png` with Pillow. Not part of the firmware. |
 
 ### Dependency direction
 
@@ -406,9 +406,11 @@ starts `WIFI_AP` with:
   printable non-space characters when setting a new password.
 - A 4-digit pairing code generated with `esp_random()` (1000 to 9999) for this
   `WEB CTRL` session.
-- HTTP server on port 8080 (`WebServer server(8080)`). `beginApi()` registers
-  routes once per boot because `WebServer::stop()` does not unregister
-  handlers; `server.begin()` is called on every visit.
+- HTTP server on port 8080 (`FastWebServer server(8080)`), a `WebServer`
+  subclass with bounded request/response handling. Its `stop()`/`close()`
+  tears down the listener and bounded handler state. `beginApi()` registers
+  routes once per boot because the base `WebServer::stop()` does not
+  unregister handlers; `server.begin()` is called on every visit.
 
 While the dashboard is open, `control()` services the portal DNS/HTTP servers
 when a web portal is active, processes server requests, polls
@@ -425,9 +427,10 @@ calls `pairOk()` first:
 
 - The code is accepted as query argument `k` or header `X-Pair`.
 - Missing or wrong codes get `403` with `{"ok":false}`.
-- After 8 wrong codes supplied in a row, pairing locks exponentially (30 s,
-  then 60/120/240/480 and a 900 s cap) and the pair code rotates. A valid code
-  resets the failure counter and lock level.
+- After 8 wrong codes supplied in a row by one client, that client locks out
+  exponentially (30 s, then 60/120/240/480 and a 900 s cap) without rotating
+  the pair code. A valid code always works, even during lockout, and resets
+  that client's failure counter and lock level.
 - Opening `WEB CTRL` again regenerates the code. The `GET /` dashboard HTML
   page itself is served without pairing; it prompts for the code.
 
@@ -454,13 +457,14 @@ calls `pairOk()` first:
 | `GET /api/reboot` | none | Sends OK, waits 250 ms, calls `ESP.restart()`. |
 | `GET /api/fun` | `m=globe`, `radar`, `color`, or empty | Runs a screen effect on the CYD or restores the info screen. |
 | `GET /api/sd` | optional `path` | Mounts SD on demand, returns free/total bytes and up to 100 directory entries (directories sorted first) with a `more` flag. Paths are canonical relative paths; traversal, absolute paths, backslashes and control bytes are rejected. |
-| `GET /api/sd/file` | `path` | Pair-gated text preview: first and last 4 KB of a text file, or a binary size notice. Path is canonicalized like `/api/sd`. |
+| `GET /api/sd/file` | `path` | Pair-gated text preview: checks the first and last 4 KB for binary content, returns files up to 4 KB in full and only the last ~4 KB of larger text files (`X-SD-Tail: 1`), or a binary size notice. Path is canonicalized like `/api/sd`. |
 | `GET /api/sd/raw` | `path` | Pair-gated download of a card file with a sanitized ASCII attachment filename and bounded write timeouts. |
 | `GET` or `POST /api/save` | none | Appends a session marker to `/cyd-log.txt` on SD: timestamp, firmware version, credential entry count. Never writes credential values. |
 
 All `/api/*` routes are pair-gated: missing or wrong codes return `403 {"ok":false}`.
-After 8 wrong codes pairing locks exponentially (30 s, then 60/120/240/480
-and 900 s cap) and rotates the pair code. The dashboard server buffers complete
+After 8 wrong codes from one client, that client locks out exponentially (30 s,
+then 60/120/240/480 and 900 s cap) without rotating the pair code; a valid code
+always works. The dashboard server buffers complete
 request headers and declared body before parsing, rejects bodies over 1536
 bytes, drops silent or partial clients after 700 ms, and bounds response
 writes. Unmatched routes return 404 `no`.
@@ -599,8 +603,10 @@ Portal:
   4 MHz, then 1 MHz. It caches mount success. `webui::sdReleased()` clears the
   cached state so the next access (or the device SD browser) remounts the card.
 - `/api/sd` lists at most 100 directory entries (directories first) and sets
-  `more` when truncated; `/api/sd/file` previews text (first/last 4 KB, binary
-  notice); `/api/sd/raw` downloads with a sanitized ASCII filename. All three
+  `more` when truncated; `/api/sd/file` checks the first/last 4 KB for binary
+  content, previews files up to 4 KB in full and larger text files as their
+  last ~4 KB (`X-SD-Tail: 1`), with a binary notice; `/api/sd/raw` downloads
+  with a sanitized ASCII filename. All three
   canonicalize `path` and reject absolute paths, backslashes, control bytes,
   `..` segments and paths over 200 characters.
 - `/api/save` writes only a header/marker. `/api/savedLogins?clear=1` clears
@@ -620,7 +626,7 @@ pressing BOOT exits the effect and repaints the `WEB CTRL` info screen.
 | --- | --- | --- | --- | --- |
 | `cydcal` | calibration fields and `magic` | bytes/u16 | Touch calibration (`magic` = `0xC1D8`, axis swap/invert flags, raw min/max). | `TouchXPT::saveCalibration` |
 | `cydset` | `bright` | u8 | Backlight level (clamped to 24..255 on load/apply). | `cydra.ino` brightness screen, `ui.begin`, `/api/bright` |
-| `cydset` | `idle` | u8 | Screensaver timeout index: 0 off, 1 30 s, 2 1 min, 3 3 min. | `cydra.ino` screensaver menu |
+| `cydset` | `idle` | u8 | Screensaver timeout index: 0 off (default), 1 30 s, 2 1 min, 3 3 min. | `cydra.ino` screensaver menu |
 | `cydset` | `autob` | bool | LDR auto-brightness enable (2.8" CYD only). | `board_io::setAutoBright`, `SYSTEM -> AUTO-BRIGHT` |
 | `cydset` | `led`, `ledbri` | bool, u8 | RGB status LED enable and global brightness scale (2.8" CYD only). | `board_io`, `SYSTEM -> STATUS LED` |
 | `cydlook` | `theme` | u8 | Active theme index (0 to 19); 0-17 keep legacy slots, 18 Dolphin, 19 Shark. | `theme.cpp` |
@@ -668,8 +674,10 @@ The firmware avoids dynamic allocation in radio and draw hot paths:
   TFT_eSPI fonts enabled by build flags.
 - Dashboard HTML is one program-memory raw string (`DASH`). Portal pages and
   email/social templates are program-memory strings (`PROGMEM` / `FPSTR`).
-- Cydra does not create application FreeRTOS tasks. Wi-Fi and NimBLE callbacks
-  run in SDK tasks; display, web, and radio loops run in the Arduino loop task.
+- Cydra creates one pinned application task, `backgroundTask` (`cydHw`, core
+  0, 3072-byte stack, 20 ms cadence) for `board_io::tick()`. Wi-Fi and NimBLE
+  callbacks run in SDK tasks; display, web, and radio loops run in the Arduino
+  loop task.
 
 ## Cross-cutting limits
 

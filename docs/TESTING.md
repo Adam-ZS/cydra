@@ -71,7 +71,7 @@ pio device monitor | tee /tmp/cydra-serial.log
 
 If `pio` cannot open the port, check that another monitor is not holding it and
 that your user has permission to access the serial device. The boot banner
-includes the Cydra version (0.5.0 in this tree) and the reset reason; `[UI]`
+includes the Cydra version (0.6.0 in this tree) and the reset reason; `[UI]`
 and `[CAL]` lines show the detected panel, touch calibration state, and
 calibration values. Device portal startup logs `[PORTAL]` lines. WPS capture
 shows its fields on screen rather than serial in this tree. Captured credential
@@ -81,6 +81,17 @@ optional `CYD_DEBUG` define, which is not set in `platformio.ini`.
 ## Static and documentation checks
 
 Run these when they apply to your change.
+
+### Screensaver rotation host test
+
+The pure rotation helpers live in `firmware/cydra/ss_rot.h` and compile on the
+host. The test checks the 15 s boundary, wrap-safe elapsed comparison, phase
+anchoring, seeding and the no-repeat scene picker:
+
+```bash
+g++ -std=gnu++11 -I firmware/cydra tools/test_screensaver_rot.cpp -o /tmp/ss_rot_test
+/tmp/ss_rot_test firmware/cydra/ss_scenes.h
+```
 
 ### Dashboard JavaScript syntax
 
@@ -181,7 +192,7 @@ panel-specific code. Keep a test log with the result column filled in as
 | Calibration persistence | Reboot and upload the app again without erasing; calibration still works and `[CAL]` shows stored values. |
 | Touch read and fallback | `TOOLS -> TOUCH READ` reports raw and mapped coordinates, pressure and sample counters; BACK and QUIT leave; with no stored calibration the warning is shown. |
 | Brightness | SYSTEM -> BRIGHTNESS and dashboard brightness change the panel; a reboot restores the saved level and never boots below the visible floor. |
-| Screensaver | Leave the board idle 10 s: dimmed animated ASCII ocean screensaver appears (no clock, backlight capped at 36); first tap or BOOT wakes, restores brightness and does not activate a control. Set SCREENSAVER to 30 SECONDS: timeout persists across reboot. |
+| Screensaver | `SYSTEM -> SCREENSAVER` offers OFF (default), 30 SECONDS, 1 MINUTE and 3 MINUTES; each timeout starts the dimmed rotating animated ASCII screensaver (six scenes, new random scene every 15 s, no clock, backlight capped at 36) after the chosen idle period on both boards, while OFF never starts it; the setting persists across reboot; first tap or BOOT wakes, restores the exact saved brightness and does not activate a control. |
 | Auto-brightness and status LED | On a 2.8" board, AUTO-BRIGHT follows the LDR (manual brightness turns it off) and STATUS LED shows boot/idle/scan/portal/error patterns; settings persist. On the 3.5" board both entries have no hardware effect. |
 
 ### Exit, X, and BOOT behavior
@@ -244,7 +255,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 | Check | What to verify |
 | --- | --- |
 | Join and open | `SYSTEM -> WEB CTRL` shows SSID, password, address `http://192.168.4.1:8080`, and a 4-digit pair code; a phone joins `CYDRA-CONTROL` with the stored password and loads the page. |
-| Pairing | The page asks for the pair code; a wrong code fails; eight wrong codes lock pairing for 30 s, then 60/120/240/480/900 s; the lockout rotates the code and refreshes the panel; the correct code works and resets the failure count; reopening `WEB CTRL` regenerates the code. API calls without a code return HTTP 403 `{"ok":false}`. |
+| Pairing | The page asks for the pair code; a wrong code fails; eight wrong codes from one client lock that client out for 30 s, then 60/120/240/480/900 s without rotating the code; a second client is unaffected; the correct code works even during lockout and resets that client's failure count; reopening `WEB CTRL` regenerates the code. API calls without a code return HTTP 403 `{"ok":false}`. |
 | Mobile layout and tabs | Phone viewport shows the bottom tabs Scan / Attack / Portal / Tools / Device; pair and password modals, confirm dialogs, toasts and the brightness slider work without overflow at narrow widths. |
 | Hotspot password | `SYSTEM -> WEB PASS` and the dashboard reject values outside 8 to 10 printable non-space characters; an accepted 9 or 10 character password is shown masked and works after reopening `WEB CTRL` or rebooting. The saved password is not truncated. |
 | Status header and scan | Sticky header shows mode, counters, and live channel; `SCAN` fills the network list; selecting a network works for radio tools and portal. |
@@ -260,7 +271,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 | Web Pass Test | Starts after a scan; open networks get the association wait; secured networks step the 12-key list; hits appear in Saved Credentials; stop/clear work. |
 | Web WPS | Scan lists WPS results; capture starts and stop/60 second timeout ends it; status log fields update. |
 | Saved credentials and SD | Saved list shows entries; `SAVE SESSION MARKER` appends a header to `/cyd-log.txt` with timestamp, firmware version, and credential count, and contains no credential values; clear removes saved credentials and the SD session log. |
-| Web SD browser | SD card card lists folders first and browses subfolders; tapping a text file previews the first/last 4 KB; a binary file shows its size notice; `Download file` saves with a sanitized name; `../`, absolute paths and backslashes are rejected; all SD routes return 403 without the pair code. |
+| Web SD browser | SD card card lists folders first and browses subfolders; tapping a text file previews up to 4 KB, or only the last ~4 KB for files larger than 4 KB (first and last 4 KB are checked for binary content); a binary file shows its size notice; `Download file` saves with a sanitized name; `../`, absolute paths and backslashes are rejected; all SD routes return 403 without the pair code. |
 | Device and security | Brightness buttons change the panel; reboot works; effects (globe, radar, color) draw on the CYD and exit back to the `WEB CTRL` info screen on BOOT or tap. |
 
 ### SD card
@@ -270,7 +281,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 | Mount and browse | A FAT32 card of 32 GB or less mounts; files and folders open; the browser pages correctly; exit releases the bus. |
 | Card manager actions | Long-press a row: INFO wraps name/type/size/path; RENAME accepts one safe component; DELETE confirms and refuses non-empty folders; NEW FOLDER creates under the current directory; header X and BOOT still leave. |
 | Field log | The SD browser or dashboard marker appends to `/cyd-log.txt`; the file contains version, timestamp, and counts, never credential values. |
-| Bad or missing card | No card shows `NO CARD`; a non-FAT32 or oversized card shows `MOUNT FAILED` with the reason; RETRY and EXIT work. |
+| Bad or missing card | No card or a non-FAT32/oversized card shows `MOUNT FAILED` (`no card or FAT32 mount failed`) with auto-retry; RETRY and EXIT work. `NO CARD` appears only in the SD header info when no card is detected. |
 | 3.5" SD | On `cyd35`, the card mounts and browses with `-DUSE_HSPI_PORT=1` set. Removing that flag is a useful failure check if SD issues are reported. |
 | Remount | Leaving and re-entering the SD browser or dashboard SD card mounts again after the card is removed and reinserted. |
 
@@ -279,7 +290,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 | Check | What to verify |
 | --- | --- |
 | `BLE SCAN` | Lists nearby BLE advertisers with name or address and RSSI, sorted by signal; tapping a row opens the detail overlay (address/type, RSSI, service UUIDs, manufacturer hex); rail paging works; header X or BOOT exits and the radio returns to normal Wi-Fi tools. |
-| `BLE SPAM` (advertising test) | Tap cycles `APPLE`, `FASTPAIR`, `SWIFTPAIR`, and `ALL`; the packet counter rises; exit stops advertising and deinitializes BLE. Observe only on your own devices. |
+| `BLE SPAM` (advertising test) | Picker lists `IPHONE`, `ANDROID`, `SAMSUNG`, `SWIFTPAIR` and `EVERYTHING`; tapping a row starts that mode, and tapping while running cycles modes (`TAP = NEXT MODE`); the packet counter rises; exit stops advertising and deinitializes BLE. Observe only on your own devices. |
 | `BLE KEYS` | Advertises as `CYDRA KEYS`; pairing from your own host shows the pairing state and then `LINKED`; the on-screen keyboard types characters into the host; long-press a letter row toggles caps/shift and shifted symbols type correctly; TEST sends a test key; repeated enter/exit sessions still pair and no stale state blocks re-entry. |
 | BLE cleanup | After any BLE screen, run a Wi-Fi tool and another BLE screen; both still work. |
 
@@ -300,7 +311,7 @@ Use your own test AP and your own client phones. Record phone model and OS.
 
 | Check | What to verify |
 | --- | --- |
-| System info and about | Page 1 shows chip, cores and clock, flash, sketch, heap, low-water, uptime, die temperature, reset reason, SDK, MAC and version; the right rail pages to page 2 (PSRAM, flash/partition sizes, STA/AP MAC, die temp, NVS stats, SD mount status). About shows the 0.5.0 feature summary. |
+| System info and about | Page 1 shows chip, cores and clock, flash, sketch, heap, low-water, uptime, die temperature, reset reason, SDK, MAC and version; the right rail pages to page 2 (PSRAM, flash/partition sizes, STA/AP MAC, die temp, NVS stats, SD mount status). About shows the 0.6.0 feature summary. |
 | Themes | Picker shows preview cards with mini-skin samples, palette dots and a NOW badge (Dolphin and Shark listed first, stored indices unchanged); tapping a card previews the full UI live; KEEP persists across reboot; CANCEL, header X and BOOT restore the previous look. Verify both card/list layouts, soft surfaces, shaped panels/buttons and wave/fin headers. |
 | Dolphin and Shark themes | Select index 18 Dolphin: ocean palette, waves and bubbles background, pill panels and buttons, wave header/footer, animated procedural dolphin in header/home/splash. Select index 19 Shark: deep-sea sonar palette, sonar rings, teeth and scanlines background, chamfered corners, fin header, hazard footer, animated procedural shark. Both render without garbled glyphs or clipped chrome. |
 | White theme and explicit palettes | White (index 4) is the light theme with readable dark text on light panels; legacy themes 0-17 show their upgraded palettes with no washed-out surfaces, and `uiPolishPalette()` does not recolour any skin. |
@@ -319,7 +330,7 @@ Use a short block like this in your pull request or issue:
 
 ```text
 Board: ESP32-2432S028R (cyd28) / ESP32-3248S035 (cyd35)
-Firmware: 0.5.0, commit or PR head
+Firmware: 0.6.0, commit or PR head
 Build: pio run -e cyd28 / -e cyd35, PlatformIO version
 Flash: app upload / dist/cydra-cyd28-full.bin at 0x0 / erased first
 Host: phone model and OS, serial port, SD card size and format

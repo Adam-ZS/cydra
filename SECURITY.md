@@ -27,11 +27,12 @@ explicit, written permission to assess.
   The dashboard page itself is served to anyone who joins the hotspot, and
   every `/api/*` route requires the 4-digit pair code shown on the device
   screen. Missing or wrong codes return `403`; the code is regenerated each
-  time `WEB CTRL` opens. After 8 wrong codes in a row, pairing locks with an
-  exponential delay (30 s, 60 s, 120 s, 240 s, 480 s, capped at 15 min) and
-  the lockout rotates the pair code. The connection is plain HTTP, not TLS,
-  and a 4-digit code is not multi-factor authentication. Change the default
-  hotspot password before using the dashboard around other people.
+  time `WEB CTRL` opens. After 8 wrong codes in a row from one client, that
+  client gets an exponential lockout (30 s, 60 s, 120 s, 240 s, 480 s, capped
+  at 15 min); the pair code is not rotated, and the correct code still works
+  and resets that client's failure count. The connection is plain HTTP, not
+  TLS, and a 4-digit code is not multi-factor authentication. Change the
+  default hotspot password before using the dashboard around other people.
 - **Assessment portals:** Evil Portal modes deliberately raise an access point
   for authorized captive-portal testing. Those APs are open or use a WPA2 key
   (saved or typed) for a clone, and client traffic reaches the board's local
@@ -46,8 +47,10 @@ explicit, written permission to assess.
   and RGB LED settings (`cydset`), theme (`cydlook`), hotspot password
   (`cydweb/pass`), failed Pass Test BSSIDs (`cydpasstest/fail`) and game bests
   (`cydgame`). The live capture rail and portal visitor tables are RAM-only for
-  the current session. Cydra has no cloud account, telemetry, or upload
-  service; credential values never leave the board.
+  the current session. Cydra has no cloud account, telemetry, or external
+  upload, and never writes credential values to SD or serial in default
+  builds; captured values are visible on the device and through the local
+  pair-gated dashboard over plain HTTP.
 - **SD card:** the device SD browser and the dashboard SD file browser
   (`/api/sd`, `/api/sd/file`, `/api/sd/raw`, pair-gated) read and manage files
   already on the card. `/cyd-log.txt` receives only a session marker:
@@ -62,10 +65,10 @@ explicit, written permission to assess.
 - **No telemetry:** Cydra does not phone home, upload data, or contact any
   service outside the local network you point it at.
 
-## Hardening in 0.5.x
+## Hardening in 0.6.x
 
-- Dashboard pairing uses exponential lockout with pair-code rotation on
-  lockout.
+- Dashboard pairing uses a per-client exponential lockout without pair-code
+  rotation; a correct code always works.
 - Pair-gated SD endpoints canonicalize relative paths (rejecting absolute
   paths, backslashes, control bytes, `..` segments and overlong paths), cap
   listings at 100 entries, detect binary previews, sanitize download filenames

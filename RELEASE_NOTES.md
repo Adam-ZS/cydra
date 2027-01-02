@@ -1,13 +1,13 @@
-# Cydra v0.5.0
+# Cydra v0.6.0
 
-![Cydra banner](docs/banner.png)
+![Cydra Field Lens banner](docs/banner.svg)
 
-Cydra v0.5.0 is the field-console release. Evil Twin gains a router-update
-captive flow, saved or typed WPA2 keys, repaired DNS/DHCP ordering and deauth
-that no longer trips over its own guests. The beacon engine is rebuilt for
-modern iOS scanning, the dashboard becomes a mobile-first console with an SD
-file browser, and the board picks up status LED, auto-brightness, screensaver,
-field apps, touch gestures and high scores.
+Cydra v0.6.0 is the input and reliability release. It fixes touch and tap
+handling across the device UI, repairs the header X/back target, the Evil
+Twin network picker, the BLE SPAM picker, scrolling info screens and the Pass
+Test cache, hardens the web dashboard, and replaces the single-scene ocean
+screensaver with a rotating six-scene ASCII screensaver on a selectable idle
+timeout.
 
 **Authorized testing only.** Use Cydra only on networks and devices you own or
 have explicit written permission to assess. Wireless transmission is regulated
@@ -16,42 +16,69 @@ you operate.
 
 ## Highlights
 
-- **Evil Twin, finished.** `CAPTIVE CLONE` and `DEAUTH CLONE` build a full clone
-  with the exact target SSID and BSSID. A secured target with a saved WPA2 key
-  now offers `WPA2 SAVED KEY` first (with `OPEN AP` as fallback); without a
-  saved key, `CLONE AUTH` offers `OPEN AP - NO KEY` or `ENTER WPA2 KEY`. The
-  dashboard's style 4 accepts a typed passphrase or the saved key and falls
-  back to the open full clone. Clone captures now use a router firmware-update
-  page ("Firmware Update Required" / "INSTALL UPDATE") with a matching
-  "Firmware update complete" success page.
-- **DNS/DHCP repaired and deauth continuity hardened.** DNS setup stops the
-  DHCP server, writes DNS, sets option 6 and restarts DHCP; portal start aborts
-  if the AP IP is still `0.0.0.0`; DNS TTL is 60 s so iOS keeps the captive
-  address alive; clone client timeout is 3600 s. Deauth protects phones that are
-  joining (600 ms assoc/auth guard, 1.2 s recent-join grace), re-polls the
-  station list before every kick, never kicks a guest, and keeps DNS/HTTP and
-  STOP taps responsive inside bursts.
-- **iOS beacon engine.** `BEACON SPAM` gains a `NAME SET` picker (ALL, ARABIC
-  ONLY, ENGLISH ONLY, REALISTIC, RANDOM MIX) over Arabic, English and
-  real-world SSID pools. Beacons advertise a WPA2-PSK/CCMP RSN IE, stable
-  FNV-1a BSSIDs, 100 TU, rotating TSF and park on channels 6/1/11 for 2.8 s.
-  The dashboard beacon engine uses the same RSN/hash scheme and channel
-  parking.
-- **Mobile dashboard + SD file browser.** The phone dashboard is now a
-  bottom-tab layout (Scan, Attack, Portal, Tools, Device) with modals, toasts
-  and a brightness slider. A new SD card card browses folders, previews text
-  files (first/last 4 KB, binary notice) and downloads files, all behind the
-  4-digit pair code and canonical path checks.
-- **Board extras.** On the confirmed 2.8" CYD: RGB status LED (GPIO 4/16/17)
-  with boot, idle, scan, portal and error patterns, plus LDR auto-brightness
-  (GPIO 34) and a `SCREENSAVER` timeout (OFF / 30 s / 1 m / 3 m) that wakes on
-  first tap or BOOT. New `FIELD APPS`: Stopwatch, Timer, Dice, Password Gen.
-  `GAMES` adds a `HIGH SCORES` board.
-- **Touch, UI and themes.** New XPT2046 driver with median filtering, pressure
-  gating, jitter hysteresis, release debounce, long-press and swipe helpers,
-  plus touch diagnostics. Themes gain layered soft surfaces, shaped chrome,
-  animated mascots, a redesigned boot splash and preview cards in the picker.
-  Twenty themes keep their saved indices.
+- **Touch and input reliability.** The XPT2046 driver now clocks conversions
+  with IRAM direct-GPIO register writes at a 1 us half-period (about 50 us per
+  read) and holds a 400 ms tap latch after release. Modal, picker and detail
+  screens moved off the old blocking wait loop onto the shared `UI::waitTap`
+  path, which redraws on wake and swallows the wake tap. Games, field apps and
+  the SD browser now track press and release edges so taps are not lost to
+  latch clears or loop timing.
+- **Header X/back.** The back button hit box follows the drawn X rectangle
+  plus 6 px of finger slop instead of accepting the whole header band.
+  `waitTap`, `exitRequested`, `backTapped` and menus share the same check, so
+  X works on every screen that draws it and the header band no longer exits a
+  tool by accident. On the `WEB CTRL` dashboard the header draws no X; exit
+  with BOOT or STOP.
+- **Evil Twin network picker.** Network selection was rebuilt on `waitTap`.
+  Row 0 taps register, the scroll arrow bands cover the right edge
+  (W-32..W-8), scrolling works on long lists and all four callers use the new
+  path. The portal capture rail is now a scrollable, newest-first feed of
+  captures and visitor visits with the latest capture pinned in a `NEW PASS`
+  card, a page counter and auto-reset to the top on each new capture.
+- **BLE SPAM picker.** The device-type picker (`IPHONE`, `ANDROID`,
+  `SAMSUNG`, `SWIFTPAIR`, `EVERYTHING`) now uses the shared wait path,
+  redraws after wake, starts the selected mode on tap, advances modes on tap
+  while running and exits on X.
+- **Scrolling info screens.** System Info pages by a vertical swipe of 36 px
+  or more, by tapping the page content, or with the right gutter; page dots
+  and a footer hint show the two pages. About stays a single page. The
+  BLE scan list also processes row and gutter taps correctly again.
+- **Rotating ASCII screensaver.** `SYSTEM -> SCREENSAVER` drives the
+  screensaver directly on both boards with OFF (default), 30 seconds, 1 minute
+  and 3 minutes stored in `cydset/idle`; the legacy 10 s idle dimmer was
+  retired. When the timeout elapses the panel enters a dimmed rotating ASCII
+  gallery with six animated scenes (ocean, party parrot, matrix rain, warp
+  starfield, spinning donut, walking turtle). A new random scene that never
+  repeats the current one starts every 15 s with no clock; the backlight is
+  capped at 36, and the first tap or BOOT restores the exact pre-screensaver
+  brightness and is swallowed.
+- **Pass Test cache.** Pass Test now shares one key list between the device
+  and the dashboard and stores per-pair results in `cydpasstest/tft` and
+  `cydpasstest/web` as bounded `M`/`H` tokens. Both surfaces read the merged
+  cache without clobbering each other, skipped pairs are counted and shown,
+  cache clear works from both surfaces, and clearing captured logins forgets
+  hits. This fixes stale single-string fail caches that skipped open networks
+  or let one surface overwrite the other.
+- **Web dashboard hardening.** Credential values escape CR and LF (and decode
+  them back), portal login password posts accept only printable characters,
+  `/api/pass` reports a failed NVS write, WPS copies SSIDs up to the 32-byte
+  field limit and checks config errors, and `FastWebServer` frees request
+  buffers in its destructor and `close()`. Pairing now uses a per-client
+  lockout table: 8 wrong codes from one client cost 30 s, then 60, 120, 240,
+  480 and 900 s (15 min cap). The pair code is not rotated, the correct code
+  always works and resets that client, and other clients are unaffected.
+- **Stability and performance.** Wait loops no longer sample touch on every
+  tick, the ocean screensaver redraws only dirty regions with
+  `startWrite`/`endWrite`, the Arduino loop task stack is raised to 12 KB for
+  portal and HTTP work, and client sniffer and association flags use critical
+  sections plus an atomic pending flag. The shared `platformio.ini` base
+  environment keeps panel flags isolated per board.
+- **Documentation and tests.** Added the host-side rotation test
+  `tools/test_screensaver_rot.cpp` (15 s boundary, wrap-safe timing, phase
+  anchoring, seeding, no-repeat scene picker and printable ASCII scene check).
+  Architecture, FAQ, hardware, testing and security docs were updated for the
+  current behavior, including BLE SPAM mode names, SD preview limits, SD
+  mount failure text and the Field Lens README banner.
 
 ## Feature list
 
@@ -69,26 +96,28 @@ you operate.
 - **Survey and recon:** `WI-FI SCAN` blocking 2.4 GHz sweep with row detail
   overlay, `PROBE SNIFF`, `CHANNEL MAP`, `DEAUTH IDS`, `OPEN WIFI`,
   `WPS SCAN`, `WPS CAPTURE` with M1-M8 rail and registrar public key, and
-  `PASS TEST` with shared failed-BSSID cache and `SAVED CREDS`.
+  `PASS TEST` with shared per-pair cache and `SAVED CREDS`.
 
 ### Dashboard (`CYDRA-CONTROL`, port 8080)
 - Mobile tab layout, live status strip (mode, channel, frames), 13-channel
   bars, scan/select target, active radio tests, portal styles 0-4, Pass Test
   (12 keys), WPS scan/capture, Saved Credentials, SD file browser/preview/
   download, session marker, brightness, hotspot password, Snake and screen FX.
-- Pairing on every `/api/*` route, exponential lockout (30 s up to 15 min)
-  with pair-code rotation on lockout, bounded HTTP request/response handling.
+- Pairing on every `/api/*` route, per-client exponential lockout (30 s up to
+  15 min) without code rotation, a valid code always accepted, bounded HTTP
+  request/response handling.
 
 ### Device extras and tools
 - `FIELD APPS`: `STOPWATCH`, `TIMER`, `DICE`, `PASSWORD GEN`.
 - `GAMES`: `SNAKE`, `ORBIT`, `MATRIX`, `PONG`, `REACTION`, `MEMORY`,
   `HIGH SCORES`.
 - `TOOLS`: `SD CARD` with on-device rename/delete/new folder/info, BLE scan
-  with device detail, `BLE SPAM` (APPLE / FASTPAIR / SWIFTPAIR / ALL),
-  `BLE KEYS` HID keyboard with shift/caps layer, display and touch tests.
+  with device detail, `BLE SPAM` (`IPHONE` / `ANDROID` / `SAMSUNG` /
+  `SWIFTPAIR` / `EVERYTHING`), `BLE KEYS` HID keyboard with shift/caps layer,
+  display and touch tests.
 - `SYSTEM`: two-page `SYSTEM INFO`, `ABOUT`, `THEME` (20 themes), `BRIGHTNESS`,
-  `WEB CTRL`, `WEB PASS`, `SCREENSAVER`, `AUTO-BRIGHT`, `STATUS LED`,
-  `DEEP SLEEP`, `REBOOT`.
+  `WEB CTRL`, `WEB PASS`, `SCREENSAVER` (OFF / 30 s / 1 min / 3 min),
+  `AUTO-BRIGHT`, `STATUS LED`, `DEEP SLEEP`, `REBOOT`.
 - `BLE`: scan, advertising stress test, HID keyboard. No BLE deauth, GATT
   sniffing or jamming.
 
@@ -112,8 +141,12 @@ you operate.
 - **Clean state:** `esptool.py --chip esp32 --port PORT erase_flash` wipes NVS
   (calibration, theme, password, saved credentials, scores) before reflashing.
 - **After upgrading:** existing theme indices 0-19 and saved NVS keys are
-  preserved. If you use the dashboard, change the default `cydra123` hotspot
-  password from `SYSTEM -> WEB PASS` before using it around other people.
+  preserved. Pass Test cache keys changed to per-surface per-pair tokens under
+  `cydpasstest/tft` and `cydpasstest/web`; the old `cydpasstest/fail` string is
+  ignored and can be cleared from the Pass Test screen. The screensaver
+  defaults to OFF until a timeout is selected in `SYSTEM -> SCREENSAVER`. If
+  you use the dashboard, change the default `cydra123` hotspot password from
+  `SYSTEM -> WEB PASS` before using it around other people.
 - **Checksums:** verify downloaded images against the attached `SHA256SUMS`
   asset (`sha256sum -c SHA256SUMS`) before flashing.
 
@@ -137,9 +170,10 @@ you operate.
   new build flags.
 - **WPS:** many modern APs disable WPS or reject registrar handshakes. PIN
   recovery is offline with `pixiewps` using fields shown on screen only.
-- **SD cards:** FAT32, 32 GB or less. The dashboard SD browser previews text
-  files up to the first and last 4 KB and downloads files over the local
-  hotspot; it is not a general-purpose file server.
+- **SD cards:** FAT32, 32 GB or less. The dashboard SD browser checks the
+  first and last 4 KB for binary content, previews only the last ~4 KB of
+  larger text files and downloads files over the local hotspot; it is not a
+  general-purpose file server.
 - **Dashboard security model:** plain HTTP on the local hotspot with a 4-digit
   pair code is not multi-factor authentication. Change the default AP password
   and only use the dashboard on your own equipment.
@@ -150,12 +184,19 @@ you operate.
 ## Verification
 
 CI builds both `cyd28` and `cyd35` environments cleanly on pushes and pull
-requests. The build check does not exercise radio, display, touch, SD or BLE
-hardware. Treat features as verified only on the board and firmware you tested;
-report the board, environment, flash method and results (hardware-verified,
-untested, or failed) when opening an issue or pull request. Security issues in
-Cydra itself should be reported privately as described in
-[SECURITY.md](SECURITY.md).
+requests. The host rotation test can be run with:
+
+```bash
+g++ -std=gnu++11 -I firmware/cydra tools/test_screensaver_rot.cpp -o /tmp/ss_rot_test
+/tmp/ss_rot_test firmware/cydra/ss_scenes.h
+```
+
+The builds and host test do not exercise radio, display, touch, SD or BLE
+hardware. Treat features as verified only on the board and firmware you
+tested; report the board, environment, flash method and results
+(hardware-verified, untested, or failed) when opening an issue or pull
+request. Security issues in Cydra itself should be reported privately as
+described in [SECURITY.md](SECURITY.md).
 
 ## Documentation and assets
 
@@ -167,11 +208,11 @@ Cydra itself should be reported privately as described in
   [docs/HARDWARE.md](docs/HARDWARE.md): module map, NVS layout, pinout and
   hardware caveats.
 - [docs/TESTING.md](docs/TESTING.md): build matrix, static checks, hardware
-  test matrix.
+  test matrix and the host screensaver rotation test.
 - [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md):
   contribution rules and private vulnerability reporting.
-- Artwork: `docs/banner.png` (above), `docs/dashboard-mockup.svg`,
-  `docs/device-trio.png`, `docs/theme_gallery.svg`,
-  `docs/evil-twin-flow.svg`, `docs/workflow.svg`, `docs/architecture.svg`.
-  Theme previews: `docs/theme_preview_dolphin.svg` and
-  `docs/theme_preview_shark.svg`.
+- Artwork: `docs/banner.svg` (above), `docs/banner.png`,
+  `docs/dashboard-mockup.svg`, `docs/device-trio.png`,
+  `docs/theme_gallery.svg`, `docs/evil-twin-flow.svg`, `docs/workflow.svg`,
+  `docs/architecture.svg`. Theme previews: `docs/theme_preview_dolphin.svg`
+  and `docs/theme_preview_shark.svg`.

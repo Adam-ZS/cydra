@@ -270,39 +270,29 @@ bool ssActive(UI &ui, uint32_t ms = 8) {
 bool ssJustWoke(UI &ui) {
   if (!ui.screensaverJustWoke()) return false;
   ui.waitRelease(500);
+  ui.touch().clearLatch();
   return true;
 }
 
-// Non-blocking tap wait for modal/static screens: unlike UI::waitTap this
-// keeps ticking the screensaver and returns SS_WAIT_WOKE so the caller can
-// repaint its screen before waiting again.
-enum { SS_WAIT_BACK = 0, SS_WAIT_TAP = 1, SS_WAIT_WOKE = 2 };
+// Blocking tap wrapper on the shared UI::waitTap path. Returns BACK for
+// header X/BOOT, TAP for a real tap; a screensaver wake repaints and re-arms.
+enum { SS_WAIT_BACK = 0, SS_WAIT_TAP = 1 };
 
-int ssWaitTap(UI &ui, int &x, int &y, bool allowBoot = true) {
-  uint32_t held = millis();
-  while (ui.touch().pressed() && millis() - held < 500) delay(10);
-  ui.touch().clearLatch();
+template <typename F>
+int ssWaitTapDraw(UI &ui, int &x, int &y, bool allowBoot, F redraw) {
   for (;;) {
-    if (ssActive(ui, 8)) continue;
-    if (ssJustWoke(ui)) return SS_WAIT_WOKE;
-    if (allowBoot && digitalRead(0) == LOW) {
-      delay(25);
-      if (digitalRead(0) == LOW) {
-        while (digitalRead(0) == LOW) delay(10);
-        return SS_WAIT_BACK;
-      }
-    }
     int tx = 0, ty = 0;
-    if (ui.touch().takeTap(tx, ty)) {
-      ui.touch().clearLatch();
-      uint32_t rel = millis();
-      while (ui.touch().pressed() && millis() - rel < 1500) delay(8);
-      ui.touch().clearLatch();
+    if (ui.waitTap(tx, ty, allowBoot)) {
       x = tx;
       y = ty;
       return ui.isBack(tx, ty) ? SS_WAIT_BACK : SS_WAIT_TAP;
     }
-    delay(8);
+    if (ui.screensaverJustWoke()) {
+      ui.touch().clearLatch();
+      redraw();
+      continue;
+    }
+    return SS_WAIT_BACK;
   }
 }
 
@@ -549,7 +539,7 @@ void wifiScan(UI &ui) {
       snprintf(rbuf, sizeof(rbuf), "%d dBm  (%s)", rssi, q);
       uint16_t rc = rssi > -60 ? C_GOOD : (rssi > -75 ? C_ACCENT : C_BAD);
 
-      for (;;) {
+      auto drawDetail = [&]() {
         ui.paintBackground();
         ui.header("NETWORK", true);
         const int dTop = 38, dBot = H - FOOTER_H - 4;
@@ -594,9 +584,10 @@ void wifiScan(UI &ui) {
           t.drawString(fitv, vx, y + (rh - 8 * vsz) / 2, vsz);
         }
         ui.footer("TAP / X = CLOSE");
-        int tx, ty;
-        if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
-      }
+      };
+      drawDetail();
+      int tx = 0, ty = 0;
+      ssWaitTapDraw(ui, tx, ty, true, drawDetail);
     };
 
     drawList();
@@ -827,7 +818,7 @@ void bleScan(UI &ui) {
     }
     portEXIT_CRITICAL(&gBleRowsMux);
     if (!ok) return;
-    for (;;) {
+    auto drawDetail = [&]() {
       ui.paintBackground();
       ui.header("BLE DEVICE", true);
       const int dTop = 38;
@@ -887,15 +878,18 @@ void bleScan(UI &ui) {
       drawWrapped(t, d.mfr[0] ? d.mfr : "none", rx + pad, y + 15, innerW / 6, 2,
                   11, C_AMBER, C_PANEL);
       ui.footer("TAP / X = CLOSE");
-      int tx, ty;
-      if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
-    }
+    };
+    drawDetail();
+    int tx = 0, ty = 0;
+    ssWaitTapDraw(ui, tx, ty, true, drawDetail);
   };
 
   snapshot();
   drawScreen();
   uint32_t lastGen = gBleRowsGen;
   uint32_t lastPoll = 0;
+  int lastX = -1, lastY = -1;
+  bool wasDown = false;
 
   for (;;) {
     if (ssActive(ui)) continue;   // scan callbacks keep filling gBleRows
@@ -905,18 +899,29 @@ void bleScan(UI &ui) {
       lastGen = gBleRowsGen;
       lastPoll = millis();
       ui.touch().clearLatch();
+      wasDown = false;
+      lastX = -1;
+      lastY = -1;
       continue;
     }
     if (ui.exitRequested(false)) break;
     int x = 0, y = 0;
-    if (ui.touch().takeTap(x, y)) {
-      if (m > rowsVisible && x >= W - GUT && y >= top - 4 && y < H - FOOTER_H) {
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      lastX = x;
+      lastY = y;
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      if (m > rowsVisible && lastX >= W - GUT && lastY >= top - 4 &&
+          lastY < H - FOOTER_H) {
         first = (first + rowsVisible >= m) ? 0 : first + rowsVisible;
         snapshot();
         drawStatus();
         drawPage();
-      } else if (x >= rx && x < rx + rw && y >= y0 && y < y0 + gridH) {
-        int rel = y - y0;
+      } else if (lastX >= rx && lastX < rx + rw && lastY >= y0 &&
+                 lastY < y0 + gridH) {
+        int rel = lastY - y0;
         int row = rel / (rowH + rgap);
         int inRow = rel - row * (rowH + rgap);
         if (row >= 0 && row < rowsVisible && inRow < rowH && first + row < m) {
@@ -928,6 +933,8 @@ void bleScan(UI &ui) {
           drawScreen();
         }
       }
+      lastX = -1;
+      lastY = -1;
     }
     uint32_t now = millis();
     if (now - lastPoll >= 250) {
@@ -1015,11 +1022,7 @@ void bleSpam(UI &ui) {
   uint8_t mode = lastMode;
   for (;;) {
     int tx = 0, ty = 0;
-    int r = ssWaitTap(ui, tx, ty, true);
-    if (r == SS_WAIT_WOKE) {
-      drawPicker(lastMode);
-      continue;
-    }
+    int r = ssWaitTapDraw(ui, tx, ty, true, [&]() { drawPicker(lastMode); });
     if (r != SS_WAIT_TAP) return;
     if (ty < ptop || ty >= ptop + ppitch * (int)kModeCount) continue;
     int i = (ty - ptop) / ppitch;
@@ -1196,18 +1199,23 @@ void bleSpam(UI &ui) {
   drawCount();
   drawSub(lastWhich);
   uint32_t lastTick = 0;
+  bool wasDown = false;
 
   for (;;) {
     bool ss = ssActive(ui);
     if (!ss) {
       if (ui.screensaverJustWoke()) {
+        ui.touch().clearLatch();
         redraw();
         lastTick = millis();
+        wasDown = false;
         continue;
       }
       if (ui.exitRequested(false)) break;
       int x = 0, y = 0;
-      if (ui.touch().takeTap(x, y)) {
+      bool down = ui.touch().read(x, y);
+      if (down && !wasDown) {
+        wasDown = true;
         mode = (uint8_t)((mode + 1) % kModeCount);
         allIdx = 0;
         drawMode();
@@ -1215,6 +1223,8 @@ void bleSpam(UI &ui) {
         drawSub(lastWhich);
         drawCount();
         lastTick = millis();
+      } else if (!down) {
+        wasDown = false;
       }
     }
     uint32_t now = millis();
@@ -1409,7 +1419,7 @@ void systemInfo(UI &ui) {
       t.setTextColor(C_TEXT, C_PANEL);
       t.drawString(fitv, vcol, ty, 1);
     }
-    // Right-rail pager: 2 pages, tap the gutter to flip.
+    // Right-rail pager + page dots: content tap or vertical swipe flips.
     int cxg = W - GUT / 2;
     int gy0 = topI, gy1 = topI + (nrows - 1) * pitchI + chI;
     t.fillTriangle(cxg - 5, gy0 + 9, cxg + 5, gy0 + 9, cxg, gy0 + 1,
@@ -1424,25 +1434,52 @@ void systemInfo(UI &ui) {
     if (knobH > trackH) knobH = trackH;
     int knobY = p == 0 ? trackY : trackY + trackH - knobH;
     t.fillRoundRect(cxg - 2, knobY, 4, knobH, 2, C_AMBER);
+    for (int d = 0; d < 2; d++) {
+      int dx = W / 2 - 6 + d * 12;
+      t.fillCircle(dx, H - FOOTER_H - 1, 2, d == p ? C_AMBER : C_PANEL2);
+    }
     char foot[64];
-    snprintf(foot, sizeof(foot), "TAP SIDE = PAGE %d/2   X / BOOT = BACK",
+    snprintf(foot, sizeof(foot), "SWIPE/TAP = PAGE %d/2   X / BOOT = BACK",
              p + 1);
     ui.footer(foot);
   };
 
   drawPage(0);
+  bool wasDown = false, dragged = false;
+  int lastY = 0, startY = 0;
   for (;;) {
-    int x = 0, y = 0;
-    int r = ssWaitTap(ui, x, y, true);
-    if (r == SS_WAIT_WOKE) {
+    if (ssActive(ui)) continue;
+    if (ssJustWoke(ui)) {
       drawPage(page);
+      wasDown = false;
       continue;
     }
-    if (r != SS_WAIT_TAP) break;
-    if (x >= W - GUT) {
-      page ^= 1;
-      drawPage(page);
+    if (ui.exitRequested(false)) break;
+    int x = 0, y = 0;
+    bool down = ui.touch().read(x, y);
+    if (down) {
+      if (!wasDown) {
+        startY = y;
+        dragged = false;
+      }
+      lastY = y;
+      if (abs(y - startY) >= 36) dragged = true;
+      wasDown = true;
+    } else if (wasDown) {
+      wasDown = false;
+      if (lastY < topI) continue;
+      if (dragged || abs(lastY - startY) >= 36) {
+        int np = lastY < startY ? 1 : 0;
+        if (np != page) {
+          page = np;
+          drawPage(page);
+        }
+      } else {
+        page ^= 1;
+        drawPage(page);
+      }
     }
+    delay(8);
   }
 }
 
@@ -1576,9 +1613,10 @@ void colorTest(UI &ui) {
     t.drawString("BOOT = back", W / 2, H / 2 + 24, 1);
 
     int x = 0, y = 0;
-    int r = ssWaitTap(ui, x, y, true);
-    if (r == SS_WAIT_WOKE) continue;   // repaint this colour, keep waiting
-    if (r != SS_WAIT_TAP) return;
+    if (!ui.waitTap(x, y, true)) {
+      if (ui.screensaverJustWoke()) continue;   // repaint this colour
+      return;
+    }
     if (x < 48 && y < HEADER_H) return;   // header X backs out, not advance
     i++;
   }
@@ -1589,7 +1627,7 @@ void about(UI &ui) {
   TFT_eSPI &t = ui.tft();
   int W = t.width();
 
-  for (;;) {
+  auto paint = [&]() {
     ui.paintBackground();
     ui.header("ABOUT");
 
@@ -1618,9 +1656,10 @@ void about(UI &ui) {
     ui.drawAperture(W - 78, 140, 1);
 
     ui.footer("BOOT = BACK");
-    int x = 0, y = 0;
-    if (ssWaitTap(ui, x, y, true) != SS_WAIT_WOKE) break;
-  }
+  };
+  paint();
+  int x = 0, y = 0;
+  ssWaitTapDraw(ui, x, y, true, paint);
 }
 
 // ---------------------------------------------------------------------------
@@ -1643,13 +1682,13 @@ struct TouchTracker {
       x = sx;
       y = sy;
       lastSeen = millis();
-      upSeen = false;
       synth = false;
-      if (!down) {
+      // A press during the post-release grace window is a new tap, not a hold.
+      if (!down || upSeen) {
         down = true;
         fresh = true;
       }
-      ui.touch().clearLatch();
+      upSeen = false;
       return true;
     }
     if (down) {
@@ -1661,6 +1700,11 @@ struct TouchTracker {
       if (!upSeen) {
         upSeen = true;
         upAt = millis();
+        // Leave a back-button latch for exitRequested/isBack; drop any other
+        // latch so the release cannot replay as a synthesized tap.
+        int lx, ly;
+        if (ui.touch().peekLatch(lx, ly) && !ui.isBack(lx, ly))
+          ui.touch().clearLatch();
       }
       if (millis() - upAt >= 45) {
         down = false;
@@ -1978,6 +2022,7 @@ void snake(UI &ui) {
           ui.waitRelease(600);
           firstOver = false;
         }
+        wasDown = false;
         bool retry = false;
         for (;;) {
           if (ssActive(ui)) continue;
@@ -1988,7 +2033,11 @@ void snake(UI &ui) {
             return;
           }
           int x = 0, y = 0;
-          if (ui.touch().takeTap(x, y)) {
+          bool down = ui.touch().read(x, y);
+          if (down) {
+            wasDown = true;
+          } else if (wasDown) {
+            wasDown = false;
             retry = true;
             break;
           }
@@ -2216,6 +2265,7 @@ void orbit(UI &ui) {
         ui.waitRelease(600);
         firstOver = false;
       }
+      wasDown = false;
       bool retry = false;
       for (;;) {
         if (ssActive(ui)) continue;
@@ -2226,7 +2276,11 @@ void orbit(UI &ui) {
           return;
         }
         int x = 0, y = 0;
-        if (ui.touch().takeTap(x, y)) {
+        bool down = ui.touch().read(x, y);
+        if (down) {
+          wasDown = true;
+        } else if (wasDown) {
+          wasDown = false;
           retry = true;
           break;
         }
@@ -2545,6 +2599,8 @@ void sdFiles(UI &ui) {
       ui.footer(autoRetry ? "AUTO-RETRY  TAP RETRY  X/BOOT = BACK"
                           : "TAP RETRY / EXIT   X / BOOT = BACK");
       uint32_t deadline = millis() + 1200;
+      bool wasDown = false;
+      int tapX = 0, tapY = 0;
       for (;;) {
         if (ssActive(ui)) continue;
         if (ssJustWoke(ui)) break;   // repaint the error panel
@@ -2554,11 +2610,21 @@ void sdFiles(UI &ui) {
         }
         if (autoRetry && (int32_t)(millis() - deadline) >= 0) return 1;
         int x = 0, y = 0;
-        if (ui.touch().takeTap(x, y) && y >= by && y < by + bh) {
-          if (x >= 20 && x < 20 + bw) return 1;
-          if (x >= W - 20 - bw && x < W - 20) {
-            settleExit(ui);
-            return 0;
+        bool down = ui.touch().read(x, y);
+        if (down) {
+          if (!wasDown) {
+            tapX = x;
+            tapY = y;
+          }
+          wasDown = true;
+        } else if (wasDown) {
+          wasDown = false;
+          if (tapY >= by && tapY < by + bh) {
+            if (tapX >= 20 && tapX < 20 + bw) return 1;
+            if (tapX >= W - 20 - bw && tapX < W - 20) {
+              settleExit(ui);
+              return 0;
+            }
           }
         }
         delay(8);
@@ -2963,11 +3029,17 @@ void sdFiles(UI &ui) {
   const uint16_t lipSd = ui.shade(C_BG, -26);
   auto actionMenu = [&](const char *name, bool entryDir) -> int {
     const bool has = name != nullptr;
-    for (;;) {
+    const int gapB = 6;
+    const int btnH = bigS ? 38 : 30;
+    const int bx = rxSd + padSd, bw = rwSd - 2 * padSd;
+    const int colW = (bw - gapB) / 2;
+    const int cy = 38;
+    const int chh = bigS ? 42 : 34;
+    const int by = cy + chh + gapB;
+    const int y2 = by + btnH + gapB, y3 = y2 + btnH + gapB;
+    auto drawSheet = [&]() {
       ui.paintBackground();
       ui.header("ACTIONS", true);
-      const int cy = 38;
-      const int chh = bigS ? 42 : 34;
       softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_GREEN_DIM, lipSd);
       char fitNm[48];
       fitFont2(t, has ? name : "New folder", fitNm, sizeof(fitNm),
@@ -2984,12 +3056,6 @@ void sdFiles(UI &ui) {
         sdFitPathTail(path, pf, sizeof(pf), (rwSd - padSd * 2) / 6);
         t.drawString(pf, rxSd + padSd, cy + (bigS ? 26 : 21), 1);
       }
-      const int gapB = 6;
-      const int btnH = bigS ? 38 : 30;
-      const int bx = rxSd + padSd, bw = rwSd - 2 * padSd;
-      const int colW = (bw - gapB) / 2;
-      const int by = cy + chh + gapB;
-      const int y2 = by + btnH + gapB, y3 = y2 + btnH + gapB;
       if (has) {
         ui.button(bx, by, colW, btnH, "INFO", 0, 2);
         ui.button(bx + colW + gapB, by, colW, btnH, "RENAME", 0, 2);
@@ -3001,37 +3067,43 @@ void sdFiles(UI &ui) {
         ui.button(bx, by + btnH + gapB, bw, btnH, "CANCEL", 0, 2);
       }
       ui.footer("TAP = CHOOSE   X / BOOT = CANCEL");
-      for (;;) {
-        int tx, ty;
-        int r = ssWaitTap(ui, tx, ty, true);
-        if (r == SS_WAIT_WOKE) break;
-        if (r != SS_WAIT_TAP) return -1;
-        if (has) {
-          if (ty >= by && ty < by + btnH) {
-            if (tx >= bx && tx < bx + colW) return 0;
-            if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 1;
-          } else if (ty >= y2 && ty < y2 + btnH) {
-            if (tx >= bx && tx < bx + colW) return 2;
-            if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 3;
-          } else if (ty >= y3 && ty < y3 + btnH) {
-            if (tx >= bx && tx < bx + bw) return -1;
-          }
-        } else {
-          if (ty >= by && ty < by + btnH && tx >= bx && tx < bx + bw) return 3;
-          int cy2 = by + btnH + gapB;
-          if (ty >= cy2 && ty < cy2 + btnH && tx >= bx && tx < bx + bw) return -1;
+    };
+    drawSheet();
+    for (;;) {
+      int tx = 0, ty = 0;
+      int r = ssWaitTapDraw(ui, tx, ty, true, drawSheet);
+      if (r != SS_WAIT_TAP) return -1;
+      if (has) {
+        if (ty >= by && ty < by + btnH) {
+          if (tx >= bx && tx < bx + colW) return 0;
+          if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 1;
+        } else if (ty >= y2 && ty < y2 + btnH) {
+          if (tx >= bx && tx < bx + colW) return 2;
+          if (tx >= bx + colW + gapB && tx < bx + 2 * colW + gapB) return 3;
+        } else if (ty >= y3 && ty < y3 + btnH) {
+          if (tx >= bx && tx < bx + bw) return -1;
         }
+      } else {
+        if (ty >= by && ty < by + btnH && tx >= bx && tx < bx + bw) return 3;
+        int cy2 = by + btnH + gapB;
+        if (ty >= cy2 && ty < cy2 + btnH && tx >= bx && tx < bx + bw) return -1;
       }
     }
   };
 
   // Delete confirmation: CANCEL is the left/default button, DELETE right.
   auto confirmDelete = [&](const char *name, bool dir) -> bool {
-    for (;;) {
+    const int cy = 44;
+    const int chh = bigS ? 96 : 76;
+    const int bh = bigS ? 40 : 34;
+    const int gapB = 6;
+    const int bw2 = (rwSd - 2 * padSd - gapB) / 2;
+    const int by = cy + chh + 8;
+    const int bx0 = rxSd + padSd, bx1 = bx0 + bw2 + gapB;
+    const int bx1w = rxSd + rwSd - padSd - bx1;
+    auto drawConfirm = [&]() {
       ui.paintBackground();
       ui.header("DELETE", true);
-      const int cy = 44;
-      const int chh = bigS ? 96 : 76;
       softCard(t, rxSd, cy, rwSd, chh, 8, C_PANEL, C_BAD, lipSd);
       t.setTextDatum(TL_DATUM);
       t.setTextColor(C_BAD, C_PANEL);
@@ -3044,24 +3116,18 @@ void sdFiles(UI &ui) {
                dir ? "Remove this empty folder?" : "Delete this file permanently?");
       ui.textFit(msg, fitMsg, sizeof(fitMsg), rwSd - padSd * 2, 1);
       t.drawString(fitMsg, rxSd + padSd, cy + (bigS ? 38 : 32), 1);
-      const int bh = bigS ? 40 : 34;
-      const int gapB = 6;
-      const int bw2 = (rwSd - 2 * padSd - gapB) / 2;
-      const int by = cy + chh + 8;
-      const int bx0 = rxSd + padSd, bx1 = bx0 + bw2 + gapB;
-      const int bx1w = rxSd + rwSd - padSd - bx1;
       ui.button(bx0, by, bw2, bh, "CANCEL", 0, 2);
       ui.button(bx1, by, bx1w, bh, "DELETE", 0, 2);
       ui.footer("TAP TO CHOOSE   X / BOOT = CANCEL");
-      for (;;) {
-        int tx, ty;
-        int r = ssWaitTap(ui, tx, ty, true);
-        if (r == SS_WAIT_WOKE) break;
-        if (r != SS_WAIT_TAP) return false;
-        if (ty >= by && ty < by + bh) {
-          if (tx >= bx0 && tx < bx0 + bw2) return false;
-          if (tx >= bx1 && tx < bx1 + bx1w) return true;
-        }
+    };
+    drawConfirm();
+    for (;;) {
+      int tx = 0, ty = 0;
+      int r = ssWaitTapDraw(ui, tx, ty, true, drawConfirm);
+      if (r != SS_WAIT_TAP) return false;
+      if (ty >= by && ty < by + bh) {
+        if (tx >= bx0 && tx < bx0 + bw2) return false;
+        if (tx >= bx1 && tx < bx1 + bx1w) return true;
       }
     }
   };
@@ -3069,7 +3135,7 @@ void sdFiles(UI &ui) {
   // INFO overlay: full name (wrapped), type, size and path (wrapped).
   auto showInfo = [&](const char *name, bool entryDir, uint32_t size,
                       const char *full) -> void {
-    for (;;) {
+    auto drawInfo = [&]() {
       ui.paintBackground();
       ui.header("INFO", true);
       const int topI = 38;
@@ -3123,9 +3189,10 @@ void sdFiles(UI &ui) {
                     C_PANEL);
       }
       ui.footer("TAP / X = CLOSE");
-      int tx, ty;
-      if (ssWaitTap(ui, tx, ty, true) != SS_WAIT_WOKE) break;
-    }
+    };
+    drawInfo();
+    int tx = 0, ty = 0;
+    ssWaitTapDraw(ui, tx, ty, true, drawInfo);
   };
 
   // Returns 1 to redraw the browser, 0 to leave the module.
@@ -3229,6 +3296,8 @@ void sdFiles(UI &ui) {
         for (int r = 0; r < hexN && r < 8; r++) t.drawString(hexRows[r], 10, 104 + r * 11, 1);
         ui.button(6, saveY, W - 12, 24, "BACK", 0, 2);
         ui.footer("TAP BACK OR X / BOOT = BROWSER");
+        bool wasDown = false;
+        int tapX = 0, tapY = 0;
         for (;;) {
           if (ssActive(ui)) continue;
           if (ssJustWoke(ui)) break;
@@ -3244,8 +3313,17 @@ void sdFiles(UI &ui) {
             }
           }
           int x = 0, y = 0;
-          if (ui.touch().takeTap(x, y)) {
-            if (y >= saveY && y < saveY + 24 && x >= 6 && x < W - 6) {
+          bool down = ui.touch().read(x, y);
+          if (down) {
+            if (!wasDown) {
+              tapX = x;
+              tapY = y;
+            }
+            wasDown = true;
+          } else if (wasDown) {
+            wasDown = false;
+            if (tapY >= saveY && tapY < saveY + 24 && tapX >= 6 &&
+                tapX < W - 6) {
               settleExit(ui);
               return 1;
             }
@@ -3452,6 +3530,8 @@ void sdFiles(UI &ui) {
       ui.button(bx[2], saveY, bw4[2], 24, "NEXT", canNext ? 0 : 2, 2);
       ui.button(bx[3], saveY, bw4[3], 24, "LAST", canNext ? 0 : 2, 2);
       ui.footer("TAP TOP=PREV BOTTOM=NEXT  X/BOOT=BACK");
+      bool wasDown = false;
+      int tapX = 0, tapY = 0;
       for (;;) {
         if (ssActive(ui)) continue;
         if (ssJustWoke(ui)) break;
@@ -3467,7 +3547,17 @@ void sdFiles(UI &ui) {
           }
         }
         int px = 0, py = 0;
-        if (ui.touch().takeTap(px, py)) {
+        bool down = ui.touch().read(px, py);
+        if (down) {
+          if (!wasDown) {
+            tapX = px;
+            tapY = py;
+          }
+          wasDown = true;
+        } else if (wasDown) {
+          wasDown = false;
+          px = tapX;
+          py = tapY;
           int nvp = vp;
           if (py >= saveY && py < saveY + 24) {
             for (int i = 0; i < 4; i++) {
@@ -3510,12 +3600,15 @@ void sdFiles(UI &ui) {
   draw();
 
   uint32_t lastProbe = millis();
+  bool listWasDown = false;
+  int listTapX = 0, listTapY = 0;
   for (;;) {
     if (ssActive(ui)) continue;
     if (ssJustWoke(ui)) {
       draw();
       lastProbe = millis();
       ui.touch().clearLatch();
+      listWasDown = false;
       continue;
     }
     if (ui.exitRequested(false)) {
@@ -3558,6 +3651,7 @@ void sdFiles(UI &ui) {
       }
       ui.touch().clearLatch();
       ui.waitRelease(700);
+      listWasDown = false;
       if (!inList) continue;
       char selName[kSdMaxPath];
       selName[0] = 0;
@@ -3756,11 +3850,23 @@ void sdFiles(UI &ui) {
       draw();
       continue;
     }
-    int x = 0, y = 0;
-    if (!ui.touch().takeTap(x, y)) {
+    int rawX = 0, rawY = 0;
+    bool down = ui.touch().read(rawX, rawY);
+    if (down) {
+      if (!listWasDown) {
+        listTapX = rawX;
+        listTapY = rawY;
+      }
+      listWasDown = true;
       delay(6);
       continue;
     }
+    if (!listWasDown) {
+      delay(6);
+      continue;
+    }
+    listWasDown = false;
+    int x = listTapX, y = listTapY;
     int ax[3], aw[3];
     sdBarRects(W, 3, ax, aw);
     if (y >= saveY && y < saveY + 24) {
@@ -4522,9 +4628,10 @@ void themePick(UI &ui) {
     ui.footer(foot);
 
     int x = 0, y = 0;
-    int wr = ssWaitTap(ui, x, y, true);
-    if (wr == SS_WAIT_WOKE) continue;     // repaint the theme grid
-    if (wr != SS_WAIT_TAP) return;        // header X or BOOT
+    if (!ui.waitTap(x, y, true)) {
+      if (ui.screensaverJustWoke()) continue;   // repaint the theme grid
+      return;                                   // header X or BOOT
+    }
     if (x >= W - GUT) {                   // gutter: page the grid
       if (y < H / 2) {
         if (page > 0) page--;
@@ -4649,9 +4756,9 @@ void themePick(UI &ui) {
 
       for (;;) {
         int qx = 0, qy = 0;
-        int wr = ssWaitTap(ui, qx, qy, true);
-        if (wr == SS_WAIT_WOKE) break;   // repaint preview
-        if (wr != SS_WAIT_TAP) {         // header X or BOOT = cancel
+        if (!ui.waitTap(qx, qy, true)) {
+          if (ui.screensaverJustWoke()) break;   // outer loop repaints preview
+          // header X or BOOT = cancel
           themeApply(orig, false);
           uiPolishPalette();
           backToList = true;
@@ -5042,13 +5149,8 @@ void reaction(UI &ui) {
     stats("tap when the stage turns green", C_MUTED);
   };
   int x = 0, y = 0;
-  for (;;) {
-    drawReady();
-    int r = ssWaitTap(ui, x, y, true);
-    if (r == SS_WAIT_WOKE) continue;
-    if (r != SS_WAIT_TAP || ui.isBack(x, y)) return;
-    break;
-  }
+  drawReady();
+  if (ssWaitTapDraw(ui, x, y, true, drawReady) != SS_WAIT_TAP) return;
 
   for (;;) {
     if (ssActive(ui)) continue;
@@ -5177,13 +5279,8 @@ void reaction(UI &ui) {
       }
     };
 
-    for (;;) {
-      drawResult();
-      int r = ssWaitTap(ui, x, y, true);
-      if (r == SS_WAIT_WOKE) continue;
-      if (r != SS_WAIT_TAP || ui.isBack(x, y)) return;
-      break;
-    }
+    drawResult();
+    if (ssWaitTapDraw(ui, x, y, true, drawResult) != SS_WAIT_TAP) return;
   }
 }
 

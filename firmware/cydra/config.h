@@ -9,7 +9,7 @@
 // platformio.ini (driver, resolution, pins) in the library's User_Setup.h.
 // ---------------------------------------------------------------------------
 
-#define CYDRA_VERSION "0.5.0"
+#define CYDRA_VERSION "0.6.0"
 
 // --- Onboard extras, confirmed 2.8" CYD (ESP32-2432S028R) -----------------
 // Only the 2.8" build (TFT backlight GPIO 21) shares this pinout. The 3.5"

@@ -49,15 +49,14 @@ static void onStaGotIp(WiFiEvent_t event) {
   clockSyncArm();
 }
 
-// --- Idle dimmer, boot helpers, serial keys --------------------------------
+// Loop task runs Evil Portal/WebServer; the 8 KB default stack overflows there.
+// Overrides the weak getArduinoLoopTaskStackSize() in Arduino-ESP32 main.cpp.
+size_t getArduinoLoopTaskStackSize(void) { return 12288; }
+
+// --- Idle timeout, boot helpers, serial keys -------------------------------
 static volatile uint8_t gIdleIdx = 0;
-static volatile bool gIdleArmed = false;
-static volatile bool gIdleDim = false;
-static volatile uint32_t gIdleLast = 0;
 static volatile uint8_t gManualBright = 128;
 static volatile bool gAutoBrightPaused = false;
-static volatile bool gIdleWakePending = false;
-static volatile uint32_t gWakePendingUntil = 0;
 
 static const char *const kIdleLabels[4] = {"OFF", "30 SECONDS", "1 MINUTE",
                                            "3 MINUTES"};
@@ -67,190 +66,93 @@ static const uint32_t kIdleMs[4] = {0, IDLE_TIMEOUT_30S, IDLE_TIMEOUT_1M,
 static void idleArm() {
   ui.touch().clearLatch();
   ui.screensaverReset();
-  gIdleLast = millis();
-  gIdleArmed = true;
 }
 
-static void idleDisarm() {
-  gIdleArmed = false;
-  gIdleLast = millis();
-  ui.screensaverReset();
-}
+static void idleDisarm() { ui.screensaverReset(); }
 
 static uint8_t clampBright(uint8_t v) { return v < 24 ? 24 : v; }
 
-static uint8_t idleWakeLevel() {
-  if (board_io::hasLdr() && board_io::autoBright()) {
-    uint8_t l = board_io::ldrBrightness();
-    if (l >= 24) return l;
-  }
-  return clampBright(gManualBright);
-}
+// Legacy wake hook kept for the menu call sites; the separate idle dimmer was
+// retired in favor of the configurable screensaver timeout.
+static bool idleSwallowWake() { return false; }
 
-static void idleRestore() {
-  gIdleDim = false;
-  uint8_t target = idleWakeLevel();
-  if (ui.brightness() != target) ui.setBrightness(target);
-  gIdleLast = millis();
-}
-
-// Returns true when it consumed the tap / BOOT that woke a dimmed screen.
-static bool idleSwallowWake() {
-  if (!gIdleDim && !gIdleWakePending) return false;
-  gIdleWakePending = false;
-  idleRestore();
-  ui.screensaverReset();
-  ui.waitRelease(120);
-  ui.touch().clearLatch();
-  return true;
-}
-
-// Consumes the wake tap, restores backlight and restarts the idle timer when
-// the screensaver has just exited. The caller repaints its own screen.
+// Consumes the wake tap and restarts the idle timer when the screensaver has
+// just exited. The caller repaints its own screen.
 static bool screenSaverWake() {
   if (ui.screensaverActive()) return false;
   if (!ui.screensaverJustWoke()) return false;
-  bool wakeDim = gIdleDim || gIdleWakePending;
-  gIdleWakePending = false;
-  if (wakeDim) idleRestore();
-  gIdleLast = millis();
   ui.waitRelease(1500);
   ui.touch().clearLatch();
   ui.screensaverReset();
   return true;
 }
 
-// Idle dimmer/auto-bright/backlight bookkeeping runs on the loop task only;
-// backgroundTask handles non-UI work (board I/O) and never touches UI/touch/PWM.
+// Auto-bright/backlight bookkeeping runs on the loop task only, driven from
+// UI's screensaverTick() tick hook so every feature loop keeps polling it;
+// backgroundTask handles non-UI work and never touches UI/touch/PWM.
 static void idleTick() {
   static uint32_t lastRun = 0;
   uint32_t now = millis();
   if ((uint32_t)(now - lastRun) < 20) return;
   lastRun = now;
-  if (ui.screensaverActive()) {
-    gIdleLast = now;
-    return;
-  }
+  if (ui.screensaverActive()) return;
 
-  // Keep a wake latch alive while the finger / BOOT is still down, then
-  // expire it if the tap never returned to an ino-owned screen.
-  if (gIdleWakePending) {
-    if (ui.touch().hasLatch() || digitalRead(0) == LOW)
-      gWakePendingUntil = now + 450;
-    else if ((int32_t)(now - gWakePendingUntil) >= 0)
-      gIdleWakePending = false;
-  }
-
-  if (gIdleDim) {
-    if (ui.touch().hasLatch() || digitalRead(0) == LOW) {
-      gIdleWakePending = true;
-      gWakePendingUntil = now + 450;
-      idleRestore();
-    } else {
-      uint8_t cur = ui.brightness();
-      if (cur > IDLE_DIM_LEVEL) {
-        uint8_t next = cur > IDLE_DIM_LEVEL + 10 ? cur - 10 : IDLE_DIM_LEVEL;
-        ui.setBrightness(next);
+  if (board_io::hasLdr() && board_io::autoBright() && !gAutoBrightPaused) {
+    static uint32_t lastAuto = 0;
+    if ((uint32_t)(now - lastAuto) >= 250) {
+      lastAuto = now;
+      uint8_t target = board_io::ldrBrightness();
+      if (target < 24) target = 24;
+      int cur = ui.brightness();
+      if (cur < 24) cur = 24;
+      int diff = (int)target - cur;
+      if (diff > 2 || diff < -2) {
+        int step = diff / 4;
+        if (step == 0) step = diff > 0 ? 1 : -1;
+        int next = cur + step;
+        if (next < 24) next = 24;
+        if (next > 255) next = 255;
+        ui.setBrightness((uint8_t)next);
       }
     }
-  } else {
-    if (board_io::hasLdr() && board_io::autoBright() && !gAutoBrightPaused) {
-      static uint32_t lastAuto = 0;
-      if ((uint32_t)(now - lastAuto) >= 250) {
-        lastAuto = now;
-        uint8_t target = board_io::ldrBrightness();
-        if (target < 24) target = 24;
-        int cur = ui.brightness();
-        if (cur < 24) cur = 24;
-        int diff = (int)target - cur;
-        if (diff > 2 || diff < -2) {
-          int step = diff / 4;
-          if (step == 0) step = diff > 0 ? 1 : -1;
-          int next = cur + step;
-          if (next < 24) next = 24;
-          if (next > 255) next = 255;
-          ui.setBrightness((uint8_t)next);
-        }
-      }
-    } else if (!board_io::autoBright()) {
-      uint8_t cur = ui.brightness();
-      if (cur >= 24) gManualBright = cur;
-    }
-
-    if (gIdleArmed) {
-      uint8_t idx = gIdleIdx;
-      uint32_t timeout = kIdleMs[idx & 3];
-      if (timeout && (uint32_t)(now - gIdleLast) >= timeout) {
-        if (ui.touch().hasLatch() || digitalRead(0) == LOW)
-          gIdleLast = now;
-        else
-          gIdleDim = true;
-      }
-    }
+  } else if (!board_io::autoBright()) {
+    uint8_t cur = ui.brightness();
+    if (cur >= 24) gManualBright = cur;
   }
 }
 
 enum : uint8_t { SS_WAIT_TAP = 0, SS_WAIT_CANCEL, SS_WAIT_WOKE };
 
-// Tap/BOOT wait for ino-owned screens. Unlike ui.waitTap, it polls the
-// screensaver so an idle screen goes dark, swallows the wake tap and reports
-// SS_WAIT_WOKE so the caller can repaint.
+// Tap/BOOT wait for ino-owned screens, built on ui.waitTap so the idle
+// screensaver, wake-swallow path and exact back-button hit test stay
+// consistent. A wake reports SS_WAIT_WOKE so the caller can repaint; X/BOOT
+// report SS_WAIT_CANCEL.
 static uint8_t ssWaitTap(int &x, int &y, bool allowBoot) {
-  uint32_t t0 = millis();
-  while (ui.touch().pressed() && millis() - t0 < 500) delay(10);
-  if (ui.touch().pressed()) {
-    while (ui.touch().pressed() && millis() - t0 < 3500) delay(10);
-    if (ui.touch().pressed()) return SS_WAIT_CANCEL;
+  int tx = -1, ty = -1;
+  if (ui.waitTap(tx, ty, allowBoot)) {
+    x = tx;
+    y = ty;
+    ui.screensaverReset();
+    return SS_WAIT_TAP;
   }
-  ui.touch().clearLatch();
-
-  for (;;) {
-    bool active = ui.screensaverTick();
-    if (active) {
-      idleTick();
-      delay(10);
-      continue;
-    }
-    if (screenSaverWake()) return SS_WAIT_WOKE;
-    idleTick();
-    if (allowBoot && digitalRead(0) == LOW) {
-      delay(25);
-      if (digitalRead(0) == LOW) {
-        while (digitalRead(0) == LOW) delay(10);
-        ui.touch().clearLatch();
-        return SS_WAIT_CANCEL;
-      }
-    }
-    int tx = 0, ty = 0;
-    if (ui.touch().takeTap(tx, ty)) {
-      x = tx;
-      y = ty;
-      uint32_t rel = millis();
-      while (ui.touch().pressed() && millis() - rel < 1500) delay(8);
-      ui.touch().clearLatch();
-      ui.screensaverReset();
-      return SS_WAIT_TAP;
-    }
-    delay(6);
-  }
+  if (ui.screensaverJustWoke()) return SS_WAIT_WOKE;
+  return SS_WAIT_CANCEL;
 }
 
 static void idleSetTimeout(uint8_t idx) {
   if (idx > 3) idx = 0;
   gIdleIdx = idx;
+  ui.screensaverSetTimeout(kIdleMs[idx]);
   Preferences p;
   if (p.begin("cydset", false)) {
     p.putUChar("idle", idx);
     p.end();
   }
-  gIdleLast = millis();
-  if (idx == 0 && gIdleDim) idleRestore();
 }
 
 static void autoBrightSet(bool on) {
   if (!board_io::hasLdr()) on = false;
   board_io::setAutoBright(on);
-  if (gIdleDim) return;
   if (on) {
     uint8_t l = board_io::ldrBrightness();
     if (l >= 24) ui.setBrightness(l);
@@ -678,7 +580,7 @@ static void systemMenu() {
       "Panel backlight from dim to full.",
       "Turns the CYD into a control hotspot with a phone dashboard.\nJoin CYDRA-CONTROL, then scan, deauth and beacon from the browser.",
       "Changes the dashboard hotspot password.\n8 to 10 printable characters, no spaces.",
-      "Screensaver timeout.\nDimmed animated ASCII dolphin screensaver.\nTap or BOOT wakes it and is swallowed.\nOff / 30s / 1m / 3m, saved to NVS.",
+      "Screensaver timeout.\nDimmed rotating ASCII scenes, new one every 15s.\nTap or BOOT wakes it and is swallowed.\nOff / 30s / 1m / 3m, saved to NVS.",
       "Panel brightness follows the onboard LDR.\nSmoothed, 40..255; overrides manual while on.\nSaved to NVS.",
       "Onboard RGB LED shows idle / scan / portal / error.\nNon-blocking patterns; saved to NVS.\nConfirmed on the 2.8\" CYD only.",
       "Powers down after a short countdown.\nTouch or BOOT wakes it, and BOOT cancels before sleep.",
@@ -697,7 +599,7 @@ static void systemMenu() {
     const char *introText = sysIntro[sel];
     if (sel == 6) {
       snprintf(introBuf, sizeof(introBuf),
-               "Screensaver timeout.\nCurrent: %s.\nAnimated ASCII ocean, dimmed; tap or BOOT wakes and is swallowed.",
+               "Screensaver timeout.\nCurrent: %s.\nDimmed rotating ASCII scenes every 15s; tap or BOOT wakes and is swallowed.",
                kIdleLabels[gIdleIdx]);
       introText = introBuf;
     } else if (sel == 7) {
@@ -941,6 +843,7 @@ void setup() {
   clockSyncArm();  // start SNTP; real time appears once STA has internet
 
   ui.begin();
+  ui.setTickHook(idleTick);
   board_io::init();
   {
     Preferences p;
@@ -950,6 +853,7 @@ void setup() {
       p.end();
     }
   }
+  ui.screensaverSetTimeout(kIdleMs[gIdleIdx]);
   gManualBright = ui.brightness();
 
   esp_reset_reason_t rr = esp_reset_reason();
@@ -1003,20 +907,19 @@ void setup() {
   else
     board_io::setLedMode(BOARD_LED_IDLE);
 
+  ui.screensaverReset();  // full idle window from the end of boot
   xTaskCreatePinnedToCore(backgroundTask, "cydHw", 3072, nullptr, 1, nullptr,
                           0);
 }
 
 void loop() {
   if (ui.screensaverTick()) {
-    idleTick();
     delay(10);
     return;
   }
   if (screenSaverWake()) {
-    // Wake tap swallowed and dim restored; ui.home() repaints fresh below.
+    // Wake tap swallowed; ui.home() repaints fresh below.
   }
-  idleTick();
   serialKeys();
   static const char *labels[] = {
       "WI-FI",

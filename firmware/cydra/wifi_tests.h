@@ -24,6 +24,18 @@ void deauth(UI &ui);
 void beaconTest(UI &ui);
 void portalTest(UI &ui);
 void credTest(UI &ui);
+// Shared Pass Test key list and persisted per-pair result cache.
+constexpr int kPtKeyCount = 12;
+constexpr int kPtOpenSlot = kPtKeyCount;
+extern const char *const kPtKeys[kPtKeyCount];
+void ptCacheLoad(const char *surface);
+bool ptCacheClear();
+void ptCacheForgetHits();
+bool ptCacheHas(const char *ssid, const char *bkey, const char *pass);
+bool ptCacheIsHit(const char *ssid, const char *bkey, const char *pass);
+void ptCacheMark(const char *ssid, const char *bkey, const char *pass,
+                 bool hit);
+void ptCacheFlush();
 void wpsScan(UI &ui);
 void wpsPixie(UI &ui);
 void authLoad(UI &ui);

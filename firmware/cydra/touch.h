@@ -50,6 +50,11 @@ public:
   bool peekLatch(int &x, int &y) const;
   bool hasLatch() const;
   void clearLatch();
+  // Screensaver wake: true once for any live latch (regardless of coords),
+  // returns its coordinates and consumes it so it cannot replay as a tap.
+  bool consumeAnyLatch(int &x, int &y);
+  // Non-consuming: samples once and reports whether any latch is live.
+  bool hasTouch();
 
   // Optional gestures. The default read/takeTap/pressed path is unchanged.
   // longPress fires once per press after holdMs with <= tolPx movement.

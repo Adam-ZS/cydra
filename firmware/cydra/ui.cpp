@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include "ss_rot.h"
+#include "ss_scenes.h"
 
 // ---------------------------------------------------------------------------
 // Theme skin helpers. Shapes, borders and background patterns read the active
@@ -243,7 +245,7 @@ bool UI::begin() {
   _touch.begin(_tft.width(), _tft.height());
   _ssActive = false;
   _ssJustWoke = false;
-  _ssSwallow = false;
+  _ssWakeHeld = false;
   _ssLastActivity = millis();
 
   Serial.printf("[UI] panel %dx%d, touch %s\n", _tft.width(), _tft.height(),
@@ -309,10 +311,24 @@ void UI::textFit(const char *in, char *out, size_t outSize, int maxPx,
 }
 
 void UI::header(const char *title, bool back) {
-  _backShown = back;
   int W = _tft.width();
   const int m = uiMargin(W);
   const int backW = 38, backH = 24;
+  _backShown = back;
+  if (back) {
+    // Hit box follows the drawn back/X button (m, 4, backW, backH) with 6 px
+    // of finger slop; the rest of the header band is not a back target.
+    const int slop = 6;
+    _backX0 = m > slop ? m - slop : 0;
+    _backX1 = m + backW + slop;
+    _backY0 = 0;
+    _backY1 = 4 + backH + slop;
+  } else {
+    _backX0 = 0;
+    _backX1 = -1;
+    _backY0 = 0;
+    _backY1 = -1;
+  }
   // Shared header band: panel fill, soft top lip, shape-aware back button and
   // accent rules tuned by the border style. The right reserve adapts to the
   // active skin's mascot/mark so long titles truncate instead of colliding.
@@ -357,8 +373,8 @@ void UI::header(const char *title, bool back) {
   _tft.setTextDatum(TL_DATUM);
   int x = m;
   if (back) {
-    // Button occupies (m, 4, 38, 24); isBack() accepts the whole header band
-    // so the hitbox always covers what is drawn.
+    // Button occupies (m, 4, 38, 24); isBack() uses the exact drawn rect plus
+    // finger slop.
     const int bcx = m + backW / 2;
     if (hstyle == 2) {  // porthole ring with sonar dots + soft under-shadow
       _tft.fillCircle(bcx, 17, 12, shade(C_PANEL, -40));
@@ -884,7 +900,7 @@ bool UI::waitTap(int &x, int &y, bool allowBoot) {
       uint32_t rel = millis();
       while (_touch.pressed() && millis() - rel < 1500) delay(8);
       // The X in the header is a button on every screen that draws it.
-      if (_backShown && y < HEADER_H + 8) return false;
+      if (isBack(x, y)) return false;
       return true;
     }
     delay(5);
@@ -914,19 +930,24 @@ bool UI::exitRequested(bool anyTap) {
   _touch.read(rx, ry);  // sample so a tap lands even in a slow loop
   int x, y;
   if (!_touch.peekLatch(x, y)) return false;
-  if (!anyTap && (y < 0 || y >= HEADER_H + 8)) return false;
+  if (!anyTap && !isBack(x, y)) return false;
   _touch.clearLatch();
   return true;
 }
 
+bool UI::isBack(int x, int y) const {
+  return _backShown && x >= _backX0 && x <= _backX1 &&
+         y >= _backY0 && y <= _backY1;
+}
+
 bool UI::backTapped() {
   if (!_backShown || _ssActive) return false;
-  // Latched, non-blocking: sample once, consume only header-band taps.
+  // Latched, non-blocking: sample once, consume only back-button taps.
   int rx, ry;
   _touch.read(rx, ry);
   int x, y;
   if (!_touch.peekLatch(x, y)) return false;
-  if (y < 0 || y >= HEADER_H + 8) return false;
+  if (!isBack(x, y)) return false;
   _touch.clearLatch();
   return true;
 }
@@ -1878,7 +1899,7 @@ int UI::menu(const char *title, const char *const *items, int count, bool back) 
       if (back) return -1;
       continue;
     }
-    if (back && y >= 0 && y < HEADER_H + 8) {
+    if (back && isBack(x, y)) {
       settleExit(1000);
       return -1;
     }
@@ -2395,359 +2416,127 @@ void ssRestoreText(TFT_eSPI &t, const SsTextState &s) {
   t.setTextPadding(s.pad);
 }
 
-struct SsBox {
-  int x, y, w, h;
-};
-
-// ASCII ocean scene: all art lives in flash, no frame buffer or heap.
 const uint8_t kSsDimLevel = 36;
-const uint32_t kSsFrameMs = 110UL;
-const uint32_t kSsDolphinCycle = 9000UL;
-const uint32_t kSsPopupPeriod = 6500UL;
-const uint32_t kSsPopupHold = 2600UL;
-const int kSsDolphinCols = 14;
-const int kSsDolphinRows = 4;
-const int kSsBubbles = 4;
-
-const char *const kSsDolphinArt[kSsDolphinRows] = {
-    "      __",
-    R"(   __/  \__)",
-    R"(<_/ o     \__>)",
-    R"(  \__   __/)",
-};
-
-const char *const kSsPopups[] = {
-    R"(    .-.
-  <o)))><
-    ~ ~)",
-    R"(     .-----.
-    / o     \
-  <(  .___.  )~
-    \_______/)",
-    R"(    ) )
-  .------.
-  |      |]
-  '------')",
-    R"(   *   .   *
- .   *   .   *
-   *  .   *)",
-    R"(  o   .   o
-     bloop
-  .   o   .)",
-    "just keep swimming",
-    "all quiet below",
-    "deep blue idle",
-};
-
-void ssClearBox(TFT_eSPI &t, const SsBox &b, int W, int H) {
-  int x0 = b.x < 0 ? 0 : b.x;
-  int y0 = b.y < 0 ? 0 : b.y;
-  int x1 = b.x + b.w;
-  int y1 = b.y + b.h;
-  if (x1 > W) x1 = W;
-  if (y1 > H) y1 = H;
-  if (x1 > x0 && y1 > y0)
-    t.fillRect(x0, y0, x1 - x0, y1 - y0, TFT_BLACK);
-}
-
-void ssClearCell(TFT_eSPI &t, int x, int y, int W, int H) {
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + 6;
-  int y1 = y + 8;
-  if (x1 > W) x1 = W;
-  if (y1 > H) y1 = H;
-  if (x1 > x0 && y1 > y0)
-    t.fillRect(x0, y0, x1 - x0, y1 - y0, TFT_BLACK);
-}
-
-void ssDrawWaves(TFT_eSPI &t, int W, int waveY, uint32_t now) {
-  static const char kPatA[] = "~  ~   ^ ~~  ~    ~ ~   ^~~ ~  ";
-  static const char kPatB[] = "  ~ ~~   ~  ^ ~    ~  ~~ ^ ~   ";
-  int cols = W / 12 + 2;
-  if (cols > 46) cols = 46;
-  char row[48];
-  t.setTextFont(1);
-  t.setTextSize(2);
-  t.setTextDatum(TL_DATUM);
-  t.setTextPadding(0);
-
-  int lenA = (int)strlen(kPatA);
-  int shiftA = (int)((now / 36UL) % (uint32_t)(lenA * 12));
-  int baseA = shiftA / 12;
-  for (int i = 0; i < cols; i++) row[i] = kPatA[(baseA + i) % lenA];
-  row[cols] = 0;
-  t.setTextColor(TFT_DARKCYAN, TFT_BLACK);
-  t.drawString(row, -(shiftA % 12), waveY);
-
-  int lenB = (int)strlen(kPatB);
-  int shiftB = (int)((now / 27UL) % (uint32_t)(lenB * 12));
-  int baseB = shiftB / 12;
-  for (int i = 0; i < cols; i++) row[i] = kPatB[(baseB + i) % lenB];
-  row[cols] = 0;
-  t.setTextColor(TFT_CYAN, TFT_BLACK);
-  t.drawString(row, -(shiftB % 12), waveY + 16);
-}
-
-void ssDolphinPos(uint32_t now, int W, int waveY, int zoneTop, int scale,
-                  int &x, int &y) {
-  int sw = kSsDolphinCols * 6 * scale;
-  int sh = kSsDolphinRows * 8 * scale;
-  uint32_t cyc = now % kSsDolphinCycle;
-  float p = (float)cyc / (float)kSsDolphinCycle;
-  x = -sw + (int)(p * (float)(W + sw));
-  int baseTop = waveY - sh + 12;
-  int topLimit = zoneTop + 2;
-  if (baseTop < topLimit + 8) baseTop = topLimit + 8;
-  int peak = baseTop - topLimit;
-  if (peak < 0) peak = 0;
-  float q = (p - 0.2f) / 0.6f;
-  int lift = 0;
-  if (q > 0.0f && q < 1.0f) lift = (int)((float)peak * sinf(q * PI));
-  y = baseTop - lift;
-}
-
-SsBox ssDolphinBox(uint32_t now, int W, int waveY, int zoneTop, int scale) {
-  int x, y;
-  ssDolphinPos(now, W, waveY, zoneTop, scale, x, y);
-  int sh = kSsDolphinRows * 8 * scale;
-  SsBox b;
-  b.x = x - 15 * scale - 8;
-  b.y = y - 4;
-  b.w = kSsDolphinCols * 6 * scale + 15 * scale + 14;
-  b.h = sh + 4 * scale + 16;
-  return b;
-}
-
-void ssDrawDolphin(TFT_eSPI &t, uint32_t now, int W, int waveY,
-                   int zoneTop, int scale) {
-  int x, y;
-  ssDolphinPos(now, W, waveY, zoneTop, scale, x, y);
-  int sh = kSsDolphinRows * 8 * scale;
-  t.setTextFont(1);
-  t.setTextDatum(TL_DATUM);
-  t.setTextPadding(0);
-  t.setTextSize(1);
-  t.setTextColor(TFT_CYAN, TFT_BLACK);
-  char bub[2] = {'o', 0};
-  int bobA = (int)(3.0f * sinf((float)(now % 1257UL) * 0.005f));
-  int bobB = (int)(3.0f * sinf((float)((now + 400UL) % 1257UL) * 0.005f));
-  int bobC = (int)(3.0f * sinf((float)((now + 800UL) % 1257UL) * 0.005f));
-  t.drawString(bub, x - 8 * scale, y + sh - 8 * scale + bobA);
-  bub[0] = '.';
-  t.drawString(bub, x - 15 * scale, y + sh + 2 * scale + bobB);
-  bub[0] = 'o';
-  t.drawString(bub, x - 4 * scale, y + sh + 4 * scale + bobC);
-
-  t.setTextSize(scale);
-  t.setTextColor(TFT_WHITE, TFT_BLACK);
-  int ch = 8 * scale;
-  for (int i = 0; i < kSsDolphinRows; i++)
-    t.drawString(kSsDolphinArt[i], x, y + i * ch);
-}
-
-void ssBubblePos(uint32_t now, int i, int W, int waveY, int &x, int &y) {
-  uint32_t period = 5200UL + (uint32_t)i * 900UL;
-  uint32_t cyc = (now + (uint32_t)i * 1700UL) % period;
-  float p = (float)cyc / (float)period;
-  int rise = 58 + i * 6;
-  float sway = sinf(p * 6.2831853f + (float)i * 1.7f);
-  x = (W * (i + 1)) / (kSsBubbles + 1) + (int)(6.0f * sway);
-  y = waveY - 2 - (int)(p * (float)rise);
-}
-
-void ssDrawBubbles(TFT_eSPI &t, uint32_t now, int W, int waveY) {
-  t.setTextFont(1);
-  t.setTextSize(1);
-  t.setTextDatum(TL_DATUM);
-  t.setTextPadding(0);
-  t.setTextColor(TFT_CYAN, TFT_BLACK);
-  for (int i = 0; i < kSsBubbles; i++) {
-    int x, y;
-    ssBubblePos(now, i, W, waveY, x, y);
-    uint32_t period = 5200UL + (uint32_t)i * 900UL;
-    uint32_t cyc = (now + (uint32_t)i * 1700UL) % period;
-    char buf[2];
-    buf[0] = (cyc * 10UL < period * 5UL) ? '.' : 'o';
-    buf[1] = 0;
-    t.drawString(buf, x, y);
-  }
-}
-
-void ssPopupSize(const char *s, int &lines, int &cols) {
-  lines = 1;
-  cols = 0;
-  int cur = 0;
-  for (const char *p = s;; ++p) {
-    if (*p == '\n' || *p == 0) {
-      if (cur > cols) cols = cur;
-      if (*p == 0) break;
-      lines++;
-      cur = 0;
-    } else {
-      cur++;
-    }
-  }
-}
-
-SsBox ssPopupBox(int id, int W, int H) {
-  int lines = 1, cols = 0;
-  ssPopupSize(kSsPopups[id], lines, cols);
-  int px = (W - cols * 12) / 2;
-  int py = (H >= 300) ? 16 : 8;
-  SsBox b;
-  b.x = px - 4;
-  b.y = py - 4;
-  b.w = cols * 12 + 8;
-  b.h = lines * 16 + 8;
-  return b;
-}
-
-int ssPopupAt(uint32_t now) {
-  uint32_t phase = now % kSsPopupPeriod;
-  if (phase >= kSsPopupHold) return -1;
-  uint32_t slot = now / kSsPopupPeriod;
-  uint32_t h = slot * 2654435761u + 0x9E3779B9u;
-  h ^= h >> 16;
-  return (int)(h % (uint32_t)(sizeof(kSsPopups) / sizeof(kSsPopups[0])));
-}
-
-void ssDrawPopup(TFT_eSPI &t, int id, int W, int H) {
-  t.setTextFont(1);
-  t.setTextSize(2);
-  t.setTextColor(TFT_WHITE, TFT_BLACK);
-  t.setTextDatum(TL_DATUM);
-  t.setTextPadding(0);
-  int py = (H >= 300) ? 16 : 8;
-  const char *s = kSsPopups[id];
-  int len = (int)strlen(s);
-  char line[32];
-  int row = 0;
-  int i = 0;
-  while (i <= len) {
-    int n = 0;
-    while (i < len && s[i] != '\n') {
-      if (n < (int)sizeof(line) - 1) line[n++] = s[i];
-      i++;
-    }
-    line[n] = 0;
-    int lw = n * 12;
-    t.drawString(line, (W - lw) / 2, py + row * 16);
-    row++;
-    if (i >= len) break;
-    i++;
-  }
-}
-
-void ssDrawFrame(TFT_eSPI &t, uint32_t prevT, uint32_t now, bool first) {
-  int W = t.width();
-  int H = t.height();
-  int waveY = H - 36;
-  int zoneTop = H / 3;
-  int scale = (W >= 420) ? 3 : 2;
-
-  int prevPop = ssPopupAt(prevT);
-  int curPop = ssPopupAt(now);
-  if (!first && prevPop >= 0 && prevPop != curPop)
-    ssClearBox(t, ssPopupBox(prevPop, W, H), W, H);
-
-  ssClearBox(t, ssDolphinBox(prevT, W, waveY, zoneTop, scale), W, H);
-  ssClearBox(t, ssDolphinBox(now, W, waveY, zoneTop, scale), W, H);
-
-  for (int i = 0; i < kSsBubbles; i++) {
-    int x, y;
-    ssBubblePos(prevT, i, W, waveY, x, y);
-    ssClearCell(t, x, y, W, H);
-    ssBubblePos(now, i, W, waveY, x, y);
-    ssClearCell(t, x, y, W, H);
-  }
-
-  int bandTop = waveY - 2;
-  t.fillRect(0, bandTop, W, H - bandTop, TFT_BLACK);
-  ssDrawWaves(t, W, waveY, now);
-  ssDrawDolphin(t, now, W, waveY, zoneTop, scale);
-  ssDrawBubbles(t, now, W, waveY);
-  if (curPop >= 0 && (first || curPop != prevPop))
-    ssDrawPopup(t, curPop, W, H);
-}
+const uint32_t kSsFrameMs = 90UL;
 
 }  // namespace
 
 bool UI::screensaverTick() {
+  if (_tickHook) _tickHook();
   uint32_t now = millis();
-  int tx, ty;
-  bool down = _touch.read(tx, ty);  // refreshes latch without consuming it
+  int lx, ly;
 
-  // Swallow the rest of the press that woke the screensaver.
-  if (_ssSwallow) {
+  if (!_ssActive) {
+    // Non-consuming peek: callers still receive their taps. TouchXPT's idle
+    // clock covers taps another call site consumed before this tick ran.
+    if (_touch.peekLatch(lx, ly)) _ssLastActivity = now;
+    uint32_t idle = (uint32_t)(now - _ssLastActivity);
+    uint32_t touchIdle = _touch.idleMs();
+    if (touchIdle < idle) idle = touchIdle;
+    if (!_ssTimeoutMs || idle < _ssTimeoutMs) return false;
+
+    _ssActive = true;
+    _ssWakeHeld = false;
+    _ssJustWoke = false;
+    _ssSavedBright = _brightness;
+    _ssLastActivity = now;
+    _ssSceneStart = now;
+    _ssLastDraw = now;
     _touch.clearLatch();
-    if (down) {
-      _ssLastActivity = now;
-    } else {
-      _ssSwallow = false;
-    }
-    return false;
-  }
-
-  if (_ssActive) {
-    uint32_t held = (uint32_t)(now - _ssLastActivity);
-    bool boot = false;
-    if (digitalRead(0) == LOW) {
-      delay(25);
-      boot = digitalRead(0) == LOW;
-    }
-    if (down || _touch.hasLatch() || _touch.idleMs() < held || boot) {
-      _touch.clearLatch();
-      _ssSwallow = down;
-      _ssActive = false;
-      _ssJustWoke = true;
-      // Exact pre-screensaver level: backlightOff leaves 0, setBrightness
-      // would clamp it up to 24.
-      _brightness = _ssSavedBright;
 #ifdef TFT_BL
-      ledcWrite(7, _ssSavedBright);
+    // Dim the panel while the screensaver runs; wake restores the exact level.
+    uint8_t dim = _ssSavedBright < kSsDimLevel ? _ssSavedBright : kSsDimLevel;
+    ledcWrite(7, dim);
 #endif
-      if (boot) {
-        // Swallow the BOOT press that woke the panel so holding it does not
-        // immediately exit the screen underneath.
-        waitBootRelease(1500);
-      }
-      _ssLastActivity = millis();
-      return false;
-    }
-    if ((uint32_t)(now - _ssLastDraw) >= kSsFrameMs) {
-      uint32_t prev = _ssLastDraw;
-      _ssLastDraw = now;
-      SsTextState save;
-      ssSaveText(_tft, save);
-      ssDrawFrame(_tft, prev, now, false);
-      ssRestoreText(_tft, save);
-    }
+    uint64_t mac = ESP.getEfuseMac();
+    _ssRng = ss_rot::seed(esp_random() ^ micros(),
+                          (uint32_t)mac ^ (uint32_t)(mac >> 32) ^
+                              (uint32_t)esp_random());
+    _ssScene = ss_rot::pick(_ssRng, ss_rot::kNoScene);
+    int W = _tft.width();
+    int H = _tft.height();
+    ss_scenes::begin(_ssScene, _tft, W, H, ss_rot::next(_ssRng));
+    SsTextState save;
+    ssSaveText(_tft, save);
+    _tft.startWrite();
+    _tft.fillScreen(TFT_BLACK);
+    ss_scenes::draw(_tft, _ssScene, 0, 0, true, W, H);
+    _tft.endWrite();
+    ssRestoreText(_tft, save);
     return true;
   }
 
-  // Track touch activity without eating latches meant for other screens.
-  if (down || _touch.hasLatch()) _ssLastActivity = now;
-  uint32_t act = now - _touch.idleMs();
-  if ((int32_t)(act - _ssLastActivity) > 0) _ssLastActivity = act;
-
-  if ((uint32_t)(now - _ssLastActivity) < 10000UL) return false;
-
-  _ssActive = true;
-  _ssJustWoke = false;
-  _ssSavedBright = _brightness;
-  _ssLastDraw = now;
-  _touch.clearLatch();
+  auto finishWake = [&]() {
+    _ssWakeHeld = false;
+    _ssActive = false;
+    _ssLastActivity = millis();
+    _ssJustWoke = true;
+    // Exact pre-screensaver level: backlightOff leaves 0, setBrightness
+    // would clamp it up to 24.
+    _brightness = _ssSavedBright;
 #ifdef TFT_BL
-  // Dim the panel while the screensaver runs; wake restores the exact level.
-  uint8_t dim = _ssSavedBright < kSsDimLevel ? _ssSavedBright : kSsDimLevel;
-  ledcWrite(7, dim);
+    ledcWrite(7, _ssSavedBright);
 #endif
-  SsTextState save;
-  ssSaveText(_tft, save);
-  _tft.fillScreen(TFT_BLACK);
-  ssDrawFrame(_tft, now, now, true);
-  ssRestoreText(_tft, save);
+  };
+
+  // BOOT wakes the panel too; debounce and drain release so the press cannot
+  // exit the screen underneath after wake.
+  if (digitalRead(0) == LOW) {
+    delay(25);
+    if (digitalRead(0) == LOW) {
+      waitBootRelease(1500);
+      _touch.clearLatch();
+      finishWake();
+      return false;
+    }
+  }
+
+  // Sample touch ourselves (TouchXPT throttles to ~83 Hz) and swallow any wake
+  // tap: clear the latch and keep skipping input until full release.
+  int rx, ry;
+  bool down = _touch.read(rx, ry);
+  if (down || _touch.peekLatch(lx, ly)) {
+    _touch.clearLatch();
+    _ssWakeHeld = true;
+  }
+  if (_ssWakeHeld) {
+    if (_touch.read(rx, ry) || _touch.peekLatch(lx, ly)) {
+      _touch.clearLatch();
+      return true;
+    }
+    // Finger released: exit, restore brightness, flag caller full redraw.
+    finishWake();
+    return false;
+  }
+
+  if (ss_rot::due(_ssSceneStart, now)) {
+    _ssSceneStart = ss_rot::advanceStart(_ssSceneStart, now);
+    _ssScene = ss_rot::pick(_ssRng, _ssScene);
+    uint32_t elapsed = (uint32_t)(now - _ssSceneStart);
+    int W = _tft.width();
+    int H = _tft.height();
+    ss_scenes::begin(_ssScene, _tft, W, H, ss_rot::next(_ssRng));
+    SsTextState save;
+    ssSaveText(_tft, save);
+    _tft.startWrite();
+    _tft.fillScreen(TFT_BLACK);
+    ss_scenes::draw(_tft, _ssScene, elapsed, elapsed, true, W, H);
+    _tft.endWrite();
+    ssRestoreText(_tft, save);
+    _ssLastDraw = now;
+  } else if ((uint32_t)(now - _ssLastDraw) >= kSsFrameMs) {
+    uint32_t elapsed = (uint32_t)(now - _ssSceneStart);
+    uint32_t prevElapsed = (uint32_t)(_ssLastDraw - _ssSceneStart);
+    _ssLastDraw = now;
+    int W = _tft.width();
+    int H = _tft.height();
+    SsTextState save;
+    ssSaveText(_tft, save);
+    _tft.startWrite();
+    ss_scenes::draw(_tft, _ssScene, prevElapsed, elapsed, false, W, H);
+    _tft.endWrite();
+    ssRestoreText(_tft, save);
+  }
   return true;
 }
 
@@ -2757,7 +2546,22 @@ bool UI::screensaverJustWoke() {
   return true;
 }
 
-void UI::screensaverReset() { _ssLastActivity = millis(); }
+void UI::screensaverReset() {
+  uint32_t now = millis();
+  _ssLastActivity = now;
+  _ssSceneStart = now;
+  _ssLastDraw = now;
+  _ssWakeHeld = false;
+  _ssJustWoke = false;
+  if (_ssActive) {
+    _touch.clearLatch();
+    _ssActive = false;
+    _brightness = _ssSavedBright;
+#ifdef TFT_BL
+    ledcWrite(7, _ssSavedBright);
+#endif
+  }
+}
 
 void uiPolishPalette(uint16_t p[11]) { (void)p; }
 void uiPolishPalette() {}

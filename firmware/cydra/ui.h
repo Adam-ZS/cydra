@@ -49,14 +49,14 @@ public:
   bool waitTap(int &x, int &y, bool allowBoot = true);
   bool backTapped();
   // Non-blocking exit poll for long-running loops: debounced BOOT hold OR a
-  // latched tap in the header band (y < HEADER_H + 8, whole width). With
-  // anyTap=true any latched tap counts. Consumes the latch when it returns
-  // true; draws nothing.
+  // latched tap on the drawn back/X button (only while header(back=true) is
+  // active). With anyTap=true any latched tap counts. Consumes the latch only
+  // when it returns true; draws nothing.
   bool exitRequested(bool anyTap = false);
-  bool isBack(int x, int y) const {
-    // Any tap in the header band (plus a little finger slop) leaves.
-    return _backShown && y >= 0 && y < HEADER_H + 8;
-  }
+  // True when (x,y) lands on the drawn back/X button (with finger slop) and
+  // the current header shows one. Use after takeTap() for custom header X
+  // handling (Evil Portal etc.).
+  bool isBack(int x, int y) const;
   // Full screen explainer. Returns false when BOOT asks to go back.
   bool intro(const char *title, const char *body);
 
@@ -70,10 +70,15 @@ public:
   uint8_t brightness() const { return _brightness; }
   void backlightOff();
 
-  // Idle screensaver: 10 s without touch enters a dimmed animated ASCII ocean
-  // on black (leaping dolphin, waves, bubbles, periodic ASCII popups).
+  // Called at the top of screensaverTick(), i.e. always on the loop task.
+  void setTickHook(void (*hook)()) { _tickHook = hook; }
+
+  // Idle screensaver: after the configured timeout (0 disables, default 10 s)
+  // without touch, enter dimmed animated ASCII art on black, rotating to a new
+  // random scene every 15 s (ocean, parrot, matrix, stars, donut, turtle).
   // Returns true while active; any touch or BOOT wakes it, restores the exact
   // saved brightness, consumes the wake press and sets justWoke once.
+  void screensaverSetTimeout(uint32_t ms) { _ssTimeoutMs = ms; }
   bool screensaverTick();
   bool screensaverJustWoke();
   bool screensaverActive() const { return _ssActive; }
@@ -106,16 +111,22 @@ private:
   TFT_eSPI _tft;
   TouchXPT _touch;
   bool _backShown = false;
+  int _backX0 = 0, _backX1 = -1, _backY0 = 0, _backY1 = -1;
   uint32_t _bootLowAt = 0;
   bool _bootLowValid = false;
   bool _bootFired = false;
   uint8_t _brightness = 255;
+  void (*_tickHook)() = nullptr;
   bool _ssActive = false;
   bool _ssJustWoke = false;
-  bool _ssSwallow = false;
+  bool _ssWakeHeld = false;
   uint32_t _ssLastActivity = 0;
+  uint32_t _ssSceneStart = 0;
   uint32_t _ssLastDraw = 0;
+  uint32_t _ssRng = 1;
   uint8_t _ssSavedBright = 255;
+  uint32_t _ssTimeoutMs = 10000;
+  uint8_t _ssScene = 0;
 };
 
 // Palette hook kept for API compatibility. Themes now carry explicit,

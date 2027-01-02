@@ -96,11 +96,13 @@ with no spaces; it is stored under `cydweb/pass`, and you must reopen
 Every time `WEB CTRL` starts, the CYD generates and shows a 4-digit pair code.
 The dashboard asks for it once. Every `/api/*` request must include it (as `k`
 query argument or `X-Pair` header); missing or wrong codes get HTTP 403 with
-`{"ok":false}`. After 8 wrong codes in a row, pairing locks with an exponential
-delay: 30 s, then 60, 120, 240, 480 and 900 s (15 min cap), and the lockout
-rotates the pair code and refreshes the panel. Opening `WEB CTRL` again
-regenerates the code. The HTML page at `/` is served on the hotspot without
-pairing, so keep the AP password set and control who can join the hotspot.
+`{"ok":false}`. After 8 wrong codes in a row from one client, that client gets
+an exponential lockout: 30 s, then 60, 120, 240, 480 and 900 s (15 min cap).
+The pair code is not rotated, and the correct code still works and resets that
+client's failure count; other clients are unaffected. Opening `WEB CTRL` again
+regenerates the code and refreshes the panel. The HTML page at `/` is served on
+the hotspot without pairing, so keep the AP password set and control who can
+join the hotspot.
 
 ### 7. Why does the SD card fail on the 3.5" board?
 
@@ -170,15 +172,17 @@ Pins are CS 5, CLK 18, MOSI 23, MISO 19 on VSPI. The device SD browser lists
 files and folders, appends `/cyd-log.txt`, and supports long-press INFO,
 RENAME, DELETE (empty folders only) and NEW FOLDER. The pair-gated dashboard SD
 browser lists folders (directories first, up to 100 entries), previews text
-files (first and last 4 KB; binary files show a size notice) and downloads
-files. Credential values are never written to the card.
+files (checks the first and last 4 KB for binary content; files larger than
+4 KB return only the last ~4 KB, and binary files show a size notice) and
+downloads files. Credential values are never written to the card.
 
 ### 13. What BLE features are included? Can Cydra deauth or sniff BLE connections?
 
 Cydra includes BLE scan with a device detail overlay (address and type, RSSI,
 bounded service UUID list and manufacturer data hex), a BLE advertising test
-(non-connectable advertising with Apple, Fast Pair, Swift Pair, and rotating
-modes), and a BLE HID keyboard that advertises as `CYDRA KEYS` with an
+(non-connectable advertising with `IPHONE`, `ANDROID`, `SAMSUNG`, `SWIFTPAIR`
+and `EVERYTHING` rotating modes, chosen from the on-screen picker and advanced
+with a tap), and a BLE HID keyboard that advertises as `CYDRA KEYS` with an
 on-screen QWERTY and a shift/caps layer (long-press a letter row to toggle
 caps). It does not include BLE deauthentication, connection sniffing, or
 jamming. Use the advertising test only on your own devices and in environments
@@ -220,9 +224,10 @@ Six: Snake, Orbit, Matrix, Pong, Reaction, and Memory. They use touch controls
 (swipe steering in Snake, tap-to-reverse in Orbit, drag paddle in Pong, and so
 on), exit with the header X or BOOT, and store best scores in NVS under
 `cydgame`. The `GAMES -> HIGH SCORES` screen shows the saved bests for all six
-games (Matrix and Pong show `--` because they do not store a score). During
-idle time the screensaver dims the backlight; the first tap or BOOT wakes the
-screen without acting on the game.
+games (Matrix and Pong show `--` because they do not store a score). After the
+idle timeout selected in `SYSTEM -> SCREENSAVER`, the dimmed rotating ASCII
+screensaver starts; the first tap or BOOT wakes the screen, restores brightness and does
+not act on the game.
 
 ### 17. What license is Cydra under? How do I contribute or report a problem?
 
@@ -235,11 +240,15 @@ is covered by [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md).
 
 ### 18. Can I use the Arduino IDE instead of PlatformIO?
 
-PlatformIO is the supported path. For an Arduino IDE build, install TFT_eSPI
-and NimBLE-Arduino, select ESP32 Dev Module, and mirror the `-D` panel flags
-from `platformio.ini` (driver, resolution, pins, `USE_HSPI_PORT`, fonts) in
-TFT_eSPI's `User_Setup.h` or build settings. PlatformIO is recommended because
-the flags stay in one place and both board environments build the same way.
+PlatformIO is the supported path. For an Arduino IDE build, use the PlatformIO
+pins (`espressif32@6.9.0`, `TFT_eSPI 2.5.43`, `NimBLE-Arduino 1.4.3`), select
+ESP32 Dev Module, mirror the `-D` panel flags from `platformio.ini` (driver,
+resolution, pins, `USE_HSPI_PORT`, fonts) in TFT_eSPI's `User_Setup.h` or build
+settings, select partition scheme **Huge APP (3MB No OTA/1MB SPIFFS)**
+(`huge_app.csv`), and add the `-Wl,--allow-multiple-definition` linker flag
+(required for the raw-frame sanity-check override). PlatformIO is the only
+fully supported build path because the flags stay in one place and both board
+environments build the same way.
 
 ### 19. Why does WI-FI SCAN show no networks?
 
@@ -287,14 +296,15 @@ off). Both preferences live in `cydset`.
 
 ### 22. How does the screensaver work?
 
-`SYSTEM -> SCREENSAVER` offers OFF, 30 SECONDS, 1 MINUTE and 3 MINUTES
-(stored as `cydset/idle`). After 10 seconds without input the panel enters a
-dimmed animated ASCII ocean screensaver (waves, leaping dolphin, bubbles and
-periodic ASCII popups, no clock) with the backlight capped at 36. The
-first tap or BOOT press wakes the screen, restores the saved brightness and is
-swallowed, so it does not activate the control underneath; tap again to act.
-Screens that poll the shared wait helpers and screensaver tick repaint
-themselves after waking.
+`SYSTEM -> SCREENSAVER` offers OFF (default), 30 SECONDS, 1 MINUTE and
+3 MINUTES (stored as `cydset/idle`). When the selected timeout elapses without
+input, the panel enters a dimmed rotating animated ASCII screensaver (six
+scenes: ocean, party parrot, matrix rain, warp starfield, spinning donut and
+walking turtle; a new random scene every 15 s, no clock) with the backlight
+capped at 36. The first tap or BOOT press wakes the screen, restores
+the saved brightness and is swallowed, so it does not activate the control
+underneath; tap again to act. Screens that poll the shared wait helpers and
+screensaver tick repaint themselves after waking.
 
 ### 23. Why do BEACON SPAM names appear as secured WPA2 networks?
 
