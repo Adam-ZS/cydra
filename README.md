@@ -34,7 +34,7 @@ Cydra turns an ESP32 Cheap Yellow Display (CYD) into a self-contained 2.4 GHz wi
 
 <div align="center">
 
-https://github.com/user-attachments/assets/2452c58a-8e30-4db6-8f1e-99e10ba6bb7e
+https://github.com/user-attachments/assets/09773230-a7d3-4f5f-b21e-0320655dbb58
 
 </div>
 
